@@ -3,9 +3,7 @@
 //! Executes a single model round: calls AI, processes streaming responses, executes tools
 
 use super::model_exchange_trace::prepare_model_exchange_trace;
-use super::model_requests::{
-    is_refusal, is_refusal_completion, ModelRequests, ProductModelRequests,
-};
+use super::model_requests::{is_context_limit, is_refusal, ModelRequests, ProductModelRequests};
 use super::stream_processor::{
     StreamProcessError, StreamProcessOptions, StreamProcessor, StreamResult,
 };
@@ -1459,54 +1457,9 @@ impl RoundExecutor {
                     });
                     let reasoning_token_limit_truncated =
                         result.is_reasoning_only_token_limit_truncation();
-                    let refused = is_refusal(result.finish_reason.as_deref())
-                        || is_refusal_completion(result.tool_call_completion);
-                    usage_context.response_model = result.response_model.clone();
-                    self.record_attempt_usage(
-                        &context,
-                        &usage_context,
-                        result.usage.as_ref(),
-                        if refused || result.partial_recovery_reason.is_some()
-                            || reasoning_token_limit_truncated
-                        {
-                            openbitfun_services_core::token_usage::types::ModelRequestOutcome::Failed
-                        } else {
-                            openbitfun_services_core::token_usage::types::ModelRequestOutcome::Completed
-                        },
-                        context_window,
-                        is_subagent,
-                    )
-                    .await;
-                    // A policy refusal is terminal, including when a valid-looking tool
-                    // call was streamed before the stop reason. Invalidate provisional
-                    // output without exposing arguments in the diagnostic or retrying.
-                    if refused {
-                        lifecycle.finish_model();
-                        if result.has_effective_output || !result.tool_calls.is_empty() {
-                            self.record_retry_diagnostic(
-                                &context,
-                                &round_id,
-                                attempt_id.clone(),
-                                attempt_number,
-                                "refusal",
-                                None,
-                                &[],
-                            )
-                            .await;
-                        }
-                        let message =
-                            "The model declined this request. Disregard any partial response.";
-                        Self::complete_model_exchange_trace(
-                            trace_config.as_ref(),
-                            trace_handle.as_ref(),
-                            Self::error_trace_response("refusal", message.to_owned()),
-                        )
-                        .await;
-                        return Err(OpenBitFunError::AIProvider(AiProviderError::classified(
-                            message.to_owned(),
-                            ErrorCategory::ContentPolicy,
-                        )));
-                    }
+                    let refused =
+                        is_refusal(result.finish_reason.as_deref(), result.tool_call_completion);
+                    let context_limit = is_context_limit(result.finish_reason.as_deref());
                     let disposition = attempts.resolve_stream(
                         lifecycle,
                         StreamObservation {
@@ -1534,6 +1487,69 @@ impl RoundExecutor {
                     } else {
                         None
                     };
+                    usage_context.response_model = result.response_model.clone();
+                    self.record_attempt_usage(
+                        &context,
+                        &usage_context,
+                        result.usage.as_ref(),
+                        if refused
+                            || context_limit
+                            || structured_stream_error.is_some()
+                            || !matches!(disposition, StreamDisposition::Accept)
+                            || result.partial_recovery_reason.is_some()
+                            || reasoning_token_limit_truncated
+                        {
+                            openbitfun_services_core::token_usage::types::ModelRequestOutcome::Failed
+                        } else {
+                            openbitfun_services_core::token_usage::types::ModelRequestOutcome::Completed
+                        },
+                        context_window,
+                        is_subagent,
+                    )
+                    .await;
+                    // A refusal or context limit invalidates the entire response, including
+                    // any tool calls. Keep their arguments out of diagnostics.
+                    if refused || context_limit {
+                        let (kind, message, category) = if refused {
+                            (
+                                "refusal",
+                                "The model declined this request. Disregard any partial response.",
+                                ErrorCategory::ContentPolicy,
+                            )
+                        } else {
+                            (
+                                "context_limit",
+                                "The model reached its context limit before completing the response.",
+                                ErrorCategory::ContextOverflow,
+                            )
+                        };
+                        lifecycle.finish_model();
+                        if result.has_effective_output || !result.tool_calls.is_empty() {
+                            self.record_retry_diagnostic(
+                                &context,
+                                &round_id,
+                                attempt_id.clone(),
+                                attempt_number,
+                                kind,
+                                None,
+                                &[],
+                            )
+                            .await;
+                        }
+                        Self::complete_model_exchange_trace(
+                            trace_config.as_ref(),
+                            trace_handle.as_ref(),
+                            Self::error_trace_response(kind, message.to_owned()),
+                        )
+                        .await;
+                        let error = AiProviderError::classified(message.to_owned(), category);
+                        // Existing smaller-plan recovery is only safe before visible output.
+                        if !refused && !result.has_effective_output && result.tool_calls.is_empty()
+                        {
+                            return Err(OpenBitFunError::RecoverableContextOverflow(error));
+                        }
+                        return Err(OpenBitFunError::AIProvider(error));
+                    }
                     match disposition {
                         // Report this round's usage before failing, without replaying the model
                         // request or dispatching even well-formed tool calls from it.
@@ -5619,15 +5635,95 @@ pub(super) mod tests {
         }
     }
 
+    fn anthropic_text_blocks() -> Vec<serde_json::Value> {
+        vec![
+            json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial"}}),
+            json!({"type":"content_block_stop","index":0}),
+        ]
+    }
+
+    #[tokio::test]
+    async fn anthropic_context_limit_never_commits_partial_text() {
+        for partial in [false, true] {
+            let blocks = if partial {
+                anthropic_text_blocks()
+            } else {
+                vec![]
+            };
+            let server = RetryTestServer::new(vec![anthropic_reply(
+                blocks,
+                Some("model_context_window_exceeded"),
+            )]);
+            let executor = test_round_executor();
+            let error = executor
+                .execute_round(
+                    server.anthropic_client(),
+                    test_round_context(),
+                    vec![super::AIMessage::user("Request".into())],
+                    None,
+                    None,
+                )
+                .await
+                .expect_err("incomplete answer must not be committed");
+            assert_eq!(error.error_category(), ErrorCategory::ContextOverflow);
+            assert_eq!(error.is_recoverable_context_overflow(), !partial);
+            assert_eq!(server.requests.lock().unwrap().len(), 1);
+            assert!(!executor
+                .event_queue
+                .dequeue_batch(64)
+                .await
+                .iter()
+                .any(|e| matches!(e.event, AgenticEvent::ModelRoundCompleted { .. })));
+        }
+    }
+
+    #[tokio::test]
+    async fn empty_retry_and_final_answer_have_distinct_usage_outcomes() {
+        use openbitfun_services_core::token_usage::types::{
+            model_request_context, ModelRequestOutcome,
+        };
+        let server = RetryTestServer::new(vec![
+            anthropic_reply(vec![], Some("end_turn")),
+            anthropic_reply(anthropic_text_blocks(), Some("end_turn")),
+        ]);
+        let executor = test_round_executor();
+        executor
+            .execute_round(
+                server.anthropic_client(),
+                test_round_context(),
+                vec![super::AIMessage::user("Request".into())],
+                None,
+                None,
+            )
+            .await
+            .expect("second attempt returns text");
+        assert_eq!(server.requests.lock().unwrap().len(), 2);
+        let outcomes: Vec<_> = executor
+            .event_queue
+            .dequeue_batch(64)
+            .await
+            .iter()
+            .filter_map(|e| match &e.event {
+                AgenticEvent::TokenUsageUpdated { token_details, .. } => {
+                    model_request_context(token_details.as_ref())
+                        .unwrap()
+                        .map(|c| c.outcome)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            outcomes,
+            [ModelRequestOutcome::Failed, ModelRequestOutcome::Completed]
+        );
+    }
+
     #[tokio::test]
     async fn anthropic_refusal_stops_before_retry_pool_switch_or_tool_execution() {
         for blocks in [
             vec![],
-            vec![
-                json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
-                json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial"}}),
-                json!({"type":"content_block_stop","index":0}),
-            ],
+            anthropic_text_blocks(),
             vec![
                 json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call-1","name":"Read","input":{}}}),
                 json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"file_path\":\"unused\"}"}}),
@@ -5698,6 +5794,50 @@ pub(super) mod tests {
                 attempts[0].response_model.as_deref(),
                 Some("reported-claude")
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn chat_refusal_after_tool_delta_stops_without_a_finish_reason() {
+        let tool = json!({"object":"chat.completion.chunk", "choices":[{"delta":{
+            "tool_calls":[{"index":0, "id":"call-1", "type":"function",
+                "function":{"name":"Read", "arguments":"{\"file_path\":\"unused\"}"}}]
+        }}]});
+        let refusal =
+            json!({"object":"chat.completion.chunk", "choices":[{"delta":{"refusal":"blocked"}}]});
+        for trailer in ["data: [DONE]\n\n", ""] {
+            let server = RetryTestServer::new(vec![
+                (200, format!("data: {tool}\n\ndata: {refusal}\n\n{trailer}")),
+                retry_test_success(),
+            ]);
+            let executor = test_round_executor();
+            let error = executor
+                .execute_round(
+                    server.client(),
+                    test_round_context(),
+                    vec![super::AIMessage::user("Request".into())],
+                    None,
+                    None,
+                )
+                .await
+                .expect_err("refusal must invalidate the streamed tool call");
+            assert_eq!(error.error_category(), ErrorCategory::ContentPolicy);
+            assert_eq!(server.requests.lock().unwrap().len(), 1);
+            assert!(!executor
+                .event_queue
+                .dequeue_batch(64)
+                .await
+                .iter()
+                .any(|e| matches!(
+                    e.event,
+                    AgenticEvent::ModelRoundCompleted { .. }
+                        | AgenticEvent::ToolEvent {
+                            tool_event: super::ToolEventData::Queued { .. }
+                                | super::ToolEventData::Started { .. }
+                                | super::ToolEventData::Completed { .. },
+                            ..
+                        }
+                )));
         }
     }
 

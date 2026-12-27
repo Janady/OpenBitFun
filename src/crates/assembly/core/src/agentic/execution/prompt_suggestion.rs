@@ -6,8 +6,9 @@
 //! Reasoning and thinking settings are rendered into the provider prompt prefix
 //! (for example DeepSeek encodes them at position 0, and Anthropic invalidates
 //! the message cache when thinking parameters change), so overriding them would
-//! turn the turn's cached prefix into a full miss. A failed attempt retries once
-//! with the same request. Both attempts share the timeout and cancellation scope.
+//! turn the turn's cached prefix into a full miss. A provider refusal ends the
+//! suggestion silently. Other failures retry once with the same request, sharing
+//! the timeout and cancellation scope.
 
 use super::execution_engine::{ExecutionEngine, ImageHistory};
 use super::model_exchange_trace::{
@@ -27,6 +28,7 @@ use openbitfun_agent_runtime::prompt_suggestion::{
     prompt_suggestion_instruction, prompt_suggestion_text, PromptSuggestionRuntime,
 };
 use openbitfun_ai_adapters::ModelExchangeTraceConfig;
+use openbitfun_core_types::errors::{AiProviderError, ErrorCategory};
 use openbitfun_core_types::ModelRequestContext;
 use std::future::Future;
 use std::sync::Arc;
@@ -178,32 +180,40 @@ async fn request_prompt_suggestion_response(
     trace: Option<ModelExchangeTraceConfig>,
 ) -> anyhow::Result<Option<String>> {
     let context = suggestion_request_context(&request.model_request_context);
-    let response = request
-        .ai_client
-        .send_message_once_with_trace_and_request_context(
-            ai_messages.clone(),
-            request.tool_definitions.clone(),
-            Some(context.clone()),
-            trace.clone(),
-        )
-        .await;
-    let response = match response {
+    let send = |messages, context, trace| async move {
+        let result = request
+            .ai_client
+            .send_message_once_with_trace_and_request_context(
+                messages,
+                request.tool_definitions.clone(),
+                Some(context),
+                trace,
+            )
+            .await;
+        // Both HTTP errors and SSE error events can carry a policy refusal.
+        match result {
+            Err(error)
+                if error
+                    .downcast_ref::<AiProviderError>()
+                    .is_some_and(|provider| provider.category == ErrorCategory::ContentPolicy) =>
+            {
+                Ok(None)
+            }
+            other => other.map(Some),
+        }
+    };
+    let response = match send(ai_messages.clone(), context.clone(), trace.clone()).await {
         Ok(response) => response,
         Err(error) => {
             debug!(
                 "Prompt suggestion retrying once with the turn's model settings: session_id={}, turn_id={}, error={:#}",
                 request.session_id, request.turn_id, error
             );
-            request
-                .ai_client
-                .send_message_once_with_trace_and_request_context(
-                    ai_messages,
-                    request.tool_definitions.clone(),
-                    Some(context),
-                    trace,
-                )
-                .await?
+            send(ai_messages, context, trace).await?
         }
+    };
+    let Some(response) = response else {
+        return Ok(None);
     };
 
     if let Some(usage) = response.usage.as_ref() {
@@ -738,6 +748,22 @@ mod tests {
         let requests = server.requests.lock().unwrap();
         assert_eq!(requests.len(), 2);
         assert_eq!(requests[0], requests[1]);
+    }
+
+    #[tokio::test]
+    async fn policy_errors_stay_silent_without_retrying_http_or_stream_refusals() {
+        let error = serde_json::json!({
+            "error": {"code": "content_filter", "message": "Request declined"}
+        });
+        for reply in [
+            (400, error.to_string()),
+            (200, format!("data: {error}\n\n")),
+        ] {
+            let server = RetryTestServer::new(vec![reply, suggestion_response("Unexpected retry")]);
+            let result = run_test_suggestion(test_suggestion_request(server.client())).await;
+            assert_eq!(result.unwrap(), None);
+            assert_eq!(server.requests.lock().unwrap().len(), 1);
+        }
     }
 
     #[tokio::test]
