@@ -9,6 +9,70 @@ use crate::util::types::{Message, ToolDefinition};
 use openbitfun_ai_adapters::ModelExchangeTraceConfig;
 use openbitfun_core_types::ModelRequestContext;
 
+/// A refusal can arrive on an otherwise successful stream after text or tool deltas.
+pub(super) fn is_refusal(reason: Option<&str>) -> bool {
+    reason.is_some_and(|reason| {
+        let reason = reason.trim();
+        reason.eq_ignore_ascii_case("refusal")
+            || reason.eq_ignore_ascii_case("content_filter")
+            || reason.eq_ignore_ascii_case("incomplete:content_filter")
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TextResponseIssue {
+    Refusal,
+    OutputLimit,
+    ContextLimit,
+    ToolCalls,
+    Incomplete,
+}
+
+impl TextResponseIssue {
+    pub(super) fn diagnostic(self) -> &'static str {
+        match self {
+            Self::Refusal => "refusal",
+            Self::OutputLimit => "output_limit",
+            Self::ContextLimit => "context_limit",
+            Self::ToolCalls => "tool_calls",
+            Self::Incomplete => "incomplete_response",
+        }
+    }
+}
+
+/// Only complete, plain-text replies can replace context or become input suggestions.
+/// Legacy compatible endpoints may omit the finish reason. Anthropic Messages
+/// reports an explicit end_turn for a completed answer.
+pub(super) fn text_response_issue(
+    format: &str,
+    response: &openbitfun_ai_adapters::GeminiResponse,
+) -> Option<TextResponseIssue> {
+    let reason = response.finish_reason.as_deref().map(str::trim);
+    if is_refusal(reason) {
+        return Some(TextResponseIssue::Refusal);
+    }
+    if reason.is_some_and(super::is_token_limit_finish_reason) {
+        return Some(TextResponseIssue::OutputLimit);
+    }
+    if reason.is_some_and(|r| r.eq_ignore_ascii_case("model_context_window_exceeded")) {
+        return Some(TextResponseIssue::ContextLimit);
+    }
+    if response.tool_calls.is_some() {
+        return Some(TextResponseIssue::ToolCalls);
+    }
+    let complete = if format.trim().eq_ignore_ascii_case("anthropic") {
+        reason.is_some_and(|r| r.eq_ignore_ascii_case("end_turn"))
+    } else {
+        reason.is_none_or(|r| {
+            r.is_empty()
+                || r.eq_ignore_ascii_case("stop")
+                || r.eq_ignore_ascii_case("end_turn")
+                || r.eq_ignore_ascii_case("completed")
+        })
+    };
+    (!complete).then_some(TextResponseIssue::Incomplete)
+}
+
 #[async_trait::async_trait]
 pub trait ModelRequests: Send + Sync {
     async fn client_factory(&self) -> OpenBitFunResult<Arc<AIClientFactory>>;

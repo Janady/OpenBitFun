@@ -241,7 +241,8 @@ async fn request_prompt_suggestion_response(
             }
         }
     }
-    if response.tool_calls.is_some() || response.finish_reason.as_deref() == Some("content_filter")
+    if super::model_requests::text_response_issue(&request.ai_client.config.format, &response)
+        .is_some()
     {
         debug!(
             "Prompt suggestion discarded: session_id={}, turn_id={}, tool_call={}, finish_reason={:?}",
@@ -746,6 +747,8 @@ mod tests {
             suggestion_response("  "),
             suggestion_response("null"),
             suggestion_delta(serde_json::json!({"content": ""}), "content_filter"),
+            suggestion_delta(serde_json::json!({"content": "partial"}), "refusal"),
+            suggestion_delta(serde_json::json!({"content": "partial"}), "length"),
             suggestion_delta(
                 serde_json::json!({"tool_calls": [{
                     "index": 0, "id": "read-1", "type": "function",

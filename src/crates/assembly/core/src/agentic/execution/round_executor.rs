@@ -3,7 +3,7 @@
 //! Executes a single model round: calls AI, processes streaming responses, executes tools
 
 use super::model_exchange_trace::prepare_model_exchange_trace;
-use super::model_requests::{ModelRequests, ProductModelRequests};
+use super::model_requests::{is_refusal, ModelRequests, ProductModelRequests};
 use super::stream_processor::{
     StreamProcessError, StreamProcessOptions, StreamProcessor, StreamResult,
 };
@@ -1457,6 +1457,53 @@ impl RoundExecutor {
                     });
                     let reasoning_token_limit_truncated =
                         result.is_reasoning_only_token_limit_truncation();
+                    let refused = is_refusal(result.finish_reason.as_deref());
+                    usage_context.response_model = result.response_model.clone();
+                    self.record_attempt_usage(
+                        &context,
+                        &usage_context,
+                        result.usage.as_ref(),
+                        if refused || result.partial_recovery_reason.is_some()
+                            || reasoning_token_limit_truncated
+                        {
+                            openbitfun_services_core::token_usage::types::ModelRequestOutcome::Failed
+                        } else {
+                            openbitfun_services_core::token_usage::types::ModelRequestOutcome::Completed
+                        },
+                        context_window,
+                        is_subagent,
+                    )
+                    .await;
+                    // A policy refusal is terminal, including when a valid-looking tool
+                    // call was streamed before the stop reason. Invalidate provisional
+                    // output without exposing arguments in the diagnostic or retrying.
+                    if refused {
+                        lifecycle.finish_model();
+                        if result.has_effective_output || !result.tool_calls.is_empty() {
+                            self.record_retry_diagnostic(
+                                &context,
+                                &round_id,
+                                attempt_id.clone(),
+                                attempt_number,
+                                "refusal",
+                                None,
+                                &[],
+                            )
+                            .await;
+                        }
+                        let message =
+                            "The model declined this request. Disregard any partial response.";
+                        Self::complete_model_exchange_trace(
+                            trace_config.as_ref(),
+                            trace_handle.as_ref(),
+                            Self::error_trace_response("refusal", message.to_owned()),
+                        )
+                        .await;
+                        return Err(OpenBitFunError::AIProvider(AiProviderError::classified(
+                            message.to_owned(),
+                            ErrorCategory::ContentPolicy,
+                        )));
+                    }
                     let disposition = attempts.resolve_stream(
                         lifecycle,
                         StreamObservation {
@@ -1469,22 +1516,6 @@ impl RoundExecutor {
                             invalid_calls: result.tool_calls.iter().any(|call| !call.is_valid()),
                         },
                     );
-                    usage_context.response_model = result.response_model.clone();
-                    self.record_attempt_usage(
-                        &context,
-                        &usage_context,
-                        result.usage.as_ref(),
-                        if result.partial_recovery_reason.is_some()
-                            || reasoning_token_limit_truncated
-                        {
-                            openbitfun_services_core::token_usage::types::ModelRequestOutcome::Failed
-                        } else {
-                            openbitfun_services_core::token_usage::types::ModelRequestOutcome::Completed
-                        },
-                        context_window,
-                        is_subagent,
-                    )
-                    .await;
                     let structured_stream_error = if context
                         .model_request_context
                         .output_schema
@@ -5547,6 +5578,123 @@ pub(super) mod tests {
                     event.event,
                     AgenticEvent::ModelRoundAttemptSuperseded { .. }
                 )));
+        }
+    }
+
+    pub(in crate::agentic::execution) fn anthropic_reply(
+        blocks: Vec<serde_json::Value>,
+        reason: Option<&str>,
+    ) -> (u16, String) {
+        let mut events = vec![json!({"type":"message_start", "message":{
+            "model":"reported-claude", "usage":{"input_tokens":12,"output_tokens":0}}})];
+        events.extend(blocks);
+        events.push(
+            json!({"type":"message_delta","delta":{"stop_reason":reason},
+            "usage":{"output_tokens":3}}),
+        );
+        events.push(json!({"type":"message_stop"}));
+        let body = events
+            .iter()
+            .map(|event| {
+                format!(
+                    "event: {}\ndata: {event}\n\n",
+                    event["type"].as_str().unwrap()
+                )
+            })
+            .collect();
+        (200, body)
+    }
+
+    impl RetryTestServer {
+        pub(in crate::agentic::execution) fn anthropic_client(
+            &self,
+        ) -> Arc<crate::infrastructure::ai::AIClient> {
+            let mut config = self.client().config.clone();
+            config.format = "anthropic".into();
+            config.model = "claude-fable-5-2".into();
+            Arc::new(crate::infrastructure::ai::AIClient::new(config))
+        }
+    }
+
+    #[tokio::test]
+    async fn anthropic_refusal_stops_before_retry_pool_switch_or_tool_execution() {
+        for blocks in [
+            vec![],
+            vec![
+                json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+                json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial"}}),
+                json!({"type":"content_block_stop","index":0}),
+            ],
+            vec![
+                json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call-1","name":"Read","input":{}}}),
+                json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"file_path\":\"unused\"}"}}),
+                json!({"type":"content_block_stop","index":0}),
+            ],
+        ] {
+            let streamed_content = !blocks.is_empty();
+            let server = RetryTestServer::new(vec![
+                anthropic_reply(blocks, Some("refusal")),
+                anthropic_reply(vec![], Some("end_turn")),
+            ]);
+            let executor = test_round_executor();
+            let mut lifecycle = ModelRoundLifecycle::new();
+            let dir = tempfile::tempdir().unwrap();
+            let attempt = crate::agentic::execution::model_pool::test_attempt(
+                Arc::new(std::sync::Mutex::new(Default::default())),
+                dir.path().join("pool-state.json"),
+            );
+            let error = executor
+                .execute_round_with_lifecycle(
+                    server.anthropic_client(),
+                    test_round_context(),
+                    vec![super::AIMessage::user("Test refusal".into())],
+                    None,
+                    None,
+                    &mut lifecycle,
+                    None,
+                    Some(&attempt),
+                )
+                .await
+                .expect_err("refusal must not be committed");
+            assert_eq!(error.error_category(), ErrorCategory::ContentPolicy);
+            assert!(!RoundExecutor::allows_pool_failover(&lifecycle, &error));
+            assert_eq!(server.requests.lock().unwrap().len(), 1);
+            let events = executor.event_queue.dequeue_batch(100).await;
+            assert_eq!(
+                events.iter().any(|e| matches!(&e.event,
+                    AgenticEvent::ModelRoundAttemptSuperseded { diagnostic, .. }
+                        if diagnostic.category == "refusal" && diagnostic.tool_calls.is_empty()
+                )),
+                streamed_content
+            );
+            assert!(!events.iter().any(|e| matches!(
+                e.event,
+                AgenticEvent::ModelRoundCompleted { .. }
+                    | AgenticEvent::ToolEvent {
+                        tool_event: super::ToolEventData::Queued { .. }
+                            | super::ToolEventData::Started { .. }
+                            | super::ToolEventData::Completed { .. },
+                        ..
+                    }
+            )));
+            use openbitfun_services_core::token_usage::types::{
+                model_request_context, ModelRequestOutcome,
+            };
+            let attempts: Vec<_> = events
+                .iter()
+                .filter_map(|e| match &e.event {
+                    AgenticEvent::TokenUsageUpdated { token_details, .. } => {
+                        model_request_context(token_details.as_ref()).unwrap()
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(attempts.len(), 1);
+            assert_eq!(attempts[0].outcome, ModelRequestOutcome::Failed);
+            assert_eq!(
+                attempts[0].response_model.as_deref(),
+                Some("reported-claude")
+            );
         }
     }
 
