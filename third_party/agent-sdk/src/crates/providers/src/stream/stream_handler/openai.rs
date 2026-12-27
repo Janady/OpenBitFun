@@ -210,8 +210,16 @@ pub async fn handle_openai_stream(
         }
 
         let has_empty_choices = sse_data.is_choices_empty();
-        if sse_data.first_choice_has_refusal() {
+        if !saw_refusal && sse_data.first_choice_has_refusal() {
             saw_refusal = true;
+            // Publish the decision independently of text buffering. Some
+            // gateways end at [DONE] or disconnect without a finish reason.
+            let marker = UnifiedResponse {
+                tool_call_completion: Some(ToolCallCompletion::Failed),
+                ..Default::default()
+            };
+            stats.record_unified_response(&marker);
+            let _ = tx_event.send(Ok(marker));
         }
         let mut unified_responses = sse_data.into_unified_responses();
         if saw_refusal {

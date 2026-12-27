@@ -344,19 +344,6 @@ impl StreamResult {
     }
 }
 
-/// Keep a terminal non-normal classification when a trailing metadata event
-/// carries a later normal marker.
-fn merge_terminal_completion(current: &mut Option<ToolCallCompletion>, next: ToolCallCompletion) {
-    match current {
-        Some(existing)
-            if !matches!(
-                existing,
-                ToolCallCompletion::NormalToolUse | ToolCallCompletion::NormalNoToolUse
-            ) => {}
-        _ => *current = Some(next),
-    }
-}
-
 /// Stream processing error with output diagnostics.
 #[derive(Debug)]
 pub struct StreamProcessError {
@@ -1314,6 +1301,10 @@ impl StreamProcessor {
                             debug!("Stream ended normally (no more data)");
                             break;
                         }
+                        // Keep the rejection and its usage. A lost trailer cannot
+                        // make a refused request retryable or safe to continue.
+                        TimedStreamItem::Item(Err(_)) | TimedStreamItem::TimedOut
+                            if ctx.tool_call_completion.is_some_and(ToolCallCompletion::is_rejected) => break,
                         TimedStreamItem::Item(Err(e)) => {
                             let provider_error = e.downcast_ref::<AiProviderError>().cloned();
                             let error_msg = format!("Stream processing error: {}", e);
@@ -1481,7 +1472,7 @@ impl StreamProcessor {
                     }
 
                     if let Some(completion) = tool_call_completion {
-                        merge_terminal_completion(&mut ctx.tool_call_completion, completion);
+                        completion.observe(&mut ctx.tool_call_completion);
                     }
                     if let Some(reason) = finish_reason {
                         self.finish_tool_params_run(&mut ctx).await;
@@ -1520,6 +1511,9 @@ impl StreamProcessor {
         // Tool-call rounds are excluded: they already continue via the normal
         // round loop, and truncated tool arguments have their own repair path.
         if ctx.partial_recovery_reason.is_none()
+            && !ctx
+                .tool_call_completion
+                .is_some_and(ToolCallCompletion::is_rejected)
             && ctx.tool_calls.is_empty()
             && !ctx.full_text.trim().is_empty()
         {
@@ -2832,9 +2826,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stalled_stream_preserves_filter_and_reported_usage() {
+        let stream = iter(vec![Ok(UnifiedResponse {
+            tool_call_completion: Some(ToolCallCompletion::ContentFiltered),
+            usage: Some(sample_usage(9)),
+            ..Default::default()
+        })])
+        .chain(futures::stream::pending())
+        .boxed();
+        let result = build_processor()
+            .process_stream(
+                stream,
+                Some(Duration::from_millis(30)),
+                None,
+                "s".into(),
+                "t".into(),
+                "r".into(),
+                "a".into(),
+                1,
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("a stalled trailer must not trigger a retry");
+        assert_eq!(
+            result.tool_call_completion,
+            Some(ToolCallCompletion::ContentFiltered)
+        );
+        assert_eq!(result.usage.unwrap().total_token_count, 9);
+        assert!(result.partial_recovery_reason.is_none());
+    }
+
+    #[tokio::test]
     async fn trailing_normal_completion_does_not_erase_terminal_non_normal_completion() {
         let processor = build_processor();
         let stream = iter(vec![
+            Ok(UnifiedResponse {
+                text: Some("partial".into()),
+                finish_reason: Some("length".into()),
+                tool_call_completion: Some(ToolCallCompletion::OutputLimit),
+                ..Default::default()
+            }),
             Ok(UnifiedResponse {
                 finish_reason: Some("stop".to_string()),
                 tool_call_completion: Some(ToolCallCompletion::Failed),
@@ -2844,6 +2875,7 @@ mod tests {
                 tool_call_completion: Some(ToolCallCompletion::NormalNoToolUse),
                 ..Default::default()
             }),
+            Err(anyhow::anyhow!("fixture trailer failure")),
         ])
         .boxed();
 
@@ -2862,6 +2894,7 @@ mod tests {
             .await
             .expect("stream result");
 
+        assert!(result.partial_recovery_reason.is_none());
         assert_eq!(
             result.tool_call_completion,
             Some(ToolCallCompletion::Failed)

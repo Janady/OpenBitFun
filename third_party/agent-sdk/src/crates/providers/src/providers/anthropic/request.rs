@@ -533,12 +533,12 @@ fn try_build_request_body_with_context(
     // replace its thinking fields. Check the effective request only after both.
     let wire_model = request_body["model"].as_str().unwrap_or(&model_name);
     let wire_model = reasoning::claude_model_name(wire_model);
-    suspend_thinking_for_unsigned_tool_loop(&mut request_body, &wire_model);
     if reasoning::uses_fable_51_request_rules(&wire_model) {
+        // Unsigned tool history can remove `thinking`, masking an invalid override.
         enforce_fable_request_rules(&mut request_body)?;
-    } else {
-        sanitize_sampling_params_for_thinking(&mut request_body);
     }
+    suspend_thinking_for_unsigned_tool_loop(&mut request_body, &wire_model);
+    sanitize_sampling_params_for_thinking(&mut request_body);
 
     shared::log_request_body("ai::anthropic_stream_request", &request_body);
 
@@ -1639,6 +1639,36 @@ mod tests {
             assert_eq!(provider.category, ErrorCategory::InvalidRequest);
             assert!(provider.http_status.is_none());
         }
+    }
+
+    #[test]
+    fn fable_validates_thinking_before_unsigned_tool_loop_recovery() {
+        let mut client = cache_test_client();
+        client.config.model = "claude-fable-5-2".into();
+        let build = |thinking: serde_json::Value| {
+            try_build_request_body(
+                &client,
+                &client.config.request_url,
+                None,
+                vec![
+                    serde_json::json!({"role":"assistant","content":[
+                        {"type":"tool_use","id":"t1","name":"Read","input":{}}
+                    ]}),
+                    serde_json::json!({"role":"user","content":[
+                        {"type":"tool_result","tool_use_id":"t1","content":"ok"}
+                    ]}),
+                ],
+                None,
+                Some(serde_json::json!({"thinking": thinking})),
+            )
+        };
+        for mode in ["enabled", "adaptive"] {
+            let error = build(serde_json::json!({"type":mode,"budget_tokens":2048})).unwrap_err();
+            let provider = error.downcast_ref::<AiProviderError>().unwrap();
+            assert_eq!(provider.category, ErrorCategory::InvalidRequest);
+        }
+        let body = build(serde_json::json!({"type":"adaptive"})).unwrap();
+        assert!(body.get("thinking").is_none());
     }
 
     #[test]

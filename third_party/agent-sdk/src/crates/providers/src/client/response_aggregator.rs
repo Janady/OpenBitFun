@@ -109,7 +109,7 @@ async fn aggregate_stream_response_inner(
                 }
 
                 if let Some(completion) = chunk_tool_call_completion {
-                    merge_terminal_completion(&mut tool_call_completion, completion);
+                    completion.observe(&mut tool_call_completion);
                 }
 
                 if let Some(finish_reason_) = chunk_finish_reason {
@@ -151,6 +151,8 @@ async fn aggregate_stream_response_inner(
                     }
                 }
             }
+            // An error after a refusal must not turn it into a retryable transport failure.
+            Err(_) if tool_call_completion.is_some_and(ToolCallCompletion::is_rejected) => break,
             Err(e) => return Err(e),
         }
     }
@@ -186,19 +188,6 @@ async fn aggregate_stream_response_inner(
     })
 }
 
-/// Preserve the authoritative non-normal terminal fact even when an adapter
-/// emits a later normal completion marker on a trailing metadata chunk.
-fn merge_terminal_completion(current: &mut Option<ToolCallCompletion>, next: ToolCallCompletion) {
-    match current {
-        Some(existing)
-            if !matches!(
-                existing,
-                ToolCallCompletion::NormalToolUse | ToolCallCompletion::NormalNoToolUse
-            ) => {}
-        _ => *current = Some(next),
-    }
-}
-
 pub(crate) fn unified_usage_to_gemini_usage(usage: UnifiedTokenUsage) -> GeminiUsage {
     GeminiUsage {
         prompt_token_count: usage.prompt_token_count,
@@ -224,8 +213,11 @@ mod tests {
         };
         let aggregated = aggregate_stream_response(StreamResponse {
             stream: Box::pin(futures::stream::iter(vec![
+                chunk(Some(ToolCallCompletion::Unknown)),
+                chunk(Some(ToolCallCompletion::OutputLimit)),
                 chunk(Some(ToolCallCompletion::Failed)),
                 chunk(Some(ToolCallCompletion::NormalNoToolUse)),
+                Err(anyhow::anyhow!("connection closed after refusal")),
             ])),
             raw_sse_rx: None,
             trace_handle: None,
