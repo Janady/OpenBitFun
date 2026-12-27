@@ -114,6 +114,32 @@ pub async fn paste_entry(
     Ok(path)
 }
 
+fn paste_names(name: &str) -> impl Iterator<Item = String> + '_ {
+    let (stem, suffix) = name
+        .rfind('.')
+        .filter(|&i| i != 0)
+        .map_or((name, ""), |i| name.split_at(i));
+    std::iter::once(name.to_owned()).chain((1u64..).map(move |i| format!("{stem} ({i}){suffix}")))
+}
+
+/// Pick the same numbered name as clipboard publication. This is a suggestion:
+/// the upload still requires an absent destination when it commits.
+pub async fn upload_copy_target(
+    fs: &dyn WorkspaceFileSystem,
+    parent: &str,
+    name: &str,
+    remote: bool,
+) -> Result<String> {
+    validate_paste_name(name, remote)?;
+    for child in paste_names(name) {
+        let path = fs.join_path(parent, &[&child]);
+        if fs.path_kind_no_follow(&path).await?.is_none() {
+            return Ok(path);
+        }
+    }
+    bail!("Upload copy name exhausted")
+}
+
 /// Publish a completed tree or file in one no-replace move. Only the private
 /// stage is modified while negotiating a numbered copy with concurrent writers.
 pub async fn publish_paste(
@@ -132,16 +158,7 @@ pub async fn publish_paste(
     let lock = write_guard(format!("clipboard-publish:{parent}"));
     let _guard = lock.lock().await;
     let mut staged = fs.join_path(stage, &["item"]);
-    let (stem, suffix) = name
-        .rfind('.')
-        .filter(|&i| i != 0)
-        .map_or((name, ""), |i| name.split_at(i));
-    for index in 0u64.. {
-        let child = if index == 0 {
-            name.to_owned()
-        } else {
-            format!("{stem} ({index}){suffix}")
-        };
+    for child in paste_names(name) {
         let destination = fs.join_path(parent, &[&child]);
         if fs.path_kind_no_follow(&destination).await?.is_some() {
             continue;
@@ -609,6 +626,25 @@ mod tests {
             confine_to_root: false,
         }
     }
+    #[tokio::test]
+    async fn upload_copy_names_skip_files_and_directories_and_preserve_extensions() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let fs = crate::workspace::LocalWorkspaceFs;
+        std::fs::write(root.join("a.b.txt"), b"original").unwrap();
+        std::fs::create_dir(root.join("a.b (1).txt")).unwrap();
+        let target = upload_copy_target(&fs, root.to_str().unwrap(), "a.b.txt", false)
+            .await
+            .unwrap();
+        assert_eq!(std::path::Path::new(&target), root.join("a.b (2).txt"));
+        assert!(!std::path::Path::new(&target).exists());
+        assert!(
+            upload_copy_target(&fs, root.to_str().unwrap(), "../a", false)
+                .await
+                .is_err()
+        );
+    }
+
     #[tokio::test]
     async fn upload_resume_duplicate_scope_and_atomic_publication() {
         let root = tempfile::tempdir().unwrap();

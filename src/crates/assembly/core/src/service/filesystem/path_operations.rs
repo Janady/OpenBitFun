@@ -456,10 +456,14 @@ pub async fn rename(
     let source = remote(from, hint).await?;
     let destination = remote(to, hint).await?;
     match (source, destination) {
-        (Some((fs, id)), Some((_, target))) if id == target => {
-            fs.rename(&id, from, to).await.map_err(|e| e.to_string())
-        }
-        (None, None) => service.move_file(from, to).await.map_err(|e| e.to_string()),
+        (Some((fs, id)), Some((_, target))) if id == target => fs
+            .rename_new(&id, from, to)
+            .await
+            .map_err(|e| e.to_string()),
+        (None, None) => service
+            .rename_new(from, to)
+            .await
+            .map_err(|e| e.to_string()),
         _ => Err("Rename cannot cross filesystem connections".into()),
     }
 }
@@ -517,8 +521,7 @@ pub async fn exists(
     Ok(service.exists(path).await)
 }
 
-/// Create an empty file, mirroring the desktop `create_file` semantics
-/// (truncating an existing path) on either side of a filesystem connection.
+/// Create an empty file without replacing an existing entry on either host.
 pub async fn create_empty_file(
     service: &FileSystemService,
     path: &str,
@@ -526,18 +529,13 @@ pub async fn create_empty_file(
 ) -> Result<(), String> {
     if let Some((fs, id)) = remote(path, hint).await? {
         return fs
-            .write_file(&id, path, b"")
+            .create_empty_file(&id, path)
             .await
             .map_err(|e| format!("Failed to create remote file: {e}"));
     }
     service
-        .write_file_with_options(
-            path,
-            "",
-            crate::infrastructure::FileOperationOptions::default(),
-        )
+        .create_empty_file(path)
         .await
-        .map(|_| ())
         .map_err(|e| format!("Failed to create file: {e}"))
 }
 
@@ -730,8 +728,22 @@ mod tests {
             .join("created.txt")
             .to_string_lossy()
             .to_string();
-        std::fs::write(&path, "stale bytes").unwrap();
-        // Desktop `create_file` truncates an existing path.
+        let other = format!("{path}.other");
+        std::fs::write(&other, "target").unwrap();
+        let err = super::create_empty_file(&service, &other, Some(""))
+            .await
+            .unwrap_err();
+        assert!(err.contains("FILE_ALREADY_EXISTS"), "{err}");
+        std::fs::write(&path, "source").unwrap();
+        let err = super::rename(&service, &path, &other, Some(""))
+            .await
+            .unwrap_err();
+        assert!(err.contains("FILE_ALREADY_EXISTS"), "{err}");
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "target");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "source");
+        super::rename(&service, &path, &format!("{path}.moved"), Some(""))
+            .await
+            .unwrap();
         super::create_empty_file(&service, &path, Some(""))
             .await
             .unwrap();

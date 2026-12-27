@@ -308,7 +308,14 @@ async fn workspace_container_clipboard_upload_waits_for_write_and_never_replaces
     assert_eq!(std::fs::read_dir(&destination).unwrap().count(), 1);
     assert!(staged.is_dir());
     let numbered = stage.join("folder (1)");
-    fs.rename(&path(&staged), &path(&numbered)).await.unwrap();
+    fs.rename_new(&path(&staged), &path(&numbered))
+        .await
+        .unwrap();
+    assert!(fs
+        .rename_new(&path(&numbered), &path(&destination))
+        .await
+        .is_err());
+    assert_eq!(std::fs::read_dir(&destination).unwrap().count(), 1);
     fs.rename_new(&path(&numbered), &path(&root.join("folder (1)")))
         .await
         .unwrap();
