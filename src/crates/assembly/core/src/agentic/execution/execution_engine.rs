@@ -754,6 +754,16 @@ pub(crate) trait TurnPostprocessor: Send + Sync {
     async fn on_completion(&self, agent_type: &str, context: &ExecutionContext, completed: bool);
 }
 
+// A forced final reply explains why execution stopped. Its presence alone
+// does not make the task successful, even if the model wrote the reply.
+fn turn_task_completed(finish_reason: &str, has_final_response: bool) -> bool {
+    match finish_reason {
+        "complete" => has_final_response,
+        "background_quiet" => true,
+        _ => false,
+    }
+}
+
 /// Execution engine
 pub struct ExecutionEngine {
     turn_postprocessor: Option<Arc<dyn TurnPostprocessor>>,
@@ -5483,10 +5493,8 @@ impl ExecutionEngine {
 
                 total_tools += round_result.tool_calls.len();
 
-                // Track partial recovery reason from the last round
-                if round_result.partial_recovery_reason.is_some() {
-                    last_partial_recovery_reason = round_result.partial_recovery_reason.clone();
-                }
+                // A clean continuation supersedes the preceding partial response.
+                last_partial_recovery_reason.clone_from(&round_result.partial_recovery_reason);
 
                 // Varying the progress wording must not change a repeated
                 // call's signature. The committed messages retain the label.
@@ -5797,12 +5805,14 @@ impl ExecutionEngine {
         );
         let (mut completed_rounds, finalization_reason) = turn.into_result();
 
-        // P1-6: Track the actual termination reason for downstream reporting.
-        // Defaults to "complete" (model produced a final answer naturally).
-        let effective_finish_reason: &'static str = match finalization_reason {
-            Some(r) => r,
-            None => "complete",
-        };
+        // A partial answer may stop without a continuation (e.g. cancellation).
+        // Preserve any more specific boundary, including a user handoff.
+        let finalization_reason = finalization_reason.or_else(|| {
+            last_partial_recovery_reason
+                .as_ref()
+                .map(|_| "partial_truncated")
+        });
+        let effective_finish_reason = finalization_reason.unwrap_or("complete");
         let mut has_final_response = finalization_reason.is_none();
         let mut used_local_final_response_synthesis = false;
 
@@ -6005,23 +6015,14 @@ impl ExecutionEngine {
         );
 
         let finish_reason = FinishReason::Complete;
-        // Some abnormal turn endings still go through the completed-event path
-        // so the UI can explain the termination cause inline even when the turn
-        // ended without a final assistant reply.
-        let success = has_final_response
-            || effective_finish_reason == "background_quiet"
-            || matches!(
-                effective_finish_reason,
-                "max_rounds" | "repeated_tool_failures" | "user_steering"
-            );
+        // Keep the completed event and the final text for abnormal endings.
+        // A steering handoff settles this turn but leaves the task to the next one.
+        let task_completed = turn_task_completed(effective_finish_reason, has_final_response);
+        let success = task_completed || effective_finish_reason == "user_steering";
 
         if let Some(hook) = self.turn_postprocessor.as_ref() {
-            hook.on_completion(
-                &agent_type,
-                &context,
-                success && effective_finish_reason != "user_steering",
-            )
-            .await;
+            hook.on_completion(&agent_type, &context, task_completed)
+                .await;
         }
 
         let background_delivery = if let Some(initial) = context
@@ -6047,7 +6048,7 @@ impl ExecutionEngine {
                     &context.session_id,
                     &context.dialog_turn_id,
                     initial,
-                    success && last_partial_recovery_reason.is_none(),
+                    task_completed,
                     effective_finish_reason,
                     &final_message,
                     &messages,
@@ -9334,6 +9335,27 @@ mod tests {
         let summary = TurnExecution::tool_signature_args_summary(args);
 
         assert_eq!(summary, args);
+    }
+
+    #[test]
+    fn turn_completion_distinguishes_final_text_from_task_success() {
+        assert!(super::turn_task_completed("complete", true));
+        assert!(!super::turn_task_completed("complete", false));
+        assert!(super::turn_task_completed("background_quiet", false));
+        for reason in [
+            "max_rounds",
+            "repeated_tool_failures",
+            "partial_truncated",
+            "empty_round",
+            "user_steering",
+        ] {
+            for has_final_response in [false, true] {
+                assert!(
+                    !super::turn_task_completed(reason, has_final_response),
+                    "{reason}, has_final_response={has_final_response}"
+                );
+            }
+        }
     }
 
     #[test]
