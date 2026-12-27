@@ -618,14 +618,25 @@ impl RemoteFileService {
         })
     }
 
-    /// Create one directory on the remote server without replacing an existing entry.
-    pub async fn create_dir(&self, connection_id: &str, path: &str) -> anyhow::Result<()> {
+    /// Explorer creates may include missing parents, but the final directory
+    /// must be new. Keep recursive=false and WorkspaceFileSystem::create_dir_new
+    /// strictly single-level, like the local provider.
+    pub async fn create_dir_with_parents(
+        &self,
+        connection_id: &str,
+        path: &str,
+    ) -> anyhow::Result<()> {
         let trimmed = path.trim_end_matches('/');
         if let Some((parent, _)) = trimmed.rsplit_once('/') {
             if !parent.is_empty() && parent != "/" {
                 self.create_dir_all(connection_id, parent).await?;
             }
         }
+        self.create_dir(connection_id, path).await
+    }
+
+    /// Create one directory on the remote server without replacing an existing entry.
+    pub async fn create_dir(&self, connection_id: &str, path: &str) -> anyhow::Result<()> {
         let manager = self.get_manager(connection_id).await?;
         let result = if manager.is_shell_workspace(connection_id).await {
             manager.container_mkdir(connection_id, path, false).await

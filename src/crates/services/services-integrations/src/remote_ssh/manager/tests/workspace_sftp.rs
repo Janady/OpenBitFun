@@ -1489,6 +1489,24 @@ async fn openssh_clipboard_folder_publication_preserves_existing_destination() {
         directory.to_string().contains("FILE_ALREADY_EXISTS"),
         "{directory}"
     );
+    let nested = root.join("missing-parent/child");
+    assert!(fs
+        .create_dir("sftp-test", nested.to_str().unwrap())
+        .await
+        .is_err());
+    assert!(!root.join("missing-parent").exists());
+    fs.create_dir_with_parents("sftp-test", nested.to_str().unwrap())
+        .await
+        .unwrap();
+    assert!(nested.is_dir());
+    let collision = fs
+        .create_dir_with_parents("sftp-test", nested.to_str().unwrap())
+        .await
+        .unwrap_err();
+    assert!(
+        collision.to_string().contains("FILE_ALREADY_EXISTS"),
+        "{collision}"
+    );
     let fresh_dir = root.join("fresh-dir");
     fs.create_dir("sftp-test", fresh_dir.to_str().unwrap())
         .await

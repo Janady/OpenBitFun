@@ -331,7 +331,7 @@ async fn workspace_container_clipboard_upload_waits_for_write_and_never_replaces
 async fn workspace_container_directory_creation_is_exclusive() {
     use openbitfun_runtime_ports::WorkspaceFileSystem;
     let temp = tempfile::tempdir().unwrap();
-    let (_, fs) = shell_workspace_provider_fixture(temp.path()).await;
+    let (manager, fs) = shell_workspace_provider_fixture(temp.path()).await;
     let root = temp.path().canonicalize().unwrap();
     let path = |p: &std::path::Path| p.to_str().unwrap().to_owned();
     let existing = root.join("existing");
@@ -344,6 +344,14 @@ async fn workspace_container_directory_creation_is_exclusive() {
     assert!(error.to_string().contains("FILE_ALREADY_EXISTS"), "{error}");
     assert_eq!(std::fs::read(&file).unwrap(), b"keep");
     let nested = root.join("parent/child");
-    fs.create_dir_new(&path(&nested)).await.unwrap();
+    assert!(fs.create_dir_new(&path(&nested)).await.is_err());
+    assert!(!root.join("parent").exists());
+    let service = crate::remote_ssh::RemoteFileService::new(std::sync::Arc::new(
+        tokio::sync::RwLock::new(Some(manager)),
+    ));
+    service
+        .create_dir_with_parents("workspace-shell-fixture", &path(&nested))
+        .await
+        .unwrap();
     assert!(nested.is_dir());
 }

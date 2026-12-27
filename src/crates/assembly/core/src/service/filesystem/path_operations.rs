@@ -499,7 +499,10 @@ pub async fn create_directory(
     hint: Option<&str>,
 ) -> Result<(), String> {
     if let Some((fs, id)) = remote(path, hint).await? {
-        return fs.create_dir(&id, path).await.map_err(|e| e.to_string());
+        return fs
+            .create_dir_with_parents(&id, path)
+            .await
+            .map_err(|e| e.to_string());
     }
     service
         .create_directory(path)

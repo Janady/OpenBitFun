@@ -885,7 +885,7 @@ pub async fn create_directory(
                 .await
                 .map_err(|e| format!("Remote file service not available: {}", e))?;
             remote_fs
-                .create_dir(&entry.connection_id, &requested_path)
+                .create_dir_with_parents(&entry.connection_id, &requested_path)
                 .await
                 .map_err(|e| format!("Failed to create remote directory: {}", e))
         }
