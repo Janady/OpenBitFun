@@ -473,6 +473,8 @@ pub struct UpdateWorkspaceInfoRequest {
 
 #[derive(Debug, Deserialize)]
 pub struct TestAIConfigConnectionRequest {
+    #[serde(default, rename = "imageOnly")]
+    pub image_only: bool,
     pub config: openbitfun_core::service::config::types::AIModelConfig,
 }
 
@@ -1109,13 +1111,17 @@ pub async fn test_ai_config_connection(
     let model_id = request.config.id.clone();
     state
         .config_service
-        .run_model_connection_test(&model_id, probe_model_connection(&state, request.config))
+        .run_model_connection_test(
+            &model_id,
+            probe_model_connection(&state, request.config, request.image_only),
+        )
         .await
 }
 
 async fn probe_model_connection(
     state: &State<'_, AppState>,
     config: openbitfun_core::service::config::types::AIModelConfig,
+    image_only: bool,
 ) -> Result<openbitfun_core::util::types::ConnectionTestResult, String> {
     let model_name = config.model_name.clone();
     if let Some(result) = openbitfun_core::agentic::execution::round_model_routing::configuration::test_configured_router_connection(&config)
@@ -1142,7 +1148,10 @@ async fn probe_model_connection(
             e
         })?;
 
-    match ai_client.test_model_connection(supports_image_input).await {
+    match ai_client
+        .test_model_connection_stage(supports_image_input, image_only)
+        .await
+    {
         Ok(result) => {
             info!(
                 "AI config connection test completed: model={}, success={}, response_time={}ms",
