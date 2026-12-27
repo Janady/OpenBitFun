@@ -1590,6 +1590,9 @@ mod tests {
             "claude-fable-5-1",
             "anthropic/claude-fable-5.2",
             "global.anthropic.claude-mythos-5-2",
+            "eu.anthropic.claude-fable-5-1",
+            "apac.anthropic.claude-mythos-5.2",
+            "anthropic.claude-fable-5.2",
         ] {
             let body = build_request_body(
                 &client,

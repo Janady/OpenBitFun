@@ -3,7 +3,9 @@
 //! Executes a single model round: calls AI, processes streaming responses, executes tools
 
 use super::model_exchange_trace::prepare_model_exchange_trace;
-use super::model_requests::{is_refusal, ModelRequests, ProductModelRequests};
+use super::model_requests::{
+    is_refusal, is_refusal_completion, ModelRequests, ProductModelRequests,
+};
 use super::stream_processor::{
     StreamProcessError, StreamProcessOptions, StreamProcessor, StreamResult,
 };
@@ -1457,7 +1459,8 @@ impl RoundExecutor {
                     });
                     let reasoning_token_limit_truncated =
                         result.is_reasoning_only_token_limit_truncation();
-                    let refused = is_refusal(result.finish_reason.as_deref());
+                    let refused = is_refusal(result.finish_reason.as_deref())
+                        || is_refusal_completion(result.tool_call_completion);
                     usage_context.response_model = result.response_model.clone();
                     self.record_attempt_usage(
                         &context,
@@ -5699,6 +5702,69 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn gemini_safety_refusal_stops_before_retry_pool_switch_or_tool_execution() {
+        for payload in [
+            json!({"candidates":[{"content":{"role":"model","parts":[
+                {"text":"partial"},
+                {"functionCall":{"id":"call-1","name":"Read","args":{"file_path":"unused"}}}
+            ]},"finishReason":"SAFETY"}]}),
+            json!({"candidates":[{"content":{"role":"model","parts":[
+                {"functionCall":{"id":"call-2","name":"Read","args":{"file_path":"unused"}}}
+            ]},"finishReason":"BLOCKLIST"}]}),
+            json!({"promptFeedback":{"blockReason":"PROHIBITED_CONTENT"}}),
+        ] {
+            let server = RetryTestServer::new(vec![
+                (200, format!("data: {payload}\n\n")),
+                (
+                    200,
+                    format!(
+                        "data: {}\n\n",
+                        json!({"candidates":[{"content":{"role":"model","parts":[{"text":"Recovered"}]},"finishReason":"STOP"}]})
+                    ),
+                ),
+            ]);
+            let mut config = (*server.client()).clone();
+            config.config.format = "gemini".into();
+            config.config.model = "gemini-3-pro".into();
+            let client = Arc::new(config);
+            let executor = test_round_executor();
+            let mut lifecycle = ModelRoundLifecycle::new();
+            let dir = tempfile::tempdir().unwrap();
+            let attempt = crate::agentic::execution::model_pool::test_attempt(
+                Arc::new(std::sync::Mutex::new(Default::default())),
+                dir.path().join("pool-state.json"),
+            );
+            let error = executor
+                .execute_round_with_lifecycle(
+                    client,
+                    test_round_context(),
+                    vec![super::AIMessage::user("Test refusal".into())],
+                    None,
+                    None,
+                    &mut lifecycle,
+                    None,
+                    Some(&attempt),
+                )
+                .await
+                .expect_err("safety refusal must not be committed");
+            assert_eq!(error.error_category(), ErrorCategory::ContentPolicy);
+            assert!(!RoundExecutor::allows_pool_failover(&lifecycle, &error));
+            assert_eq!(server.requests.lock().unwrap().len(), 1);
+            let events = executor.event_queue.dequeue_batch(100).await;
+            assert!(!events.iter().any(|e| matches!(
+                e.event,
+                AgenticEvent::ModelRoundCompleted { .. }
+                    | AgenticEvent::ToolEvent {
+                        tool_event: super::ToolEventData::Queued { .. }
+                            | super::ToolEventData::Started { .. }
+                            | super::ToolEventData::Completed { .. },
+                        ..
+                    }
+            )));
+        }
+    }
+
+    #[tokio::test]
     async fn provider_rejections_stop_after_one_request_for_http_and_stream_errors() {
         for (status, code, category) in [
             (401, "invalid_api_key", ErrorCategory::Auth),
@@ -6122,6 +6188,7 @@ pub(super) mod tests {
             first_visible_output_ms: None,
             partial_recovery_reason: Some("tool arguments invalid".to_string()),
             finish_reason: Some("tool_calls".to_string()),
+            tool_call_completion: None,
         };
 
         let trace = RoundExecutor::error_trace_response_from_stream_result(

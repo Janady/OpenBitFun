@@ -193,6 +193,13 @@ impl OpenAISSEData {
         self.choices.is_empty()
     }
 
+    pub fn first_choice_has_refusal(&self) -> bool {
+        self.choices
+            .first()
+            .and_then(|choice| choice.delta.refusal.as_deref())
+            .is_some_and(|refusal| !refusal.is_empty())
+    }
+
     pub fn first_choice_tool_call_count(&self) -> usize {
         self.choices
             .first()
@@ -247,6 +254,7 @@ impl OpenAISSEData {
 
         // Treat empty strings the same as absent fields for assistant text (MiniMax sends
         // `content: ""` in reasoning-only chunks). Surface structured `refusal` if content is empty.
+        let has_refusal = refusal.as_deref().is_some_and(|s| !s.is_empty());
         let content = content
             .filter(|s| !s.is_empty())
             .or_else(|| refusal.filter(|s| !s.is_empty()));
@@ -312,8 +320,13 @@ impl OpenAISSEData {
         }
 
         if let Some(finish_reason) = finish_reason {
+            let terminal_completion = if has_refusal {
+                ToolCallCompletion::Failed
+            } else {
+                map_openai_finish_reason(&finish_reason)
+            };
             if let Some(last_response) = responses.last_mut() {
-                last_response.tool_call_completion = Some(map_openai_finish_reason(&finish_reason));
+                last_response.tool_call_completion = Some(terminal_completion);
                 last_response.finish_reason = Some(finish_reason);
                 return responses;
             }
@@ -325,7 +338,7 @@ impl OpenAISSEData {
                 thinking_signature: None,
                 tool_call: None,
                 usage,
-                tool_call_completion: Some(map_openai_finish_reason(&finish_reason)),
+                tool_call_completion: Some(terminal_completion),
                 finish_reason: Some(finish_reason),
                 provider_metadata: None,
                 response_model: None,

@@ -6,17 +6,35 @@ use std::sync::Arc;
 use crate::infrastructure::ai::{AIClient, AIClientFactory, StreamResponse};
 use crate::util::errors::OpenBitFunResult;
 use crate::util::types::{Message, ToolDefinition};
+use openbitfun_ai_adapters::tool_call_accumulator::ToolCallCompletion;
 use openbitfun_ai_adapters::ModelExchangeTraceConfig;
 use openbitfun_core_types::ModelRequestContext;
 
 /// A refusal can arrive on an otherwise successful stream after text or tool deltas.
 pub(super) fn is_refusal(reason: Option<&str>) -> bool {
     reason.is_some_and(|reason| {
-        let reason = reason.trim();
-        reason.eq_ignore_ascii_case("refusal")
-            || reason.eq_ignore_ascii_case("content_filter")
-            || reason.eq_ignore_ascii_case("incomplete:content_filter")
+        matches!(
+            reason.trim().to_ascii_lowercase().as_str(),
+            "refusal"
+                | "content_filter"
+                | "incomplete:content_filter"
+                | "safety"
+                | "recitation"
+                | "blocklist"
+                | "prohibited_content"
+                | "spii"
+        )
     })
+}
+
+/// Normalized terminal classifications that represent a policy refusal or
+/// safety filter. `Failed` is how Anthropic and structured refusals report a
+/// refused turn; `ContentFiltered` is provider content/safety filtering.
+pub(super) fn is_refusal_completion(completion: Option<ToolCallCompletion>) -> bool {
+    matches!(
+        completion,
+        Some(ToolCallCompletion::ContentFiltered | ToolCallCompletion::Failed)
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,20 +66,25 @@ pub(super) fn text_response_issue(
     response: &openbitfun_ai_adapters::GeminiResponse,
 ) -> Option<TextResponseIssue> {
     let reason = response.finish_reason.as_deref().map(str::trim);
-    if is_refusal(reason) {
+    let completion = response.tool_call_completion;
+    if is_refusal(reason) || is_refusal_completion(completion) {
         return Some(TextResponseIssue::Refusal);
-    }
-    if reason.is_some_and(super::is_token_limit_finish_reason) {
-        return Some(TextResponseIssue::OutputLimit);
     }
     if reason.is_some_and(|r| r.eq_ignore_ascii_case("model_context_window_exceeded")) {
         return Some(TextResponseIssue::ContextLimit);
+    }
+    if reason.is_some_and(super::is_token_limit_finish_reason)
+        || completion == Some(ToolCallCompletion::OutputLimit)
+    {
+        return Some(TextResponseIssue::OutputLimit);
     }
     if response.tool_calls.is_some() {
         return Some(TextResponseIssue::ToolCalls);
     }
     let complete = if format.trim().eq_ignore_ascii_case("anthropic") {
-        reason.is_some_and(|r| r.eq_ignore_ascii_case("end_turn"))
+        reason.is_some_and(|r| {
+            r.eq_ignore_ascii_case("end_turn") || r.eq_ignore_ascii_case("stop_sequence")
+        })
     } else {
         reason.is_none_or(|r| {
             r.is_empty()

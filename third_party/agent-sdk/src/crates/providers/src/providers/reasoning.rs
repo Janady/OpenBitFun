@@ -284,13 +284,17 @@ fn strip_model_provider_prefix(model_name: &str) -> String {
 
 pub(crate) fn claude_model_name(model_name: &str) -> String {
     let model = strip_model_provider_prefix(model_name);
-    match model
-        .strip_prefix("us.anthropic.")
-        .or_else(|| model.strip_prefix("global.anthropic."))
-    {
-        Some(id) => id.to_owned(),
-        None => model,
-    }
+    [
+        "us.anthropic.",
+        "eu.anthropic.",
+        "apac.anthropic.",
+        "global.anthropic.",
+        "anthropic.",
+    ]
+    .into_iter()
+    .find_map(|prefix| model.strip_prefix(prefix))
+    .map(str::to_owned)
+    .unwrap_or(model)
 }
 
 fn is_model_date_stamp(token: &str) -> bool {
@@ -959,6 +963,27 @@ mod tests {
             anthropic_thinking_capability("claude-opus-4.7"),
             AnthropicThinkingCapability::AdaptiveOnly
         );
+        for model in [
+            "us.anthropic.claude-opus-4-6",
+            "eu.anthropic.claude-opus-4-6",
+            "apac.anthropic.claude-opus-4-6",
+            "global.anthropic.claude-opus-4-6",
+            "anthropic.claude-opus-4-6",
+        ] {
+            assert_eq!(
+                anthropic_thinking_capability(model),
+                AnthropicThinkingCapability::AdaptivePreferred,
+                "{model}"
+            );
+        }
+        for model in [
+            "eu.anthropic.claude-fable-5-1",
+            "apac.anthropic.claude-mythos-5.2",
+        ] {
+            assert!(super::uses_fable_51_request_rules(
+                &super::claude_model_name(model)
+            ));
+        }
     }
 
     #[test]

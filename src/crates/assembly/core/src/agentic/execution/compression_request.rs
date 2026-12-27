@@ -139,6 +139,7 @@ mod tests {
             tool_calls: None,
             usage: None,
             finish_reason: None,
+            tool_call_completion: None,
             provider_metadata: None,
         })
     }
@@ -259,6 +260,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn compression_rejects_normalized_refusal_and_output_limit_completions() {
+        use openbitfun_ai_adapters::tool_call_accumulator::ToolCallCompletion;
+        for (completion, category) in [
+            (
+                ToolCallCompletion::ContentFiltered,
+                ErrorCategory::ContentPolicy,
+            ),
+            (ToolCallCompletion::Failed, ErrorCategory::ContentPolicy),
+            (ToolCallCompletion::OutputLimit, ErrorCategory::ModelError),
+        ] {
+            let mut requests = 0;
+            let error = request_summary_with("openai", || {
+                requests += 1;
+                let mut response = empty().unwrap();
+                response.finish_reason = Some("stop".into());
+                response.tool_call_completion = Some(completion);
+                response.text = "summary".into();
+                std::future::ready(Ok(response))
+            })
+            .await
+            .unwrap_err();
+            assert_eq!(requests, 1);
+            assert_eq!(error.error_category(), category, "{completion:?}");
+        }
+    }
+
+    #[tokio::test]
     async fn compression_accepts_only_complete_anthropic_summaries() {
         use crate::agentic::execution::round_executor::tests::anthropic_reply;
         use serde_json::json;
@@ -269,6 +297,7 @@ mod tests {
             Some("model_context_window_exceeded"),
             None,
             Some("end_turn"),
+            Some("stop_sequence"),
         ] {
             let blocks = vec![
                 json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
@@ -287,7 +316,9 @@ mod tests {
             .await;
             assert_eq!(server.requests.lock().unwrap().len(), 1, "{reason:?}");
             match reason {
-                Some("end_turn") => assert_eq!(result.unwrap().summary, "summary"),
+                Some("end_turn" | "stop_sequence") => {
+                    assert_eq!(result.unwrap().summary, "summary")
+                }
                 Some("refusal") => assert_eq!(
                     result.unwrap_err().error_category(),
                     ErrorCategory::ContentPolicy

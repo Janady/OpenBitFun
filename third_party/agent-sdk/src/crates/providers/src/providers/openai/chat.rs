@@ -1017,4 +1017,36 @@ mod tests {
         assert_eq!(gw_body["max_tokens"], json!(8192));
         assert!(gw_body.get("max_completion_tokens").is_none());
     }
+
+    #[tokio::test]
+    async fn structured_refusal_stream_keeps_visible_text_and_marks_failed_completion() {
+        let body = concat!(
+            "data: {\"id\":\"refusal\",\"model\":\"fixture-model\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\",\"refusal\":\"I cannot help with that.\"}}]}\n\n",
+            "data: {\"id\":\"refusal\",\"model\":\"fixture-model\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n",
+        );
+        let fixture = Fixture::new(vec![(StatusCode::OK, body)]).await;
+        let mut response = send_stream(&client(&fixture.url), vec![], None, None, 1, None, None)
+            .await
+            .unwrap();
+        let mut text = String::new();
+        let mut terminal = None;
+        while let Some(chunk) = response.stream.next().await {
+            let chunk = chunk.unwrap();
+            if let Some(chunk_text) = chunk.text {
+                text.push_str(&chunk_text);
+            }
+            if chunk.finish_reason.is_some() {
+                terminal = Some((chunk.finish_reason, chunk.tool_call_completion));
+            }
+        }
+        assert_eq!(text, "I cannot help with that.");
+        assert_eq!(
+            terminal,
+            Some((
+                Some("stop".to_string()),
+                Some(obf_agent_core::stream::ToolCallCompletion::Failed)
+            ))
+        );
+    }
 }

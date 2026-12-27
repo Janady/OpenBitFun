@@ -6,6 +6,7 @@ use crate::stream::types::unified::UnifiedResponse;
 use anyhow::{anyhow, Result};
 use eventsource_stream::Eventsource;
 use log::error;
+use obf_agent_core::stream::ToolCallCompletion;
 use obf_agent_core::types::errors::AiProviderError;
 use reqwest::Response;
 use serde_json::Value;
@@ -99,6 +100,7 @@ pub async fn handle_openai_stream(
     // without sending `[DONE]`, so we treat `Ok(None)` as a normal termination
     // when a finish_reason has already been seen.
     let mut received_finish_reason = false;
+    let mut saw_refusal = false;
     let mut normalizer = OpenAIResponseNormalizer::new(inline_think_in_text);
 
     loop {
@@ -208,7 +210,17 @@ pub async fn handle_openai_stream(
         }
 
         let has_empty_choices = sse_data.is_choices_empty();
-        let unified_responses = sse_data.into_unified_responses();
+        if sse_data.first_choice_has_refusal() {
+            saw_refusal = true;
+        }
+        let mut unified_responses = sse_data.into_unified_responses();
+        if saw_refusal {
+            for response in &mut unified_responses {
+                if response.finish_reason.is_some() {
+                    response.tool_call_completion = Some(ToolCallCompletion::Failed);
+                }
+            }
+        }
         if unified_responses.is_empty() {
             if has_empty_choices {
                 stats.increment("skip:empty_choices_no_usage");
