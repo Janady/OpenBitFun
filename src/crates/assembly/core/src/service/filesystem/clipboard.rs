@@ -254,6 +254,7 @@ impl Destination<'_> {
                         PasteOperation::Entry {
                             name: name.into(),
                             directory: entry.directory,
+                            keep_both: false,
                         },
                     )
                     .await?;
@@ -618,6 +619,7 @@ async fn copy_peer_item_into_destination(
                     PasteOperation::Entry {
                         name: entry.name.clone(),
                         directory: entry.directory,
+                        keep_both: false,
                     },
                 )
                 .await?;

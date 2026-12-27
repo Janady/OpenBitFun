@@ -13,7 +13,7 @@ import { fleetDeviceContext, invokeCommand, invokeRawCommand } from "./bridge";
 import { tr } from "./i18n";
 import { isRemoteWorkspace } from "./shared/workspaceUtils";
 import { skillsCatalogContextKey } from "./skillsCatalogStore";
-import { activeWorkspace, activeWorkspaceId, activeWorkspaceRoot, startQuickPromptInSession } from "./state";
+import { activeWorkspace, activeWorkspaceId, activeWorkspaceRoot, deviceContext, startQuickPromptInSession } from "./state";
 
 export type AgentKind = "mode" | "subagent";
 export type AgentSource = "builtin" | "user" | "project" | "external";
@@ -628,14 +628,14 @@ export async function saveBuilderBot(): Promise<void> {
     return;
   }
 
-  const trimmedId = draft.id.trim();
+  const trimmedId = draft.kind === "subagent" ? "" : draft.id.trim();
   const trimmedName = draft.name.trim() || trimmedId;
   const resolvedId = trimmedId || trimmedName.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
   const trimmedDesc = draft.description.trim();
   const trimmedPrompt = draft.prompt.trim();
   const trimmedModel = draft.model.trim();
 
-  if (draft.mode === "create" && !resolvedId) {
+  if (draft.mode === "create" && draft.kind === "mode" && !resolvedId) {
     builderError.set(tr("agents.store.idRequired"));
     return;
   }
@@ -880,6 +880,7 @@ export async function deleteCatalogAgent(item: AgentCatalogItem): Promise<void> 
     return;
   }
   const workspaceId = localAgentWorkspaceId();
+  const device = deviceContext();
   agentsNotice.set(null);
   try {
     if (item.kind === "mode") {
@@ -893,6 +894,7 @@ export async function deleteCatalogAgent(item: AgentCatalogItem): Promise<void> 
         ...(workspaceId ? { workspaceId } : {}),
       });
     }
+    if (deviceContext() !== device) return;
     confirmDeleteAgentUid.set(null);
     if (builderOpen() && builderDraft().id === item.id && builderDraft().kind === item.kind) {
       closeBuilder();
@@ -901,7 +903,7 @@ export async function deleteCatalogAgent(item: AgentCatalogItem): Promise<void> 
     await loadAgentsCatalog();
     reloadAgentModes();
   } catch (error) {
-    agentsNotice.set(error instanceof Error ? error.message : String(error));
+    if (deviceContext() === device) agentsNotice.set(error instanceof Error ? error.message : String(error));
   }
 }
 

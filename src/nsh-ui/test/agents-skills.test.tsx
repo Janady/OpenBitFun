@@ -1047,7 +1047,8 @@ test("AgentsScene creates, edits, configures, reloads, and deletes subagents", a
   await app.press("agents-create-bot");
   await app.press("builder-kind-subagent");
   await app.press("builder-level-project");
-  await app.type("builder-id-input", "qa-bot");
+  expect(app.shows("builder-id-input")).toBe(false);
+  await app.type("builder-name-input", "qa-bot");
   await app.type("builder-description-input", "Validates test suites.");
   await app.type("builder-prompt-input", "Check edge cases.");
   await app.waitFor("Default (no override)");
@@ -1261,7 +1262,7 @@ test("SkillsScene toggles global disabled, inspects SKILL.md, validates, install
   await app.press("skills-install-folder-toggle");
   await app.type("skill-folder-path-input", "/tmp/invalid-skill");
   await app.press("skill-folder-validate");
-  await app.waitFor("Directory is missing SKILL.md file");
+  await app.waitFor("The folder must contain a SKILL.md file.");
   expect(app.enabled("skill-folder-install")).toBe(false);
 
   await app.clear("skill-folder-path-input");
@@ -1395,6 +1396,12 @@ test("Skill Groups copy, edit, reorder and delete while preserving unavailable m
 
   await app.press("skill-group-create");
   await app.type("skill-group-editor-name", "Review Pack");
+  const anchor = app.layout("skill-group-editor-search")!.y;
+  const saveAnchor = app.layout("skill-group-editor-save")!.y;
+  await app.type("skill-group-editor-search", "Nothing matches this");
+  expect(app.layout("skill-group-editor-search")!.y).toBe(anchor);
+  expect(app.layout("skill-group-editor-save")!.y).toBe(saveAnchor);
+  await app.clear("skill-group-editor-search");
   await app.type("skill-group-editor-search", "Code Reviewer");
   await app.press(`id:skill-group-editor-member-${reviewer}`);
   await app.press("skill-group-editor-save");
@@ -1509,7 +1516,7 @@ test("SkillsScene marketplace lists, searches, shows Installed badge, downloads,
 
   // Download from marketplace
   await app.press("label:market-install-user-skills-sh:https://skills.sh#team/skills/testing");
-  await app.waitFor("Installed 'testing' (user) from marketplace.");
+  await app.waitFor("Installed 'testing' (User) from marketplace.");
 
   expect(mock.callFor("download_skill_market")[0]).toMatchObject({
     raw: false,

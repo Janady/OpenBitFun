@@ -614,11 +614,18 @@ function TerminalViewport(props: TerminalViewportProps) {
     if (active) renderer.write(getTerminalScrollback(active.id, active.deviceId));
   }
   effect(() => {
-    terminalId();
+    const id = terminalId();
     deviceContext();
     selectedText.set("");
     menuSelection.set("");
     menuPosition.set(null);
+    // A new tab may reuse the viewport, so ref attachment alone is not
+    // enough. Focus after layout without opening a phone's soft keyboard.
+    if (!id || compactLayout()) return;
+    const frame = requestAnimationFrame(() => {
+      if (mounted && !renamingTerminal() && !profileDraft()) bound?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
   });
   effect(() => {
     if (!viewportFocused() || appleKeys() || menuPosition() !== null) return;

@@ -231,6 +231,15 @@ test("a workspace row's ⋯ keeps the old workspace menu: terminal, rename, path
   await app.waitUntil(() => callsOf(backend, "reset_assistant_workspace").length === 1);
   expect(callsOf(backend, "reset_assistant_workspace")[0]?.request).toMatchObject({ workspaceId: "assistant-1" });
 
+  await app.hover("id:sidebar-workspace-row-assistant-1");
+  await app.press("sidebar-workspace-actions-assistant-1");
+  await app.press("workspace-menu-delete-assistant-assistant-1");
+  await app.waitFor("assistant-action-confirm");
+  expect(app.texts().some(text => text.includes("Muse") && text.includes("managed files"))).toBe(true);
+  await app.keyboard.press("escape");
+  await app.keyboard.press("escape");
+  expect(callsOf(backend, "delete_assistant_workspace")).toHaveLength(0);
+
   // Close.
   await app.hover("id:sidebar-workspace-row-workspace-1");
   await app.press("sidebar-workspace-actions-workspace-1");

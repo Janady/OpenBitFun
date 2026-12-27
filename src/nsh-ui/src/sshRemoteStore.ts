@@ -2099,64 +2099,62 @@ export async function checkRemoteExists(connectionId: string, path: string, devi
   );
 }
 
+async function createNewDirectory(
+  path: string,
+  deviceId: string,
+  remote?: { connectionId: string; currentDirectory?: string },
+) {
+  const route = deviceRoute(deviceId);
+  const hostRequest = { path, remoteConnectionId: "" };
+  const collision = () => new Error(tr("files.entryExists", { name: projectFolderName(path) }));
+  // Older hosts may accept an existing directory. Keep unsaved SSH, Docker
+  // and WSL connections on the live connection API, including the probe.
+  const exists = remote
+    ? await checkRemoteExists(remote.connectionId, path, deviceId)
+    : await invokeCommand<boolean>("check_path_exists", hostRequest, route);
+  if (exists) throw collision();
+
+  try {
+    if (remote) {
+      const { connectionId } = remote;
+      const parent = getRemoteParentPath(path);
+      // Prepare only the parents recursively. The final mkdir must be exclusive.
+      if (parent && parent !== "/" && parent !== "~" && parent !== remote.currentDirectory) {
+        await invokeRawCommand<void>("remote_create_dir", { connectionId, path: parent, recursive: true }, route);
+      }
+      await invokeRawCommand<void>("remote_create_dir", { connectionId, path, recursive: false }, route);
+    } else {
+      await invokeCommand("create_directory", hostRequest, route);
+    }
+  } catch (error) {
+    if (!errorMessage(error).includes("FILE_ALREADY_EXISTS")) throw error;
+    throw collision();
+  }
+}
+
 export async function createRemoteDirectory(
   rawNameOrPath: string,
   navigateInto = true,
 ): Promise<boolean> {
-  const mode = browserMode();
+  const host = browserMode() === "host";
   const trimmed = rawNameOrPath.trim();
-  if (!trimmed) return false;
-  if (mode === "host") {
-    if (browserReadOnly()) return false;
-    const isAbs = trimmed.startsWith("/") || isWindowsHostPath(trimmed);
-    const targetPath = isAbs
-      ? normalizeHostPath(trimmed)
-      : joinHostPath(browserCurrentPath(), trimmed);
-    browserBusy.set(true);
-    browserError.set("");
-    try {
-      await invokeCommand<unknown>(
-        "create_directory",
-        { path: targetPath, remoteConnectionId: "" },
-        browserHostRoute(),
-      );
-      browserNewDirOpen.set(false);
-      browserNewDirName.set("");
-      await loadRemoteDirectory(navigateInto ? targetPath : browserCurrentPath());
-      return true;
-    } catch (error) {
-      browserError.set(errorMessage(error));
-      return false;
-    } finally {
-      browserBusy.set(false);
-    }
-  }
-
-  const connectionId = browserConnectionId();
-  if (!connectionId) return false;
-  const deviceId = browserTargetDeviceId() ?? deviceContext();
-  const targetPath = trimmed.startsWith("/")
-    ? normalizeRemotePath(trimmed)
-    : joinRemotePath(browserCurrentPath(), trimmed);
+  if (!trimmed || browserBusy() || browserReadOnly()) return false;
+  const connectionId = host ? null : browserConnectionId();
+  if (!host && !connectionId) return false;
+  const deviceId = browserTargetDeviceId() ?? (host ? "" : deviceContext());
+  const currentDirectory = browserCurrentPath();
+  const absolute = trimmed.startsWith("/") || (host && isWindowsHostPath(trimmed));
+  const targetPath = host
+    ? (absolute ? normalizeHostPath(trimmed) : joinHostPath(currentDirectory, trimmed))
+    : normalizeRemotePath(absolute ? trimmed : joinRemotePath(currentDirectory, trimmed));
 
   browserBusy.set(true);
   browserError.set("");
   try {
-    const alreadyExists = await checkRemoteExists(connectionId, targetPath, deviceId).catch(() => false);
-    if (!alreadyExists) {
-      await invokeRawCommand<void>("remote_create_dir", {
-        connectionId,
-        path: targetPath,
-        recursive: true,
-      }, deviceRoute(deviceId));
-    }
+    await createNewDirectory(targetPath, deviceId, connectionId ? { connectionId, currentDirectory } : undefined);
     browserNewDirOpen.set(false);
     browserNewDirName.set("");
-    if (navigateInto) {
-      await loadRemoteDirectory(targetPath);
-    } else {
-      await loadRemoteDirectory(browserCurrentPath());
-    }
+    await loadRemoteDirectory(navigateInto ? targetPath : currentDirectory);
     return true;
   } catch (error) {
     browserError.set(errorMessage(error));
@@ -3155,11 +3153,13 @@ export async function confirmNewWorkspace(): Promise<boolean> {
         joinRemotePath(normalizeRemotePath(home), DEFAULT_PROJECT_SUBDIRECTORY),
         name,
       );
-      await invokeRawCommand<void>("remote_create_dir", {
-        connectionId: remote.connectionId,
-        path: projectPath,
-        recursive: true,
-      }, route);
+      await createNewDirectory(projectPath, deviceId, remote);
+      // Retain only a folder this form just created for a possible Open retry.
+      if (newWorkspaceDeviceId() === deviceId && newWorkspaceSource() === source &&
+          newWorkspaceConnectedRemote()?.connectionId === remote.connectionId &&
+          newWorkspaceName().trim() === name && !newWorkspaceFolders().length) {
+        newWorkspaceFolders.set([{ path: projectPath, remote }]);
+      }
       const opened = await openRemoteWorkspace(remote.connectionId, projectPath, {
         deviceId,
         connectionName: remote.connectionName,
@@ -3190,7 +3190,13 @@ export async function confirmNewWorkspace(): Promise<boolean> {
       throw new Error("Enter a workspace folder path or provide a host home directory.");
     }
     const projectPath = `${home.replace(/\/+$/, "")}/${DEFAULT_PROJECT_SUBDIRECTORY}/${name}`;
-    await invokeCommand<unknown>("create_directory", { path: projectPath, remoteConnectionId: "" }, route);
+    await createNewDirectory(projectPath, deviceId);
+    // Creation succeeded. Keep the resulting path in the form so a failed
+    // open can be retried as Open without issuing a second create request.
+    if (newWorkspaceDeviceId() === deviceId && newWorkspaceSource() === source &&
+        newWorkspaceName().trim() === name && !newWorkspaceLocalPathInput().trim()) {
+      newWorkspaceLocalPathInput.set(projectPath);
+    }
     await openPathWorkspace(projectPath, deviceId);
     newWorkspaceModalOpen.set(false);
     return true;

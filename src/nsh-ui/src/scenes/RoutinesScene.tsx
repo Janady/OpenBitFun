@@ -9,6 +9,7 @@ import {
   formatMonthYear,
   formatPlural,
   formatTimestamp,
+  formatTimestampWithOffset,
   weekdayShortLabels,
 } from "../format";
 import { localizeHostError, tr } from "../i18n";
@@ -22,6 +23,7 @@ import {
   closeRoutineEditor,
   confirmDeleteRoutine,
   dateKeyOf,
+  defaultAtIso,
   dueNext24Hours,
   editorOpen,
   ensureCronHostReady,
@@ -234,7 +236,7 @@ function schedulePreviewLine(kind: RoutineScheduleKind): { valid: boolean; text:
   if (kind === "at") {
     return runs.length > 0
       ? { valid: true, text: tr("routines.runsOnceAt", { time: formatTimestamp(runs[0]) }) }
-      : { valid: true, text: tr("routines.previewNoRuns") };
+      : { valid: false, text: tr("routines.expiredTimestamp") };
   }
   const head =
     kind === "every"
@@ -247,7 +249,7 @@ function schedulePreviewLine(kind: RoutineScheduleKind): { valid: boolean; text:
   if (runs.length === 0) return { valid: true, text: head };
   return {
     valid: true,
-    text: `${head} ${tr("routines.previewNextRuns", { times: runs.map(ms => formatTimestamp(ms)).join(", ") })}`,
+    text: `${head} ${tr("routines.previewNextRuns", { times: runs.map(formatTimestampWithOffset).join(", ") })}`,
   };
 }
 
@@ -313,6 +315,8 @@ function routineMenuItems(job: CronJobRecord, workspace?: CronWorkspaceRef): Dro
       icon: "trash",
       danger: true,
       confirmDelete: true,
+      confirmMessage: tr("routines.deleteConfirm", { name: job.name }),
+      confirmLabel: tr("routines.deleteRoutine"),
       confirmAccessibilityLabel: `routine-delete-confirm-${job.id}`,
       accessibilityLabel: `routine-delete-${job.id}`,
       onSelect: () => void confirmDeleteRoutine(job.id),
@@ -997,6 +1001,7 @@ function RoutineEditorModal(props: { assistantSessions?: () => SessionSummary[] 
   const everyCheck = () => schedulePreviewLine("every");
   const cronCheck = () => schedulePreviewLine("cron");
   const atCheck = () => schedulePreviewLine("at");
+  const example = defaultAtIso();
   const targetIsAssistant = () =>
     Boolean(routineDraft().assistantWorkspace) ||
     isAssistantWorkspace(workspaces().find(w => w.id === routineDraft().workspaceId));
@@ -1206,11 +1211,19 @@ function RoutineEditorModal(props: { assistantSessions?: () => SessionSummary[] 
                   variant="soft"
                   monospace
                   value={routineDraft().atIso}
-                  placeholder="2026-11-20T09:00:00Z"
+                  placeholder={example}
                   accessibilityLabel="routine-at-iso"
                   onChange={atIso => updateRoutineDraft({ atIso })}
                 />
               </LibraryModalField>
+              <View style={{ alignItems: "flex-start" }}>
+                <LibraryPresetChip
+                  label={tr("routines.useExample", { time: example })}
+                  active={routineDraft().atIso === example}
+                  accessibilityLabel="routine-at-example"
+                  onPress={() => updateRoutineDraft({ atIso: example })}
+                />
+              </View>
               <Text
                 style={{
                   color: atCheck().valid ? palette().textMuted : stateColor("needs_you"),

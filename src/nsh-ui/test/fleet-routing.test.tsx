@@ -345,6 +345,40 @@ test("the first catalogue page cannot reopen a deleted session or drop a concurr
   expect(reads).toBe(2);
 });
 
+test("a plain assistant lookup must not start a chat on a different device after the fleet handshake", async () => {
+  const { signal } = await import("nsh");
+  const { activeScene } = await import("../src/state");
+  const { noteFleetEntryDevice } = await import("../src/bridge");
+  const { chatWithAssistant, selectedAssistant, loadAssistants } = await import("../src/assistantStore");
+  const connection = fakeConnection(null);
+  const hello = signal<FleetHelloAnswer | null>(null);
+  connection.fleet = () => hello();
+  const invoke = connection.invoke.bind(connection);
+  let finish!: () => void;
+  connection.invoke = (command, args) => {
+    if (command === "get_assistant_workspaces") return Promise.resolve([{ id: "asst", name: "Muse" }]);
+    if (command === "list_persisted_sessions_page" && (args?.request as { workspace_id?: string }).workspace_id === "asst") {
+      return new Promise(resolve => { finish = () => resolve({ sessions: [] }); });
+    }
+    return invoke(command, args);
+  };
+  installBackendConnection(connection);
+  noteFleetEntryDevice("dev-a");
+  await loadAssistants();
+  activeScene.set("library");
+  chatWithAssistant(selectedAssistant()!);
+  await settle();
+  // The connection is unchanged but its now-known fleet target differs.
+  hello.set({ ...ENTRY, deviceId: "dev-b" });
+  activeWorkspaceKey.set({ deviceId: "dev-b", workspaceId: "ws-1" });
+  expect(deviceContext()).toBe("dev-b");
+  finish();
+  await settle();
+  expect(activeScene()).toBe("library");
+  expect(activeWorkspaceKey()).toEqual({ deviceId: "dev-b", workspaceId: "ws-1" });
+  expect(lastCall(connection, "create_session")).toBeUndefined();
+});
+
 test("a delayed agent binding belongs to the original device after switching to a same-id session", async () => {
   const { chooseAgentMode } = await import("../src/agentModeStore");
   const { chosenAgentType, sessions, sessionAgentTypes } = await import("../src/state");

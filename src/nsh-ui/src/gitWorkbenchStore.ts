@@ -1278,7 +1278,7 @@ export async function createGitBranch(): Promise<void> {
     newBranchName.set("");
     newBranchStartPoint.set("");
     newBranchOpen.set(false);
-    gitNotice.set(`Created and checked out ${branchName}`);
+    gitNotice.set(tr("git.createdAndSwitched", { branch: branchName }));
     await refreshGitAll(ws, probeTicket);
   } catch (error) {
     gitError.set(error instanceof Error ? error.message : String(error));
@@ -1313,7 +1313,7 @@ export async function deleteGitBranch(branchName: string, force = false): Promis
     }
     confirmingDeleteBranch.set(null);
     confirmingForceDeleteBranch.set(null);
-    gitNotice.set(`Deleted branch ${branchName}`);
+    gitNotice.set(tr("git.branchRemoved", { branch: branchName }));
     await loadGitBranches(ws, probeTicket);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

@@ -777,8 +777,12 @@ export function deviceOfSession(sessionId: string | null | undefined): string {
 function setActiveSession(sessionId: string | null, deviceId?: string): void {
   const device = sessionId ? (deviceId ?? deviceOfSession(sessionId)) : "";
   if (sessionId !== activeSessionId() || device !== activeSessionDevice()) primaryExternalHistory.clear();
-  activeSessionDevice.set(device);
-  activeSessionId.set(sessionId);
+  // An owner and its session ID form a single identity. Publishing half of
+  // it can open a new, ownerless workbench tab as the current tab is deleted.
+  batch(() => {
+    activeSessionDevice.set(device);
+    activeSessionId.set(sessionId);
+  });
 }
 
 function setActiveWorkspaceKey(workspaceId: string | null, deviceId?: string): void {
@@ -1542,6 +1546,21 @@ function clearWorkspaceSelection(): void {
     clearPendingTurn();
     clearStreamedText();
     notifyWorkspaceChanged();
+  });
+}
+
+/** Invalidate only the removed owner's views. A workspace ID may be shared by two devices. */
+export function forgetWorkspaceView(deviceId: string, workspaceId: string): void {
+  batch(() => {
+    secondaryPaneBridge?.clearIfMatches({ workspaceId, deviceId });
+    const current = activeWorkspaceKey();
+    if (current?.deviceId === deviceId && current.workspaceId === workspaceId) {
+      if (deviceId) selectedDevice.set(deviceId);
+      clearWorkspaceSelection();
+    }
+    workbenchTabs.update(tabs => tabs.filter(tab =>
+      tab.scene !== "sessions" || tab.deviceId !== deviceId || tab.workspaceId !== workspaceId,
+    ));
   });
 }
 
@@ -3305,6 +3324,19 @@ function followFleetRows(): void {
       }
       if (view === appliedFleetNavigator) return;
       const previous = workspaces();
+      // Only an online owner's new index can establish removal. A missing
+      // peer, stale snapshot or newly opened, not-yet-indexed folder cannot.
+      const prior = appliedFleetNavigator;
+      const selection = activeWorkspaceKey();
+      for (const device of view.devices) {
+        if (device.state !== "online") continue;
+        const before = prior?.devices.find(old => old.deviceId === device.deviceId);
+        if (!before || before.workspaces === device.workspaces) continue;
+        const present = new Set(device.workspaces.map(row => row.workspaceId));
+        for (const row of before.workspaces) {
+          if (!present.has(row.workspaceId)) forgetWorkspaceView(device.deviceId, row.workspaceId);
+        }
+      }
       const hadOnlyUnavailableWorkspaces = previous.length > 0 && previous.every(row => row.directoryUnavailable);
       if (reconcileStaleFleetDevice(view)) {
         clearUnavailableSecondaryWorkspace();
@@ -3313,7 +3345,9 @@ function followFleetRows(): void {
       applyFleetWorkspaceRows();
       clearUnavailableSecondaryWorkspace();
       const key = activeWorkspaceKey();
-      const selectionInvalidated = key && workspaceDirectoryUnavailable(key.workspaceId, key.deviceId);
+      const selectionInvalidated = key
+        ? workspaceDirectoryUnavailable(key.workspaceId, key.deviceId)
+        : Boolean(selection);
       // The initial workspace selection belongs to `loadFleetWorkspaces`.
       if (!selectionInvalidated && (key || !hadOnlyUnavailableWorkspaces)) return;
       const deviceId = key?.deviceId ?? deviceContext();

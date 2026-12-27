@@ -55,10 +55,9 @@ test("welcome empty state also renders when no sessions exist yet", async () => 
   const backend = createBackend({ sessions: [] });
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
 
-  // Create the first session from its workspace in the sidebar.
-  await showAllSessions(app);
-  await app.hover("id:sidebar-workspace-row-workspace-1");
-  await app.press("sidebar-new-session-workspace-1");
+  // The first session can be created from the empty state without finding a hover action.
+  await app.waitFor("welcome-new-session");
+  await app.press("welcome-new-session");
   await app.waitFor("How can I help today?");
   expect(app.shows("OpenBitFun")).toBe(true);
   expect(app.shows("starter-card-plan-feature")).toBe(false);
@@ -4265,6 +4264,7 @@ test("session actions menu matches sidebar session row height and composer mode/
 
   await app.press("session-delete-trigger");
   await app.waitFor("session-delete-inline-confirm");
+  expect(app.texts().some(text => text.includes("NSH skeleton") && text.includes("Its history will be deleted"))).toBe(true);
   expect(app.layout("session-delete-inline-confirm")?.height).toBe(sessionRow?.height);
 });
 

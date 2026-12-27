@@ -45,6 +45,16 @@ export interface SessionActionTarget {
   followsSource?: boolean;
 }
 
+export function sessionDeleteConfirmation(target: SessionActionTarget) {
+  const title = target.title || tr("allSessions.untitled");
+  return {
+    confirmMessage: target.followsSource
+      ? tr("session.removeFromListConfirm", { title })
+      : [tr("session.deleteTitle", { title }), tr("session.deleteBody")].join(" "),
+    confirmLabel: tr(target.followsSource ? "sessions.externalHistoryRemove" : "common.delete"),
+  };
+}
+
 const renameTarget = signal<SessionActionTarget | null>(null);
 const renameDraft = signal("");
 const renameBusy = signal(false);
@@ -297,6 +307,7 @@ export function sessionMenuItems(
       danger: true,
       separator: true,
       confirmDelete: true,
+      ...sessionDeleteConfirmation(target),
       confirmAccessibilityLabel: "session-delete-confirm",
       cancelAccessibilityLabel: "session-delete-cancel",
       accessibilityLabel: `session-menu-delete-${key}`,

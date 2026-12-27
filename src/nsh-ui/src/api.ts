@@ -712,6 +712,7 @@ export const searchWorkspaceFiles = (
   pattern: string,
   options: {
     searchContent?: boolean;
+    searchId?: string;
     caseSensitive?: boolean;
     useRegex?: boolean;
     wholeWord?: boolean;
@@ -723,7 +724,7 @@ export const searchWorkspaceFiles = (
     workspaceId,
     pattern,
     searchContent: options.searchContent === true,
-    searchId: `nsh-files-${Date.now()}`,
+    searchId: options.searchId ?? `nsh-files-${Date.now()}`,
     caseSensitive: options.caseSensitive === true,
     useRegex: options.useRegex === true,
     wholeWord: options.wholeWord === true,

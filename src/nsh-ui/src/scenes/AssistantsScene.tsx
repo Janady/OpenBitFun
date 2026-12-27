@@ -116,6 +116,7 @@ import {
 } from "../ui/studio";
 import {
   LibraryActionButton,
+  useLibraryNotice,
   LibraryDetailHeader,
   LibraryModalField,
   LibraryRefreshButton,
@@ -155,6 +156,7 @@ import {
   resolveTooltip,
   Button,
   IconButton,
+  InlineBanner,
   InlineConfirmBar,
   InputBox,
   SearchField,
@@ -276,6 +278,8 @@ function buildAssistantMenuItems(assistant: AssistantWorkspaceView): DropdownMen
       icon: "trash",
       danger: true,
       confirmDelete: true,
+      confirmMessage: tr("assistants.deleteConfirmMessage", { name: assistant.name }),
+      confirmLabel: tr("assistants.deleteAssistant"),
       confirmAccessibilityLabel: `assistant-delete-confirm-${assistant.id}`,
       disabled: isPrimary || assistantsBusy(),
       accessibilityLabel: `assistant-delete-${assistant.id}`,
@@ -503,11 +507,6 @@ function CompanionsRail(props: { enter: ReturnType<typeof createGroupEntrance>; 
           />
         </View>
 
-        <If when={assistantsNotice()}>
-          {notice => (
-            <FloatingNotice tone="success" message={notice()} />
-          )}
-        </If>
         <If when={assistantsError() && assistants().length > 0 ? assistantsError() : ""}>
           {err => (
             <FloatingNotice tone="danger" message={localizeHostError(err())} />
@@ -606,16 +605,6 @@ function AssistantLibraryList(props: { enter: ReturnType<typeof createGroupEntra
         }
       />
       <View style={libraryBodyStyle()}>
-        <If when={assistantsNotice()}>
-          {notice => (
-            <FloatingNotice
-              tone="neutral"
-              icon="check-circle"
-              message={notice()}
-              onDismiss={() => assistantsNotice.set("")}
-            />
-          )}
-        </If>
         <If when={assistantsError() && assistants().length > 0 ? assistantsError() : ""}>
           {err => <FloatingNotice tone="danger" message={localizeHostError(err())} />}
         </If>
@@ -1087,10 +1076,6 @@ function AssistantSessionsPane(props: { assistant: AssistantWorkspaceView }) {
   );
 }
 
-function personaNoticeTone(notice: string): "info" | "success" {
-  return notice === tr("assistants.store.personaReset") ? "success" : "info";
-}
-
 function personaImageWorkspace(assistant: AssistantWorkspaceView): MarkdownImageWorkspace {
   return { deviceId: deviceContext(), workspaceId: assistant.id, workspacePath: assistant.rootPath, remote: false };
 }
@@ -1200,9 +1185,6 @@ function PersonaStudioPane(props: { artwork: ArtworkFlight }) {
               }
               extra={
                 <View style={{ gap: space.sm }}>
-                  <If when={listDetailFlow() ? assistantsNotice() : ""}>
-                    {notice => <FloatingNotice tone="success" message={notice()} />}
-                  </If>
                   <If when={listDetailFlow() ? assistantsError() : ""}>
                     {err => (
                       <FloatingNotice tone="danger" message={localizeHostError(err())} />
@@ -1363,10 +1345,10 @@ function PersonaStudioPane(props: { artwork: ArtworkFlight }) {
 
                     <If when={personaNotice()}>
                       {notice => (
-                        <FloatingNotice
-                          tone={personaNoticeTone(notice())}
-                          message={notice()}
-                        />
+                        <If when={notice() === tr("assistants.store.personaReset")}
+                          else={<InlineBanner tone="neutral" message={notice()} />}>
+                          <FloatingNotice tone="success" message={notice()} />
+                        </If>
                       )}
                     </If>
                     <If when={personaError()}>
@@ -1639,6 +1621,7 @@ function NewAssistantModal() {
 }
 
 export function AssistantsScene(props: { embedded?: boolean; artwork: ArtworkFlight }) {
+  useLibraryNotice(assistantsNotice, () => assistantsNotice.set(""));
   assistantsEmbedded.set(Boolean(props.embedded));
   cleanup(() => assistantsEmbedded.set(false));
   bindShortcutById(
@@ -1675,7 +1658,7 @@ export function AssistantsScene(props: { embedded?: boolean; artwork: ArtworkFli
     const rootPath = selectedAssistantRoot();
     const fileName = activePersonaFile();
     void personaReloadToken();
-    if (!id) return;
+    if (!id || assistantCatalogDevice() !== deviceContext()) return;
     untracked(() => {
       const assistant = selectedAssistant();
       if (assistant && assistant.id === id && assistant.rootPath === rootPath) {

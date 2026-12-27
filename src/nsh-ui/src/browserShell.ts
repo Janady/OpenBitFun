@@ -120,8 +120,22 @@ export function createBrowserShell(): WindowShell {
     quit() {
       return unsupported("Quitting the backend");
     },
-    startIntegration() {
-      return () => undefined;
+    startIntegration(actions) {
+      // The browser supplies its own confirmation text. Check all drafts at
+      // navigation time so a just-sent message never triggers the prompt.
+      type BeforeUnload = { preventDefault(): void; returnValue: boolean };
+      type BrowserTab = {
+        addEventListener(type: "beforeunload", listener: (event: BeforeUnload) => void): void;
+        removeEventListener(type: "beforeunload", listener: (event: BeforeUnload) => void): void;
+      };
+      const tab = (globalThis as { window?: BrowserTab }).window;
+      const confirmLeave = (event: BeforeUnload) => {
+        if (!actions.hasUnsentDrafts?.()) return;
+        event.preventDefault();
+        event.returnValue = true;
+      };
+      tab?.addEventListener("beforeunload", confirmLeave);
+      return () => tab?.removeEventListener("beforeunload", confirmLeave);
     },
     async setTrayUnreadCount() {},
     async showSystemNotification() {},

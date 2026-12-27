@@ -34,7 +34,7 @@ function applyIdentityPatch(content: string, patch: Record<string, unknown>): st
 }
 
 /** An assistant host with one primary assistant, its IDENTITY.md and two sessions. */
-function assistantHost() {
+function assistantHost(emptySessionGate?: Promise<void>) {
   const base = createBackend();
   const originalInvoke = base.handlers["openbitfun.invoke"];
   const recorded: Recorded[] = [];
@@ -92,11 +92,68 @@ function assistantHost() {
         hasMore: false,
       });
     }
+    if (action === "list_persisted_sessions_page" && payload.workspace_id === "asst-2") {
+      const empty = reply({ sessions: [], totalTopLevelCount: 0, hasMore: false });
+      return emptySessionGate && payload.limit === 1 ? emptySessionGate.then(() => empty) : empty;
+    }
     if (action === "load_session_turns" && payload.workspace_id === "asst-1") return reply([]);
     if (action === "set_active_workspace") return reply(null);
     return originalInvoke(data);
   };
   return { backend: base, recorded, files };
+}
+
+test("starting chat with an empty assistant opens a writable session", async () => {
+  const { backend, recorded } = assistantHost();
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openAssistants(app);
+  await app.press("assistant-card-asst-2");
+  await app.press("assistant-chat-asst-2");
+  await app.waitUntil(() => recorded.some(call =>
+    call.action === "create_session" && call.payload.workspaceId === "asst-2"));
+  await app.waitFor("How can I help today?");
+});
+
+test("starting chat with a populated assistant opens its existing thread", async () => {
+  const { backend, recorded } = assistantHost();
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openAssistants(app);
+  await app.press("assistant-card-asst-1");
+  await app.press("assistant-chat-asst-1");
+  await app.waitUntil(() => recorded.some(call =>
+    call.action === "set_active_workspace" && call.payload.workspaceId === "asst-1"));
+  await app.waitFor("Morning plan");
+  expect(recorded.some(call =>
+    call.action === "create_session" && call.payload.workspaceId === "asst-1")).toBe(false);
+});
+
+for (const destination of ["routines", "another assistant"]) {
+  test(`a delayed assistant session lookup does not override navigation to ${destination}`, async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const { backend, recorded } = assistantHost(gate);
+    const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+    await openAssistants(app);
+    await app.press("assistant-card-asst-2");
+    await app.press("assistant-chat-asst-2");
+    await app.waitUntil(() => recorded.some(call =>
+      call.action === "list_persisted_sessions_page" && call.payload.workspace_id === "asst-2" && call.payload.limit === 1));
+
+    if (destination === "routines") {
+      await app.press("nav-task-board");
+    } else {
+      await app.press("assistants-back");
+      await app.press("assistant-card-asst-1");
+    }
+    const target = destination === "routines" ? "label:routines-new" : "assistant-chat-asst-1";
+    await app.waitFor(target);
+    release();
+    await app.wait(100);
+    expect(app.shows(target)).toBe(true);
+    expect(recorded.some(call =>
+      (call.action === "create_session" || call.action === "set_active_workspace") &&
+      call.payload.workspaceId === "asst-2")).toBe(false);
+  });
 }
 
 test("the assistants list puts the primary assistant first and offers delete only for the others", async () => {

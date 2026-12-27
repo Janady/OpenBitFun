@@ -157,7 +157,6 @@ test("New Workspace on a peer device shows Browse, navigates the peer filesystem
     "/Users/raing/code": [
       { path: "/Users/raing/code/app", name: "app", isDirectory: true },
     ],
-    "/Users/raing/code/new-proj": [],
   };
 
   backend.handlers["openbitfun.invoke"] = (data: unknown) => {
@@ -170,6 +169,9 @@ test("New Workspace on a peer device shows Browse, navigates the peer filesystem
     if (action === "get_directory_children") {
       const path = String(request.path ?? "");
       return { ok: true, value: fsEntries[path] ?? [], transport: "dev" };
+    }
+    if (action === "check_path_exists") {
+      return { ok: true, value: String(request.path) in fsEntries, transport: "dev" };
     }
     if (action === "create_directory") {
       const path = String(request.path ?? "");
@@ -232,6 +234,10 @@ test("New Workspace on a peer device shows Browse, navigates the peer filesystem
         asRecord(call.args.request).remoteConnectionId === "",
     ),
   );
+
+  expect(wire.fleetCalls.find(call => call.command === "check_path_exists")).toMatchObject({
+    target: "dev-b", args: { request: { path: "/Users/raing/code/new-proj", remoteConnectionId: "" } },
+  });
 
   // Select this folder -> fills New Workspace path input and closes the browser.
   await app.waitFor("/Users/raing/code/new-proj");
@@ -315,6 +321,8 @@ test("New Workspace browses Docker and creates a WSL project on the chosen peer,
         return { ok: true, value: [{ name: peer ? "peer-app" : "local-app", image: "node", state: "running" }] };
       case "ssh_connect":
         return { ok: true, value: { success: true, connectionId: config.id, serverInfo: { homeDir: "/home/peer" } } };
+      case "remote_exists":
+        return { ok: true, value: false };
       case "remote_create_dir":
         return { ok: true, value: null };
       case "open_remote_workspace":
@@ -348,12 +356,23 @@ test("New Workspace browses Docker and creates a WSL project on the chosen peer,
   expect(wire.fleetCalls.find(call => call.command === "remote_read_dir")).toMatchObject({
     target: "dev-b", args: { connectionId: "docker-local-peer-app", path: "/home/peer" },
   });
-  expect(wire.fleetCalls.find(call => call.command === "remote_create_dir")).toMatchObject({
-    target: "dev-b", args: { connectionId: "wsl-Debian@", path: "/home/peer/OpenBitFun/Projects/new-project" },
-  });
+  const parent = "/home/peer/OpenBitFun/Projects";
+  const path = parent + "/new-project";
+  const connectionId = "wsl-Debian@";
+  expect(wire.fleetCalls.filter(call => ["remote_exists", "remote_create_dir"].includes(call.command))).toMatchObject([
+    { target: "dev-b", command: "remote_exists", args: { connectionId, path } },
+    { target: "dev-b", command: "remote_create_dir", args: { connectionId, path: parent, recursive: true } },
+    { target: "dev-b", command: "remote_create_dir", args: { connectionId, path, recursive: false } },
+  ]);
   expect(wire.fleetCalls.find(call => call.command === "open_remote_workspace")?.target).toBe("dev-b");
   expect(wire.fleetCalls.some(call => call.command === "open_workspace")).toBe(false);
   await app.waitFor("new-workspace-modal >> text:Peer workspace unavailable");
+  await app.press("new-workspace-confirm");
+  await app.waitUntil(() => wire.fleetCalls.filter(call => call.command === "open_remote_workspace").length === 2);
+  expect(wire.fleetCalls.filter(call => call.command === "remote_create_dir")).toHaveLength(2);
+  expect(wire.fleetCalls.filter(call => call.command === "open_remote_workspace").at(-1)).toMatchObject({
+    target: "dev-b", args: { request: { connectionId, remotePath: path } },
+  });
 });
 
 test("Skills folder install works on peer devices with in-app Browse and auto-validation", async () => {
@@ -891,6 +910,112 @@ test("Browser/OBP Files explorer uploads picked files to a peer workspace via wo
       call => call.target === "dev-b" && call.command === "workspace_file_upload",
     ),
   ).toBe(true);
+});
+
+test("Browser upload falls back when an older host lacks workspace_paste_target", async () => {
+  const uploaded: Array<Record<string, unknown>> = [];
+  const backend = createBackend({ files: [{ name: "README.md", path: "/repo/README.md", isDirectory: false }] });
+  const baseInvoke = backend.handlers["openbitfun.invoke"] as (data: unknown) => unknown;
+  const uploadTotals = new Map<string, number>();
+  const uploadOffsets = new Map<string, number>();
+  backend.handlers["openbitfun.invoke"] = (data: unknown) => {
+    const args = asRecord(data);
+    const action = String(args.action ?? "");
+    const request = asRecord(args.request);
+    if (action === "workspace_paste_target") {
+      return { ok: false, error: "Command not found: workspace_paste_target", transport: "dev" };
+    }
+    if (action === "workspace_file_upload") {
+      uploaded.push(request);
+      const transferId = String(request.transferId ?? "");
+      const op = String(request.action ?? "");
+      const totalBytes = Number(request.totalBytes ?? uploadTotals.get(transferId) ?? 0);
+      if (op === "begin") {
+        uploadTotals.set(transferId, totalBytes);
+        uploadOffsets.set(transferId, 0);
+      } else if (op === "append") {
+        const chunkBytes = Buffer.from(String(request.contentBase64 ?? ""), "base64").byteLength;
+        uploadOffsets.set(transferId, (uploadOffsets.get(transferId) ?? 0) + chunkBytes);
+      }
+      const nextOffset = op === "finish" ? totalBytes : (uploadOffsets.get(transferId) ?? 0);
+      return {
+        ok: true,
+        value: { transferId, totalBytes, nextOffset, completed: op === "finish" },
+        transport: "dev",
+      };
+    }
+    return baseInvoke(data);
+  };
+
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openToolScene(app, "files");
+  await app.waitFor("Explorer");
+  app.onPick(() => [{ name: "report.txt", data: new TextEncoder().encode("hello local") }]);
+  await app.press("file-actions-menu");
+  await app.waitFor("Upload files");
+  await app.press("Upload files");
+
+  await app.waitUntil(() => uploaded.some(req => req.action === "finish"));
+  expect(uploaded.find(req => req.action === "begin")?.path).toBe("/repo/report.txt");
+  await app.waitUntil(() => app.texts().some(text => text.includes("Imported 1 item")));
+});
+
+test("Browser upload stops on target refusal or a missing destination from a supported host", async () => {
+  const backend = createBackend({ files: [{ name: "README.md", path: "/repo/README.md", isDirectory: false }] });
+  const baseInvoke = backend.handlers["openbitfun.invoke"] as (data: unknown) => unknown;
+  let writes = 0;
+  backend.handlers["openbitfun.invoke"] = data => {
+    const { action, request } = asRecord(data);
+    if (action === "workspace_paste_target") {
+      return asRecord(request).name === "refused.txt"
+        ? { ok: false, error: "Upload destination refused", transport: "dev" }
+        : { ok: true, value: "", transport: "dev" };
+    }
+    if (action === "workspace_file_upload") {
+      writes++;
+      return { ok: false, error: "Unexpected upload", transport: "dev" };
+    }
+    return baseInvoke(data);
+  };
+
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openToolScene(app, "files");
+  await app.waitFor("Explorer");
+  for (const [name, reason] of [
+    ["refused.txt", "Upload destination refused"],
+    ["empty.txt", "The device did not return an upload destination."],
+  ]) {
+    app.onPick(() => [{ name, data: new TextEncoder().encode("test") }]);
+    await app.press("file-actions-menu");
+    await app.press("Upload files");
+    await app.waitUntil(() => writes > 0 || app.texts().some(text => text.includes(reason)));
+    expect(writes).toBe(0);
+  }
+});
+
+test("Browser upload reports an existing destination instead of overwriting it", async () => {
+  const backend = createBackend({ files: [{ name: "README.md", path: "/repo/README.md", isDirectory: false }] });
+  const baseInvoke = backend.handlers["openbitfun.invoke"] as (data: unknown) => unknown;
+  backend.handlers["openbitfun.invoke"] = (data: unknown) => {
+    const args = asRecord(data);
+    const action = String(args.action ?? "");
+    if (action === "workspace_paste_target") return { ok: true, value: "/repo/report.txt", transport: "dev" };
+    if (action === "workspace_file_upload") {
+      return { ok: false, error: "FILE_ALREADY_EXISTS", transport: "dev" };
+    }
+    return baseInvoke(data);
+  };
+
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openToolScene(app, "files");
+  await app.waitFor("Explorer");
+  app.onPick(() => [{ name: "report.txt", data: new TextEncoder().encode("hello local") }]);
+  await app.press("file-actions-menu");
+  await app.waitFor("Upload files");
+  await app.press("Upload files");
+
+  await app.waitUntil(() =>
+    app.texts().some(text => text.includes("report.txt") && text.includes("already exists or changed")));
 });
 
 test("Empty online peer device offers an inline New workspace row when expanded in the sidebar", async () => {
