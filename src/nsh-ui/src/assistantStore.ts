@@ -6,7 +6,7 @@
 // remote and peer Linux/macOS targets never receive backslashes.
 
 import { computed, signal } from "nsh";
-import { backendConnection, fleetActive, invokeCommand, invokeRawCommand, type InvokeCommandOptions } from "./bridge";
+import { backendConnection, entryDeviceId, fleetActive, fleetDeviceContext, invokeCommand, invokeRawCommand, type InvokeCommandOptions } from "./bridge";
 import { fleetWorkspaceByKey, refreshFleetNavigator } from "./fleetStore";
 import { newSessionHere } from "./deviceTree";
 import { contentHash } from "./fileStore";
@@ -18,11 +18,13 @@ export type IdentityField = "name" | "avatar" | "emoji";
 import { formatTimestamp } from "./format";
 import { listSessions, setActiveWorkspace, type SessionSummary, type WorkspaceRecord } from "./api";
 import {
+  activeScene,
   activeWorkspaceId,
   closeWorkspace,
   forgetWorkspaceView,
   insertWorkspaceRecord,
   deviceContext,
+  libraryTab,
   loadWorkspaces,
   navigateScene,
   selectSession,
@@ -568,8 +570,10 @@ export async function resetSelectedPersonaFiles(): Promise<void> {
 }
 
 export function chatWithAssistant(assistant: AssistantWorkspaceView): void {
-  ensureAssistantInWorkspaces(assistant);
   const ticket = ++chatTicket;
+  const owner = fleetDeviceContext();
+  if (assistantCatalogDevice() && assistantCatalogDevice() !== owner) return;
+  ensureAssistantInWorkspaces(assistant);
   const openFleet = () => {
     const deviceId = deviceContext();
     const row = fleetWorkspaceByKey({ deviceId, workspaceId: assistant.id });
@@ -585,7 +589,10 @@ export function chatWithAssistant(assistant: AssistantWorkspaceView): void {
     return;
   }
   const connection = backendConnection();
-  const deviceId = deviceContext();
+  const scene = activeScene();
+  const tab = libraryTab();
+  const view = assistantView();
+  const selection = selectedAssistantId();
   void (async () => {
     let hasSessions = true;
     try {
@@ -595,17 +602,23 @@ export function chatWithAssistant(assistant: AssistantWorkspaceView): void {
       // Preserve the plain workspace switch when the session list cannot be read.
       hasSessions = true;
     }
-    if (ticket !== chatTicket || backendConnection() !== connection) return;
+    // A delayed catalogue reply must not reopen a closed assistant, undo
+    // navigation, or apply a local lookup to a newly selected fleet peer.
+    if (ticket !== chatTicket || backendConnection() !== connection ||
+      activeScene() !== scene || libraryTab() !== tab ||
+      assistantView() !== view || selectedAssistantId() !== selection) return;
+    // A host can finish its fleet handshake during this read. If its identity
+    // was unknown at the start, the lookup is valid only on the entry itself.
+    if (fleetDeviceContext() !== (owner ?? entryDeviceId())) return;
     if (fleetActive()) {
       openFleet();
       return;
     }
-    if (deviceContext() !== deviceId) return;
     if (hasSessions) {
       selectWorkspace(assistant.id);
       navigateScene("sessions");
     } else {
-      void newSessionHere(assistant.id, deviceId, { reuseBlank: true });
+      void newSessionHere(assistant.id, deviceContext(), { reuseBlank: true });
     }
   })();
 }
@@ -755,6 +768,7 @@ export function openAssistantConfig(workspaceId: string): void {
 
 /** Returns to the gallery; the selection stays so the page reopens where it was. */
 export function openAssistantGallery(): void {
+  chatTicket++;
   editingAssistantName.set(false);
   avatarPickerOpen.set(false);
   personaEditorFile.set(null);
