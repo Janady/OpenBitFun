@@ -1,5 +1,6 @@
 //! Scheduled job service.
 
+use super::preview::expired_once_issue;
 use super::schedule::{
     compute_initial_next_run_at_ms, compute_next_run_after_ms, validate_schedule,
 };
@@ -370,6 +371,9 @@ impl CronService {
 
         validate_request_fields(&request.name, &request.payload, &target)?;
         validate_schedule(&schedule, current_ms)?;
+        if let Some(issue) = expired_once_issue(&schedule, current_ms) {
+            return Err(OpenBitFunError::validation(issue.message));
+        }
 
         let mut job = CronJob {
             id: generate_cron_job_id(&jobs),
@@ -419,6 +423,12 @@ impl CronService {
         })?;
         let previous_schedule = job.schedule.clone();
         let was_enabled = job.enabled;
+        let schedule = request.schedule.as_ref().unwrap_or(&job.schedule);
+        if schedule != &job.schedule || (!was_enabled && request.enabled == Some(true)) {
+            if let Some(issue) = expired_once_issue(schedule, current_ms) {
+                return Err(OpenBitFunError::validation(issue.message));
+            }
+        }
 
         if let Some(name) = request.name {
             job.name = name.trim().to_string();
