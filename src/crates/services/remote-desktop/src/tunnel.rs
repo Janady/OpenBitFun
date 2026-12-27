@@ -225,7 +225,7 @@ pub(crate) fn is_transient_udp_error(err: &std::io::Error) -> bool {
     )
 }
 
-trait ViewerSocket: Send + Sync + 'static {
+pub(crate) trait ViewerSocket: Send + Sync + 'static {
     fn recv_from(
         &self,
         buf: &mut [u8],
@@ -245,6 +245,17 @@ impl ViewerSocket for openbitfun_link::LinkUdpSocket {
     async fn send_to(&self, buf: &[u8], to: SocketAddr) -> std::io::Result<usize> {
         openbitfun_link::LinkUdpSocket::send_to(self, buf, to).await
     }
+}
+
+/// Bound local queueing only. A full smoltcp socket wakes just the latest
+/// sender, so a stalled send could block all later packets on this flow.
+/// Treat a timeout as packet loss and let KCP handle retransmission.
+pub(crate) async fn send_link_datagram(
+    socket: &impl ViewerSocket,
+    buf: &[u8],
+    to: SocketAddr,
+) -> std::io::Result<usize> {
+    tokio::time::timeout(Duration::from_millis(50), socket.send_to(buf, to)).await?
 }
 
 /// Exposes one loopback UDP port on the controlled host (RustDesk native KCP) over an
@@ -383,7 +394,9 @@ impl HostViewerUdpTunnel {
                                             started.elapsed().as_millis() as u64,
                                             Ordering::Relaxed,
                                         );
-                                        if let Err(err) = reply_mesh.send_to(&reply_buf[..n], remote_addr).await {
+                                        if let Err(err) = send_link_datagram(
+                                            reply_mesh.as_ref(), &reply_buf[..n], remote_addr,
+                                        ).await {
                                             if !is_transient_udp_error(&err) {
                                                 log::debug!("Host RustDesk Link UDP send_to {remote_addr} ended: {err}");
                                                 break;
@@ -474,6 +487,53 @@ mod tests {
         async fn send_to(&self, buf: &[u8], to: SocketAddr) -> std::io::Result<usize> {
             UdpSocket::send_to(self, buf, to).await
         }
+    }
+
+    #[tokio::test]
+    async fn a_stalled_link_send_drops_only_that_datagram() {
+        use std::sync::atomic::AtomicBool;
+
+        struct StallFirstSend {
+            socket: UdpSocket,
+            first: AtomicBool,
+        }
+
+        impl ViewerSocket for StallFirstSend {
+            async fn recv_from(&self, buf: &mut [u8]) -> std::io::Result<(usize, SocketAddr)> {
+                self.socket.recv_from(buf).await
+            }
+
+            async fn send_to(&self, buf: &[u8], to: SocketAddr) -> std::io::Result<usize> {
+                if self.first.swap(false, Ordering::Relaxed) {
+                    return std::future::pending().await;
+                }
+                self.socket.send_to(buf, to).await
+            }
+        }
+
+        let bind = || UdpSocket::bind((Ipv4Addr::LOCALHOST, 0));
+        let link = StallFirstSend {
+            socket: bind().await.unwrap(),
+            first: AtomicBool::new(true),
+        };
+        let (viewer, host) = (bind().await.unwrap(), bind().await.unwrap());
+        viewer
+            .connect(link.socket.local_addr().unwrap())
+            .await
+            .unwrap();
+        let tunnel = HostViewerUdpTunnel::forward(link, 0, host.local_addr().unwrap().port());
+        tokio::time::timeout(Duration::from_secs(2), async {
+            let mut buf = [0u8; 16];
+            viewer.send(b"ping").await.unwrap();
+            let (_, from) = host.recv_from(&mut buf).await.unwrap();
+            host.send_to(b"stalled", from).await.unwrap();
+            host.send_to(b"next", from).await.unwrap();
+            let n = viewer.recv(&mut buf).await.unwrap();
+            assert_eq!(&buf[..n], b"next");
+        })
+        .await
+        .expect("stalled Link send blocked the next reply");
+        tunnel.shutdown().await;
     }
 
     #[tokio::test]

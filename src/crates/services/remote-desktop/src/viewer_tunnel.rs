@@ -24,7 +24,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{sleep, timeout_at, Instant};
 
 use crate::ports::is_viewer_port;
-use crate::tunnel::is_transient_udp_error;
+use crate::tunnel::{is_transient_udp_error, send_link_datagram};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_CONNECTIONS: usize = 24;
@@ -218,7 +218,9 @@ impl ViewerUdpTunnel {
                         if let Some(flow) = flows.get(&client_addr) {
                             if !flow.reply_task.is_finished() {
                                 flow.last_seen_ms.store(now_ms, Ordering::Relaxed);
-                                let _ = flow.link_udp.send_to(&buf[..size], remote_addr).await;
+                                let _ = send_link_datagram(
+                                    flow.link_udp.as_ref(), &buf[..size], remote_addr,
+                                ).await;
                                 continue;
                             }
                             flows.remove(&client_addr);
@@ -292,7 +294,7 @@ impl ViewerUdpTunnel {
                             }
                         });
 
-                        let _ = link_udp.send_to(&buf[..size], remote_addr).await;
+                        let _ = send_link_datagram(link_udp.as_ref(), &buf[..size], remote_addr).await;
                         flows.insert(
                             client_addr,
                             ClientUdpFlow {
