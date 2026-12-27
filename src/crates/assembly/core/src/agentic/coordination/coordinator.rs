@@ -793,6 +793,42 @@ pub enum SubagentResultStatus {
     PartialTimeout,
 }
 
+/// A settled turn releases the scheduler queue even when its final text only
+/// explains why the delegated task could not be completed.
+pub(super) enum SettledSubagentTurn {
+    Returned(SubagentResult),
+    Unsuccessful { text: String, finish_reason: String },
+}
+
+impl SettledSubagentTurn {
+    fn from_execution(execution: &ExecutionResult, text: String, session_id: &str) -> Self {
+        if execution.success {
+            Self::Returned(SubagentResult::completed(text).with_session_id(session_id.to_owned()))
+        } else {
+            Self::Unsuccessful {
+                text,
+                finish_reason: execution.effective_finish_reason.clone(),
+            }
+        }
+    }
+
+    pub(super) fn response_text(&self) -> &str {
+        match self {
+            Self::Returned(result) => &result.text,
+            Self::Unsuccessful { text, .. } => text,
+        }
+    }
+
+    pub(super) fn into_task_result(self) -> OpenBitFunResult<SubagentResult> {
+        match self {
+            Self::Returned(result) => Ok(result),
+            Self::Unsuccessful { finish_reason, .. } => Err(OpenBitFunError::tool(format!(
+                "Subagent task ended unsuccessfully: {finish_reason}"
+            ))),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct SubagentExecutionRequest {
     pub(crate) task_description: String,
@@ -11323,8 +11359,9 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
         cancel_token: Option<&CancellationToken>,
         timeout_seconds: Option<u64>,
     ) -> OpenBitFunResult<SubagentResult> {
-        self.run_hidden_subagent(request, cancel_token, timeout_seconds, None)
-            .await
+        self.execute_prepared_hidden_subagent(request, cancel_token, timeout_seconds)
+            .await?
+            .into_task_result()
     }
 
     async fn run_hidden_subagent(
@@ -11333,7 +11370,7 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
         cancel_token: Option<&CancellationToken>,
         timeout_seconds: Option<u64>,
         resume_generation: Option<u32>,
-    ) -> OpenBitFunResult<SubagentResult> {
+    ) -> OpenBitFunResult<SettledSubagentTurn> {
         let HiddenSubagentExecutionRequest {
             external_executor,
             requested_agent_id: _,
@@ -12390,7 +12427,7 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
                     registry.remove(&session_id);
 
                     execution_scope.disarm();
-                    return Ok(partial_result);
+                    return Ok(SettledSubagentTurn::Returned(partial_result));
                 }
 
                 let timeout_error = OpenBitFunError::Timeout(timeout_error_message.clone());
@@ -12435,9 +12472,9 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
         // cleanup_guard automatically cleans up token on scope exit (via Drop trait)
 
         // Persist turn lifecycle before cleaning up the hidden subagent runtime.
-        let (workspace_turn_status, response_text) = match result {
+        let (workspace_turn_status, settled) = match result {
             Ok(exec_result) => {
-                Self::persist_completed_dialog_turn(
+                let (status, text) = Self::persist_completed_dialog_turn(
                     self.event_queue.as_ref(),
                     self.session_manager.as_ref(),
                     None,
@@ -12446,7 +12483,11 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
                     &exec_result,
                     generation,
                 )
-                .await
+                .await;
+                (
+                    status,
+                    SettledSubagentTurn::from_execution(&exec_result, text, &session_id),
+                )
             }
             Err(e) => {
                 let _ = self
@@ -12519,6 +12560,7 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
         )
         .await;
 
+        let response_text = settled.response_text();
         // SubagentStop hooks observe the settled subagent turn. A blocking
         // decision is recorded for the operator; it does not restart the
         // subagent, because its result has already been persisted.
@@ -12526,7 +12568,7 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
             subagent_hook_facts,
             &session_id,
             &agent_type,
-            Some(response_text.as_str()).filter(|text| !text.trim().is_empty()),
+            Some(response_text).filter(|text| !text.trim().is_empty()),
         )
         .await
         {
@@ -12536,9 +12578,9 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
             );
         }
 
-        // Clean up subagent session resources after successful execution
+        // Clean up subagent session resources after settlement.
         debug!(
-            "Subagent successful execution produced final text: agent_type={}, session_id={}, dialog_turn_id={}, parent_session_id={}, parent_dialog_turn_id={}, parent_tool_call_id={}, text_len={}, duration_ms={}",
+            "Subagent turn settled: agent_type={}, session_id={}, dialog_turn_id={}, parent_session_id={}, parent_dialog_turn_id={}, parent_tool_call_id={}, text_len={}, duration_ms={}",
             agent_type,
             session_id,
             dialog_turn_id,
@@ -12550,7 +12592,7 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
         );
         let cleanup_started_at = Instant::now();
         debug!(
-            "Subagent cleanup starting after successful execution: agent_type={}, session_id={}, dialog_turn_id={}, parent_session_id={}, parent_dialog_turn_id={}, parent_tool_call_id={}",
+            "Subagent cleanup starting after settlement: agent_type={}, session_id={}, dialog_turn_id={}, parent_session_id={}, parent_dialog_turn_id={}, parent_tool_call_id={}",
             agent_type,
             session_id,
             dialog_turn_id,
@@ -12565,7 +12607,7 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
             );
         } else {
             debug!(
-                "Subagent cleanup completed after successful execution: agent_type={}, session_id={}, dialog_turn_id={}, parent_session_id={}, parent_dialog_turn_id={}, parent_tool_call_id={}, cleanup_duration_ms={}",
+                "Subagent cleanup completed after settlement: agent_type={}, session_id={}, dialog_turn_id={}, parent_session_id={}, parent_dialog_turn_id={}, parent_tool_call_id={}, cleanup_duration_ms={}",
                 agent_type,
                 session_id,
                 dialog_turn_id,
@@ -12590,18 +12632,19 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
         );
 
         debug!(
-            "Subagent result returning to caller: agent_type={}, session_id={}, dialog_turn_id={}, parent_session_id={}, parent_dialog_turn_id={}, parent_tool_call_id={}, status=completed, text_len={}, total_duration_ms={}",
+            "Subagent result returning to caller: agent_type={}, session_id={}, dialog_turn_id={}, parent_session_id={}, parent_dialog_turn_id={}, parent_tool_call_id={}, success={}, text_len={}, total_duration_ms={}",
             agent_type,
             session_id,
             dialog_turn_id,
             parent_session_id,
             parent_dialog_turn_id,
             parent_tool_call_id,
+            matches!(&settled, SettledSubagentTurn::Returned(_)),
             response_text.len(),
             subagent_started_at.elapsed().as_millis()
         );
         execution_scope.disarm();
-        Ok(SubagentResult::completed(response_text).with_session_id(session_id))
+        Ok(settled)
     }
 
     pub async fn capture_fork_agent_context_snapshot(
@@ -13915,17 +13958,14 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
             .await
     }
 
-    /// Execute subagent task directly
-    /// DialogTurnStarted event not needed for now
-    ///
-    /// Returns SubagentResult with the final text response
+    /// Preserve the settled turn for scheduling before reporting the task result.
     pub(super) async fn execute_prepared_hidden_subagent(
         &self,
         request: HiddenSubagentExecutionRequest,
         cancel_token: Option<&CancellationToken>,
         timeout_seconds: Option<u64>,
-    ) -> OpenBitFunResult<SubagentResult> {
-        self.execute_hidden_subagent_internal(request, cancel_token, timeout_seconds)
+    ) -> OpenBitFunResult<SettledSubagentTurn> {
+        self.run_hidden_subagent(request, cancel_token, timeout_seconds, None)
             .await
     }
 
@@ -14429,7 +14469,7 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
         let request = self.prepare_subagent_execution_request(request).await?;
         let Some(scheduler) = self.dialog_scheduler() else {
             return self
-                .execute_prepared_hidden_subagent(request, cancel_token, timeout_seconds)
+                .execute_hidden_subagent_internal(request, cancel_token, timeout_seconds)
                 .await;
         };
         let submit_result = match scheduler
