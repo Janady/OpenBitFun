@@ -56,7 +56,12 @@ async function copyRuntimePlan(owner: PlanArtifactOwner, from: string, to: strin
     throw new Error(tr("plan.invalidMetadata"));
   }
   const route = workspace.deviceId ? { target: workspace.deviceId } : undefined;
-  await createWorkspaceDirectory(workspace.workspaceId, dirnameOfPath(to, owner.remote), route);
+  try {
+    await createWorkspaceDirectory(workspace.workspaceId, dirnameOfPath(to, owner.remote), route);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!/FILE_ALREADY_EXISTS|already exists/i.test(message)) throw error;
+  }
   try {
     await invokeCommand("write_file_content", { workspaceId: workspace.workspaceId, filePath: to, content: text, expectedHash: "" }, route);
   } catch (error) {

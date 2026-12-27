@@ -618,13 +618,24 @@ impl RemoteFileService {
         })
     }
 
-    /// Create a directory on the remote server via SFTP
+    /// Create one directory on the remote server without replacing an existing entry.
     pub async fn create_dir(&self, connection_id: &str, path: &str) -> anyhow::Result<()> {
-        let manager = self.get_manager(connection_id).await?;
-        if manager.is_shell_workspace(connection_id).await {
-            return manager.container_mkdir(connection_id, path, false).await;
+        let trimmed = path.trim_end_matches('/');
+        if let Some((parent, _)) = trimmed.rsplit_once('/') {
+            if !parent.is_empty() && parent != "/" {
+                self.create_dir_all(connection_id, parent).await?;
+            }
         }
-        manager.sftp_mkdir(connection_id, path).await
+        let manager = self.get_manager(connection_id).await?;
+        let result = if manager.is_shell_workspace(connection_id).await {
+            manager.container_mkdir(connection_id, path, false).await
+        } else {
+            manager.sftp_mkdir(connection_id, path).await
+        };
+        match result {
+            Ok(()) => Ok(()),
+            Err(error) => Err(self.destination_error(connection_id, path, error).await),
+        }
     }
 
     /// Create directory and all parent directories via SFTP

@@ -1462,7 +1462,7 @@ async fn openssh_clipboard_folder_publication_preserves_existing_destination() {
         .unwrap_err();
     assert!(rename.to_string().contains("FILE_ALREADY_EXISTS"));
     assert_eq!(std::fs::read(source).unwrap(), b"source");
-    assert_eq!(std::fs::read(existing).unwrap(), b"target");
+    assert_eq!(std::fs::read(&existing).unwrap(), b"target");
     let fresh = root.join("fresh.txt");
     fs.create_empty_file("sftp-test", fresh.to_str().unwrap())
         .await
@@ -1473,6 +1473,27 @@ async fn openssh_clipboard_folder_publication_preserves_existing_destination() {
     let target = root.join("folder");
     std::fs::create_dir(&staged).unwrap();
     std::fs::create_dir(&target).unwrap();
+    let directory = fs
+        .create_dir("sftp-test", target.to_str().unwrap())
+        .await
+        .unwrap_err();
+    assert!(
+        directory.to_string().contains("FILE_ALREADY_EXISTS"),
+        "{directory}"
+    );
+    let directory = fs
+        .create_dir("sftp-test", existing.to_str().unwrap())
+        .await
+        .unwrap_err();
+    assert!(
+        directory.to_string().contains("FILE_ALREADY_EXISTS"),
+        "{directory}"
+    );
+    let fresh_dir = root.join("fresh-dir");
+    fs.create_dir("sftp-test", fresh_dir.to_str().unwrap())
+        .await
+        .unwrap();
+    assert!(fresh_dir.is_dir());
     std::fs::create_dir(staged.join("empty")).unwrap();
     std::fs::write(staged.join("bytes"), [0, 255]).unwrap();
     assert!(fs

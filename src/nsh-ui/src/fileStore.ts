@@ -1307,7 +1307,7 @@ export async function uploadFilesFromPicker(target?: string | null): Promise<voi
               "workspace_paste_target",
               { workspaceId, parent: targetDirectory, action: "entry", name: safeName, directory: false, keepBoth: true },
               route,
-            );
+            ).catch(() => null);
             if (typeof allocated === "string" && allocated.trim()) {
               destPath = allocated.trim();
             }

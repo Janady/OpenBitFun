@@ -569,9 +569,21 @@ impl FileOperationService {
 
         self.validate_file_access(path, true).await?;
 
-        fs::create_dir_all(path)
-            .await
-            .map_err(|e| FileSystemError::service(format!("Failed to create directory: {}", e)))?;
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            fs::create_dir_all(parent).await.map_err(|e| {
+                FileSystemError::service(format!("Failed to create directory: {}", e))
+            })?;
+        }
+        fs::create_dir(path).await.map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                FileSystemError::service("FILE_ALREADY_EXISTS")
+            } else {
+                FileSystemError::service(format!("Failed to create directory: {}", e))
+            }
+        })?;
 
         Ok(())
     }

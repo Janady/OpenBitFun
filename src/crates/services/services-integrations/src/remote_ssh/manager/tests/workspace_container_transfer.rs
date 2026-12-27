@@ -325,3 +325,25 @@ async fn workspace_container_clipboard_upload_waits_for_write_and_never_replaces
     );
     assert!(root.join("folder (1)/empty").is_dir());
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn workspace_container_directory_creation_is_exclusive() {
+    use openbitfun_runtime_ports::WorkspaceFileSystem;
+    let temp = tempfile::tempdir().unwrap();
+    let (_, fs) = shell_workspace_provider_fixture(temp.path()).await;
+    let root = temp.path().canonicalize().unwrap();
+    let path = |p: &std::path::Path| p.to_str().unwrap().to_owned();
+    let existing = root.join("existing");
+    fs.create_dir_new(&path(&existing)).await.unwrap();
+    let error = fs.create_dir_new(&path(&existing)).await.unwrap_err();
+    assert!(error.to_string().contains("FILE_ALREADY_EXISTS"), "{error}");
+    let file = root.join("existing-file");
+    std::fs::write(&file, b"keep").unwrap();
+    let error = fs.create_dir_new(&path(&file)).await.unwrap_err();
+    assert!(error.to_string().contains("FILE_ALREADY_EXISTS"), "{error}");
+    assert_eq!(std::fs::read(&file).unwrap(), b"keep");
+    let nested = root.join("parent/child");
+    fs.create_dir_new(&path(&nested)).await.unwrap();
+    assert!(nested.is_dir());
+}

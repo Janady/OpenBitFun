@@ -6,7 +6,7 @@
 // remote and peer Linux/macOS targets never receive backslashes.
 
 import { computed, signal } from "nsh";
-import { fleetActive, invokeCommand, invokeRawCommand, type InvokeCommandOptions } from "./bridge";
+import { backendConnection, fleetActive, invokeCommand, invokeRawCommand, type InvokeCommandOptions } from "./bridge";
 import { fleetWorkspaceByKey, refreshFleetNavigator } from "./fleetStore";
 import { newSessionHere } from "./deviceTree";
 import { contentHash } from "./fileStore";
@@ -93,6 +93,7 @@ export const personaDirty = computed(() => personaDraft() !== personaOriginal())
 let assistantsScopeSynced = false;
 let listTicket = 0;
 let fileReadTicket = 0;
+let chatTicket = 0;
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -568,14 +569,45 @@ export async function resetSelectedPersonaFiles(): Promise<void> {
 
 export function chatWithAssistant(assistant: AssistantWorkspaceView): void {
   ensureAssistantInWorkspaces(assistant);
-  const deviceId = deviceContext();
-  const row = fleetWorkspaceByKey({ deviceId, workspaceId: assistant.id });
-  if (!row || row.sessionTotal === 0) {
-    void newSessionHere(assistant.id, deviceId, { reuseBlank: true });
+  const ticket = ++chatTicket;
+  const openFleet = () => {
+    const deviceId = deviceContext();
+    const row = fleetWorkspaceByKey({ deviceId, workspaceId: assistant.id });
+    if (!row || row.sessionTotal === 0) {
+      void newSessionHere(assistant.id, deviceId, { reuseBlank: true });
+      return;
+    }
+    selectWorkspace(assistant.id, { deviceId });
+    navigateScene("sessions");
+  };
+  if (fleetActive()) {
+    openFleet();
     return;
   }
-  selectWorkspace(assistant.id);
-  navigateScene("sessions");
+  const connection = backendConnection();
+  const deviceId = deviceContext();
+  void (async () => {
+    let hasSessions = true;
+    try {
+      const page = await listSessions(assistant.id, 1);
+      hasSessions = (page?.sessions?.length ?? 0) > 0;
+    } catch {
+      // Preserve the plain workspace switch when the session list cannot be read.
+      hasSessions = true;
+    }
+    if (ticket !== chatTicket || backendConnection() !== connection) return;
+    if (fleetActive()) {
+      openFleet();
+      return;
+    }
+    if (deviceContext() !== deviceId) return;
+    if (hasSessions) {
+      selectWorkspace(assistant.id);
+      navigateScene("sessions");
+    } else {
+      void newSessionHere(assistant.id, deviceId, { reuseBlank: true });
+    }
+  })();
 }
 
 export async function sendQuickPromptToAssistant(): Promise<void> {

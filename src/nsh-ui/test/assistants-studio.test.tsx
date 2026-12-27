@@ -92,6 +92,9 @@ function assistantHost() {
         hasMore: false,
       });
     }
+    if (action === "list_persisted_sessions_page" && payload.workspace_id === "asst-2") {
+      return reply({ sessions: [], totalTopLevelCount: 0, hasMore: false });
+    }
     if (action === "load_session_turns" && payload.workspace_id === "asst-1") return reply([]);
     if (action === "set_active_workspace") return reply(null);
     return originalInvoke(data);
@@ -108,6 +111,19 @@ test("starting chat with an empty assistant opens a writable session", async () 
   await app.waitUntil(() => recorded.some(call =>
     call.action === "create_session" && call.payload.workspaceId === "asst-2"));
   await app.waitFor("How can I help today?");
+});
+
+test("starting chat with a populated assistant opens its existing thread", async () => {
+  const { backend, recorded } = assistantHost();
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openAssistants(app);
+  await app.press("assistant-card-asst-1");
+  await app.press("assistant-chat-asst-1");
+  await app.waitUntil(() => recorded.some(call =>
+    call.action === "set_active_workspace" && call.payload.workspaceId === "asst-1"));
+  await app.waitFor("Morning plan");
+  expect(recorded.some(call =>
+    call.action === "create_session" && call.payload.workspaceId === "asst-1")).toBe(false);
 });
 
 test("the assistants list puts the primary assistant first and offers delete only for the others", async () => {

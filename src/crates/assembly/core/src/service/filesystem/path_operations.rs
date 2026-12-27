@@ -499,10 +499,7 @@ pub async fn create_directory(
     hint: Option<&str>,
 ) -> Result<(), String> {
     if let Some((fs, id)) = remote(path, hint).await? {
-        return fs
-            .create_dir_all(&id, path)
-            .await
-            .map_err(|e| e.to_string());
+        return fs.create_dir(&id, path).await.map_err(|e| e.to_string());
     }
     service
         .create_directory(path)
@@ -894,6 +891,27 @@ mod tests {
             tokio::fs::read_to_string(path).await.unwrap(),
             "local-secret"
         );
+    }
+
+    #[tokio::test]
+    async fn local_directory_creation_is_exclusive_and_creates_missing_parents() {
+        let root = tempfile::tempdir().unwrap();
+        let service = FileSystemService::default();
+        let nested = root.path().join("parent/child");
+        create_directory(&service, nested.to_str().unwrap(), Some(""))
+            .await
+            .unwrap();
+        let exists = create_directory(&service, nested.to_str().unwrap(), Some(""))
+            .await
+            .unwrap_err();
+        assert!(exists.contains("FILE_ALREADY_EXISTS"), "{exists}");
+        let file = root.path().join("existing.txt");
+        std::fs::write(&file, "keep").unwrap();
+        let collision = create_directory(&service, file.to_str().unwrap(), Some(""))
+            .await
+            .unwrap_err();
+        assert!(collision.contains("FILE_ALREADY_EXISTS"), "{collision}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "keep");
     }
 
     #[tokio::test]

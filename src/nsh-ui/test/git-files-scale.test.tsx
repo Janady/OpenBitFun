@@ -103,15 +103,17 @@ test("file collisions keep the submitted name editable and regex errors clear on
   const previous = backendConnection();
   const workspace = activeWorkspaceKey();
   const host = scriptedHost(command => {
-    if (command === "create_file" || command === "rename_file") throw new Error("FILE_ALREADY_EXISTS");
+    if (command === "create_file" || command === "create_directory" || command === "rename_file") {
+      throw new Error("FILE_ALREADY_EXISTS");
+    }
     if (command === "search_files") throw new Error("Invalid regex pattern: regex parse error: unclosed character class");
     return [];
   });
   installBackendConnection(host);
   try {
     activeWorkspaceKey.set({ workspaceId: "ws-files", deviceId: "" });
-    for (const mode of ["file", "rename"] as const) {
-      pendingEdit.set({ mode, base: mode === "file" ? "/search" : "/search/old.txt", value: "" });
+    for (const mode of ["file", "directory", "rename"] as const) {
+      pendingEdit.set({ mode, base: mode === "rename" ? "/search/old.txt" : "/search", value: "" });
       await commitEdit("existing.txt");
       expect(pendingEdit()?.value).toBe("existing.txt");
       expect(pendingEdit()?.error).toContain("existing.txt");
