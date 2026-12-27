@@ -9,6 +9,7 @@ import { Buffer } from "buffer";
 import { Clipboard, computed, Picker, signal } from "nsh";
 import { backendConnection, entryDeviceId, fleetActive, invokeCommand, invokeRawCommand, listenEvent, localBinaryFileExport, localStreamFileExport, windowShellId } from "./bridge";
 import { fleetDeviceById } from "./fleetStore";
+import { HostCommandUnavailableError } from "./hostCommands";
 import { holdGitStatusLive } from "./gitStatusLive";
 import { isDesktopLocalShell, isRemotePeerContext } from "./shared/deviceScope";
 import { errorMessageOf, isTransferCancelled } from "./shared/errorUtils";
@@ -1303,13 +1304,20 @@ export async function uploadFilesFromPicker(target?: string | null): Promise<voi
           const sha256 = await binaryFileHash(base64);
           let destPath = joinPath(targetDirectory, safeName);
           if (canAllocateTarget) {
-            const allocated = await invokeCommand<string>(
-              "workspace_paste_target",
-              { workspaceId, parent: targetDirectory, action: "entry", name: safeName, directory: false, keepBoth: true },
-              route,
-            ).catch(() => null);
-            if (typeof allocated === "string" && allocated.trim()) {
-              destPath = allocated.trim();
+            try {
+              const allocated = await invokeCommand<string>(
+                "workspace_paste_target",
+                { workspaceId, parent: targetDirectory, action: "entry", name: safeName, directory: false, keepBoth: true },
+                route,
+              );
+              if (typeof allocated !== "string" || !allocated.trim()) {
+                throw new Error(tr("files.uploadDestinationMissing"));
+              }
+              destPath = allocated;
+            } catch (error) {
+              // Only an older host missing this command can use the legacy destination.
+              // A host that rejected the target must never receive an upload for it.
+              if (!(error instanceof HostCommandUnavailableError && error.command === "workspace_paste_target")) throw error;
             }
           }
           await writeWorkspaceBinary({

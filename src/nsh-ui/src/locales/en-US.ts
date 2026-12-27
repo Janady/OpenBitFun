@@ -1001,6 +1001,7 @@ export const enUSMessages = {
   "files.uploadFiles": "Upload files…",
   "files.entryExists": "“{{name}}” already exists. The original is unchanged. Choose another name.",
   "files.uploadCopies": "Imported {{count}}. Originals kept. Copies saved as {{names}}.",
+  "files.uploadDestinationMissing": "The device did not return an upload destination.",
   "files.uploadExists": "“{{name}}” already exists or changed. Rename your copy and upload again.",
   "files.searchTimeout": "Search timed out. Retry or open the folder in the file tree.",
   "files.searchPending": "Searching for “{{query}}”…",

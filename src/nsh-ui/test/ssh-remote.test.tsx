@@ -476,8 +476,12 @@ function createSshBackend(options: MockSshBackendOptions = {}) {
         return ok(wsRecord);
       }
 
+      case "check_path_exists":
+        return ok(localDirs.has(String(payload.path)));
+
       case "create_directory": {
         const targetPath = String(payload.path || "");
+        if (localDirs.has(targetPath)) throw new Error("FILE_ALREADY_EXISTS");
         localDirs.add(targetPath);
         return ok(null);
       }
@@ -667,6 +671,83 @@ test("New Workspace modal creates Assistant and Local Project without mixing rem
   });
 });
 
+test("New Workspace retries opening only the directory it just created and refuses a duplicate name", async () => {
+  const ssh = createSshBackend();
+  const invoke = ssh.base.handlers["openbitfun.invoke"];
+  const path = "/tmp/mock-home/OpenBitFun/Projects/retry-project";
+  let opens = 0;
+  ssh.base.handlers["openbitfun.invoke"] = data => {
+    const { action, request } = asRecord(data);
+    if (action === "open_workspace" && ++opens === 1) throw new Error("Open interrupted");
+    if (action === "create_directory" && asRecord(request).path === path + "-race") {
+      throw new Error("Failed to create directory: FILE_ALREADY_EXISTS");
+    }
+    return invoke(data);
+  };
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: ssh.base.handlers } });
+  await openNewWorkspaceViaUi(app);
+  await app.type("new-workspace-name", "retry-project");
+  await app.press("new-workspace-confirm");
+  await app.waitFor("text:Open interrupted");
+  expect(app.value("new-workspace-local-path")).toBe(path);
+  await app.press("new-workspace-confirm");
+  await app.waitFor("new-workspace-modal", { state: "gone" });
+  expect(ssh.callsFor("create_directory")).toHaveLength(1);
+  expect(ssh.localOpenCalls[0]).toMatchObject({ path });
+
+  await openNewWorkspaceViaUi(app);
+  for (const name of ["retry-project", "retry-project-race"]) {
+    await app.clear("new-workspace-name");
+    await app.type("new-workspace-name", name);
+    await app.press("new-workspace-confirm");
+    await app.waitFor(`text:“${name}” already exists. The original is unchanged. Choose another name.`);
+    expect(app.value("new-workspace-local-path")).toBe("");
+    expect(app.value("new-workspace-name")).toBe(name);
+    expect(opens).toBe(2);
+  }
+  // The existing directory was rejected before invoking older, idempotent hosts.
+  expect(ssh.callsFor("create_directory")).toHaveLength(1);
+});
+
+test("New Workspace retries an interrupted SSH project open without opening a pre-existing namesake", async () => {
+  const ssh = createSshBackend();
+  const invoke = ssh.base.handlers["openbitfun.invoke"];
+  let opens = 0;
+  ssh.base.handlers["openbitfun.invoke"] = data => {
+    if (asRecord(data).action === "open_remote_workspace" && ++opens === 1) throw new Error("Open interrupted");
+    return invoke(data);
+  };
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: ssh.base.handlers } });
+  const connectionId = "conn-prod-1";
+  const parent = "/home/deploy/OpenBitFun/Projects";
+  const project = parent + "/remote-test";
+  const create = async () => {
+    await openNewWorkspaceViaUi(app);
+    await app.press("new-workspace-location-other");
+    await app.press("new-workspace-host-select");
+    await app.press("new-ws-host-opt-conn-prod-1");
+    await app.type("new-workspace-name", "remote-test");
+    await app.press("new-workspace-confirm");
+  };
+  await create();
+  await app.waitFor("text:Open interrupted");
+  await app.waitFor(project);
+  expect(ssh.callsFor("remote_create_dir").map(call => call.payload)).toEqual([
+    { connectionId, path: parent, recursive: true },
+    { connectionId, path: project, recursive: false },
+  ]);
+  await app.press("new-workspace-confirm");
+  await app.waitFor("new-workspace-modal", { state: "gone" });
+  expect(ssh.callsFor("open_remote_workspace")[0]?.payload).toMatchObject({ connectionId, remotePath: project });
+
+  await create();
+  await app.waitFor("text:“remote-test” already exists. The original is unchanged. Choose another name.");
+  expect(app.value("new-workspace-name")).toBe("remote-test");
+  expect(ssh.callsFor("remote_create_dir")).toHaveLength(2);
+  expect(opens).toBe(2);
+  expect(ssh.localOpenCalls).toHaveLength(0);
+});
+
 test("New Workspace opens the SSH form on mouse release over New Connection", async () => {
   const app = await open("../App.tsx", DESKTOP);
   await openNewWorkspaceViaUi(app);
@@ -726,6 +807,7 @@ test("New Workspace remote SSH and Docker/WSL host selection opens via remote_op
     payload: { connectionId: "conn-prod-1", remotePath: "/home/deploy/apps" },
   });
   expect(ssh.localOpenCalls).toHaveLength(0);
+  expect(ssh.callsFor("remote_create_dir")).toHaveLength(0);
 });
 
 test("SSH Connection modal supports ~/.ssh/config import, ssh_get_config, test report, save, edit, and delete", async () => {
@@ -955,6 +1037,52 @@ test("Remote File Browser recycles long directories and opens the filtered POSIX
   await app.waitUntil(() => ssh.callsFor("remote_read_dir").some(call => call.payload.path === "/home/deploy/module-1125"));
 }, 30_000);
 
+test("Remote File Browser refuses duplicate names, propagates probe failures and creates missing parents", async () => {
+  const ssh = createSshBackend();
+  const invoke = ssh.base.handlers["openbitfun.invoke"];
+  ssh.base.handlers["openbitfun.invoke"] = data => {
+    const { action, raw } = asRecord(data);
+    if (action === "remote_exists" && asRecord(raw).path === "/home/deploy/denied") {
+      throw new Error("Directory probe declined");
+    }
+    return invoke(data);
+  };
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: ssh.base.handlers } });
+  await openSshModalViaUi(app);
+  await app.press("ssh-browse-conn-prod-1");
+  await app.waitFor("remote-entry-apps");
+  await app.press("remote-browser-new-folder-toggle");
+  for (const [name, message] of [
+    ["apps", "“apps” already exists. The original is unchanged. Choose another name."],
+    ["denied", "Directory probe declined"],
+  ]) {
+    await app.clear("remote-browser-new-dir-name");
+    await app.type("remote-browser-new-dir-name", name);
+    await app.press("remote-browser-new-dir-create");
+    await app.waitFor("text:" + message);
+    expect(app.value("remote-browser-new-dir-name")).toBe(name);
+    expect(app.shows("remote-entry-apps")).toBe(true);
+    expect(ssh.callsFor("remote_create_dir")).toHaveLength(0);
+  }
+  await app.clear("remote-browser-new-dir-name");
+  await app.type("remote-browser-new-dir-name", "parent/child");
+  await app.press("remote-browser-new-dir-create");
+  await app.waitFor("Directory is empty.");
+  expect(ssh.callsFor("remote_create_dir").map(call => call.payload)).toEqual([
+    { connectionId: "conn-prod-1", path: "/home/deploy/parent", recursive: true },
+    { connectionId: "conn-prod-1", path: "/home/deploy/parent/child", recursive: false },
+  ]);
+
+  // An absolute path directly below root needs no parent mkdir.
+  await app.press("remote-browser-new-folder-toggle");
+  await app.type("remote-browser-new-dir-name", "/root-child");
+  await app.press("remote-browser-new-dir-create");
+  await app.waitFor("/root-child");
+  expect(ssh.callsFor("remote_create_dir").slice(2).map(call => call.payload)).toEqual([
+    { connectionId: "conn-prod-1", path: "/root-child", recursive: false },
+  ]);
+});
+
 test("Remote File Browser handles POSIX navigation, mkdir, rename, delete, and rebind conflict", async () => {
   const ssh = createSshBackend({
     conflictOwners: { "/home/deploy/apps/openbitfun-api": "conn-staging-2" },
@@ -1000,7 +1128,7 @@ test("Remote File Browser handles POSIX navigation, mkdir, rename, delete, and r
   expect(ssh.callsFor("remote_exists").some(c => c.raw === true)).toBe(true);
   expect(ssh.callsFor("remote_create_dir")[0]).toMatchObject({
     raw: true,
-    payload: { connectionId: "conn-prod-1", path: "/home/deploy/scratch-dir", recursive: true },
+    payload: { connectionId: "conn-prod-1", path: "/home/deploy/scratch-dir", recursive: false },
   });
 
   // Rename created folder (row context menu)
