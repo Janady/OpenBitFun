@@ -119,7 +119,7 @@ export const calendarMonth = signal(initialNow.getMonth());
 /** With no date picked the agenda shows the next 24 hours. */
 export const selectedCalendarDay = signal("");
 
-function defaultAtIso(): string {
+export function defaultAtIso(): string {
   const future = new Date(Date.now() + 3600_000);
   return future.toISOString().slice(0, 16) + ":00Z";
 }
@@ -457,6 +457,8 @@ export function routineIssueText(code: string, fallback: string): string {
       return tr("routines.store.cronInvalid");
     case "invalid_timezone":
       return tr("routines.issueInvalidTimezone");
+    case "expired_timestamp":
+      return tr("routines.expiredTimestamp");
     case "invalid_timestamp":
       return tr("routines.store.timestampInvalid");
     case "no_future_run":
@@ -712,6 +714,20 @@ export async function toggleRoutineEnabled(job: CronJobRecord): Promise<void> {
   routinesBusy.set(true);
   routinesError.set("");
   try {
+    if (!job.enabled && job.schedule.kind === "at") {
+      const verdict = await invokeCommand<{ issues?: Array<{ code: string; message: string }> }>(
+        "validate_cron_job_draft", { name: job.name, payload: job.payload, schedule: job.schedule }, options,
+      ).catch(error => {
+        if (!isCommandUnavailable(error, "validate_cron_job_draft")) throw error;
+        return undefined;
+      });
+      if (scope !== routineScopeKey()) return;
+      const issue = verdict?.issues?.[0];
+      if (issue) {
+        routinesError.set(routineIssueText(issue.code, issue.message));
+        return;
+      }
+    }
     const includePolicy = routineReportPolicySupported() && Boolean(job.reportPolicy);
     const updated = await invokeCommand<Record<string, unknown>>("update_cron_job", {
       jobId: job.id,
@@ -824,6 +840,7 @@ const SCHEDULE_DRAFT_FIELDS: ReadonlyArray<keyof RoutineDraft> = [
 ];
 
 export function updateRoutineDraft(patch: Partial<RoutineDraft>): void {
+  routineFormError.set("");
   const scheduleChanged = SCHEDULE_DRAFT_FIELDS.some(field => field in patch);
   routineDraft.update(current => {
     const nextWorkspaceId = "workspaceId" in patch ? (patch.workspaceId ?? "") : current.workspaceId;

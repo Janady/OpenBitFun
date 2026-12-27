@@ -84,6 +84,7 @@ export interface OpenFile {
 
 export interface PendingEdit {
   mode: "file" | "directory" | "rename";
+  error?: string;
   /** The directory the new entry goes into, or the path being renamed. */
   base: string;
   value: string;
@@ -117,11 +118,13 @@ export const searchWholeWord = signal(false);
 /** The host stopped at `SEARCH_MAX_RESULTS`: more matches exist than are listed. */
 export const searchTruncated = signal(false);
 export const searchRunning = signal(false);
+export const fileSearchError = signal("");
 export const searchFoundNothing = signal(false);
 export const SEARCH_MAX_RESULTS = 500;
 const SEARCH_DEBOUNCE_MS = 250;
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
 let searchTicket = 0;
+let cancelFileSearch: (() => void) | null = null;
 
 export function setFileSearchQuery(query: string): void {
   searchQuery.set(query);
@@ -131,23 +134,21 @@ export function setFileSearchQuery(query: string): void {
 /** Discard the displayed result and any work that could restore it, preserving the query. */
 export function clearFileSearchResults(): void {
   searchTicket++;
+  cancelFileSearch?.();
+  cancelFileSearch = null;
   if (searchTimer !== null) clearTimeout(searchTimer);
   searchTimer = null;
   searchResults.set([]);
   searchTruncated.set(false);
   searchRunning.set(false);
+  fileSearchError.set("");
   searchFoundNothing.set(false);
 }
 
 /** Searches as the user types, once typing pauses for 250 ms. */
 export function scheduleFileSearch(): void {
-  if (!searchQuery().trim()) {
-    clearFileSearchResults();
-    return;
-  }
-  searchTicket++;
-  if (searchTimer !== null) clearTimeout(searchTimer);
-  searchFoundNothing.set(false);
+  clearFileSearchResults();
+  if (!searchQuery().trim()) return;
   searchRunning.set(true);
   searchTimer = setTimeout(() => {
     searchTimer = null;
@@ -1005,22 +1006,35 @@ export async function commitEdit(value: string): Promise<void> {
   if (!edit || !workspaceId) return;
   const name = value.trim();
   if (!name) return;
+  const scope = currentWorkspaceKey();
+  const route = toolFleetRoute();
+  const path = joinPath(edit.mode === "rename" ? parentOf(edit.base) : edit.base, name);
   pendingEdit.set(null);
   await runStep(async () => {
+    try {
+      if (edit.mode === "rename") {
+        if (path === edit.base) return;
+        await renameWorkspaceFile(workspaceId, edit.base, path, route);
+      } else if (edit.mode === "file") {
+        await createWorkspaceFile(workspaceId, path, route);
+      } else {
+        await createWorkspaceDirectory(workspaceId, path, route);
+      }
+    } catch (error) {
+      if (currentWorkspaceKey() !== scope) return;
+      if (!errorMessageOf(error).includes("FILE_ALREADY_EXISTS")) throw error;
+      const message = tr("files.entryExists", { name });
+      if (pendingEdit()) pushToast(message, "warning");
+      else pendingEdit.set({ ...edit, value, error: message });
+      return;
+    }
+    if (currentWorkspaceKey() !== scope) return;
     if (edit.mode === "rename") {
-      const next = joinPath(parentOf(edit.base), name);
-      await renameWorkspaceFile(workspaceId, edit.base, next, toolFleetRoute());
-      movePathState(edit.base, next);
+      movePathState(edit.base, path);
       await refreshDirectory(parentOf(edit.base));
       void loadGitStatus();
       pushToast(localizeHostError(`Renamed to ${name}`), "success");
       return;
-    }
-    const path = joinPath(edit.base, name);
-    if (edit.mode === "file") {
-      await createWorkspaceFile(workspaceId, path, toolFleetRoute());
-    } else {
-      await createWorkspaceDirectory(workspaceId, path, toolFleetRoute());
     }
     await setExpanded(edit.base, true);
     await refreshDirectory(edit.base);
@@ -1167,7 +1181,7 @@ async function pasteCopiedWorkspaceFiles(
   }
 
   await runStep(async () => {
-    const id = isCrossDevice || activeIsRemote() ? newFileTransferId("import") : undefined;
+    const id = isCrossDevice || activeIsRemote() ? newFileOperationId("import") : undefined;
     const stopProgress = id && (!isTargetPeer || pushFromLocalController)
       ? followImportProgress(id, copied.paths)
       : undefined;
@@ -1240,6 +1254,8 @@ export async function uploadFilesFromPicker(target?: string | null): Promise<voi
   const targetDirectory = fileImportDirectory(target === undefined ? selectedPath() : target);
   if (!workspaceId || !root || !targetDirectory) return;
 
+  const connection = backendConnection();
+  const scope = currentWorkspaceKey();
   let picked: Awaited<ReturnType<typeof Picker.pickFiles>>;
   try {
     picked = await Picker.pickFiles({ multiple: true, maxSize: PICKER_FILE_LIMIT_BYTES });
@@ -1248,19 +1264,19 @@ export async function uploadFilesFromPicker(target?: string | null): Promise<voi
     return;
   }
   if (!Array.isArray(picked) || picked.length === 0) return;
+  if (backendConnection() !== connection || currentWorkspaceKey() !== scope) return;
 
-  const connection = backendConnection();
-  const scope = currentWorkspaceKey();
   const device = deviceContext();
   const route = toolFleetRoute();
   const workspaceKey = { deviceId: fleetActive() ? device : "", workspaceId };
   const canAllocateTarget =
     !isRemotePeerContext(device) ||
     fleetDeviceById(device)?.hostCapabilities?.includes("workspace_clipboard_paste_v1") === true;
-  const id = newFileTransferId("import");
+  const id = newFileOperationId("import");
 
   await runStep(async () => {
     let copied = 0;
+    const copies: string[] = [];
     const failed: Array<{ path: string; error: string }> = [];
     fileTransfers.update(list => [
       ...list,
@@ -1289,9 +1305,9 @@ export async function uploadFilesFromPicker(target?: string | null): Promise<voi
           if (canAllocateTarget) {
             const allocated = await invokeCommand<string>(
               "workspace_paste_target",
-              { workspaceId, parent: targetDirectory, action: "entry", name: safeName, directory: false },
+              { workspaceId, parent: targetDirectory, action: "entry", name: safeName, directory: false, keepBoth: true },
               route,
-            ).catch(() => null);
+            );
             if (typeof allocated === "string" && allocated.trim()) {
               destPath = allocated.trim();
             }
@@ -1309,8 +1325,14 @@ export async function uploadFilesFromPicker(target?: string | null): Promise<voi
             },
           });
           copied += 1;
+          if (basename(destPath) !== safeName) copies.push(basename(destPath));
         } catch (error) {
-          failed.push({ path: safeName, error: errorMessageOf(error) });
+          const reason = errorMessageOf(error);
+          failed.push({
+            path: safeName,
+            error: /FILE_CONFLICT|FILE_ALREADY_EXISTS|destination already exists/i.test(reason)
+              ? tr("files.uploadExists", { name: safeName }) : reason,
+          });
         }
       }
       if (backendConnection() === connection && scope === currentWorkspaceKey()) {
@@ -1328,6 +1350,8 @@ export async function uploadFilesFromPicker(target?: string | null): Promise<voi
         }), "warning");
       } else if (failed.length) {
         pushToast(localizeHostError(failed[0].error), "error");
+      } else if (copies.length) {
+        pushToast(tr("files.uploadCopies", { count: formatCount(copied), names: copies.join(", ") }), "success");
       } else if (copied > 0) {
         pushToast(formatPlural(copied, "files.importOne", "files.importMany"), "success");
       }
@@ -1372,7 +1396,7 @@ async function importNativeFiles(targetDirectory: string, droppedUris?: string[]
       pushToast(tr("files.pasteEmpty"), "info");
       return;
     }
-    const id = transfer ? newFileTransferId("import") : undefined;
+    const id = transfer ? newFileOperationId("import") : undefined;
     const stopProgress = id ? followImportProgress(id, paths) : undefined;
     try {
       const result = await pasteWorkspaceFiles(connection, workspaceId, paths, targetDirectory, {
@@ -1534,33 +1558,46 @@ export async function refreshDirectory(path: string): Promise<void> {
 
 /** Workspace search: file names, or file contents with the matching line. */
 export async function runFileSearch(): Promise<void> {
-  if (searchTimer !== null) clearTimeout(searchTimer);
-  searchTimer = null;
+  clearFileSearchResults();
   const workspaceId = activeWorkspaceId();
   const query = searchQuery().trim();
   const mode = searchMode();
-  if (!query || !workspaceId) {
-    clearFileSearchResults();
-    return;
-  }
-  const ticket = ++searchTicket;
-  searchFoundNothing.set(false);
+  if (!query || !workspaceId) return;
+  const ticket = searchTicket;
+  const searchId = newFileOperationId("search");
+  const route = toolFleetRoute();
+  const connection = backendConnection();
+  cancelFileSearch = () => {
+    // Older peers may already have completed. The ticket also guards late replies.
+    if (connection === backendConnection()) {
+      void invokeCommand("cancel_search", { searchId }, route).catch(() => {});
+    }
+  };
   searchRunning.set(true);
   await runStep(async () => {
     let rows: unknown[];
     try {
       rows = await searchWorkspaceFiles(workspaceId, query, {
+        searchId,
         searchContent: mode === "content",
         caseSensitive: searchCaseSensitive(),
         useRegex: searchRegex(),
         wholeWord: searchWholeWord(),
         maxResults: SEARCH_MAX_RESULTS,
-      }, toolFleetRoute());
+      }, route);
     } catch (error) {
-      if (ticket === searchTicket) throw error;
+      if (ticket !== searchTicket) return;
+      const reason = errorMessageOf(error);
+      fileSearchError.set(reason.includes("FILE_SEARCH_TIMEOUT") ? tr("files.searchTimeout")
+        : /unclosed character class/i.test(reason) ? tr("files.regexBracket")
+        : /invalid regex|regex parse error|invalid regular expression/i.test(reason)
+          ? tr("files.regexError") : localizeHostError(reason));
       return;
     } finally {
-      if (ticket === searchTicket) searchRunning.set(false);
+      if (ticket === searchTicket) {
+        cancelFileSearch = null;
+        searchRunning.set(false);
+      }
     }
     // A newer query (typing went on) owns the list.
     if (ticket !== searchTicket) return;
@@ -1593,11 +1630,6 @@ export async function runFileSearch(): Promise<void> {
     searchTruncated.set(Array.isArray(rows) && rows.length >= SEARCH_MAX_RESULTS);
     searchResults.set(hits);
     searchFoundNothing.set(hits.length === 0);
-    if (hits.length === 0) {
-      pushToast(localizeHostError(
-        mode === "content" ? `No file contents match “${query}”` : `No file names match “${query}”`,
-      ), "info");
-    }
   }, { trackBusy: false, clearError: false });
 }
 
@@ -1630,7 +1662,7 @@ interface ExplorerTransfer {
 
 export const fileTransfers = signal<ExplorerTransfer[]>([]);
 
-function newFileTransferId(direction: ExplorerTransfer["direction"]): string {
+function newFileOperationId(direction: ExplorerTransfer["direction"] | "search"): string {
   return `file-${direction}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
@@ -1670,7 +1702,7 @@ async function downloadToController(
   const mode = fileDownloadMode();
   if (!mode) throw new Error(tr("files.downloadUnavailable"));
   const fileName = basename(path) || "download";
-  const id = newFileTransferId("download");
+  const id = newFileOperationId("download");
   const entry = entryDeviceId();
   const peer = !isLocalControllerDevice(deviceId);
   const source = { path, ...(workspaceId ? { workspaceId } : {}) };

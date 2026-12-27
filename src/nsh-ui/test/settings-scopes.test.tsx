@@ -1561,3 +1561,52 @@ test("a long device name in the Device scope chip truncates inside its column wi
     expect(chipBox!.x + chipBox!.width).toBeLessThanOrEqual(listBox!.x + listBox!.width);
   }
 });
+
+test("settings search indexes custom language and startup controls without repeating unrelated fields", async () => {
+  const { app } = await openSettings();
+  await app.type("settings-search", "Interface language");
+  await app.waitFor("settings-search-hit-field-interface-language");
+  await app.clear("settings-search");
+  await app.type("settings-search", "Open at login");
+  await app.waitFor("settings-search-hit-field-launch-at-login");
+  await app.clear("settings-search");
+  await app.type("settings-search", "language");
+  await app.waitFor("settings-search-hit-field-interface-language");
+  expect(app.shows("settings-search-hit-field-turn-footer-model")).toBe(false);
+});
+
+test("compact settings search only lists controls rendered in the compact layout", async () => {
+  const { app } = await openSettings({}, { ...DESKTOP, width: 360, height: 740 });
+  await app.type("settings-compact-search", "Check for updates automatically");
+  expect(app.shows("settings-compact-hit-field-auto-update")).toBe(false);
+  await app.clear("settings-compact-search");
+  await app.type("settings-compact-search", "notification");
+  expect(app.shows("settings-compact-hit-field-notify-dialog-completion")).toBe(false);
+  await app.clear("settings-compact-search");
+  await app.type("settings-compact-search", "Interface language");
+  await app.press("settings-compact-hit-field-interface-language");
+  await app.waitFor("text:Interface language");
+});
+
+test("usage details identify unrecorded endpoints by model and expose every bucket", async () => {
+  const usage = { ...DEFAULT_USAGE,
+    byEndpoint: [{ key: "a", name: "/unknown", modelName: "small-model", requests: 1, tokens: 23 }],
+    trend: Array.from({ length: 33 }, (_, i) => ({
+      bucket: new Date(Date.UTC(2026, 0, 1 + i)).toISOString(),
+      inputTokens: i + 1, outputTokens: 17, cacheReadTokens: 3,
+    })),
+  };
+  const { app } = await openSettings({ onInvoke: action =>
+    action === "get_token_usage_statistics" ? { ok: true, value: usage } : undefined });
+  await app.press("nav-settings-page-usage");
+  await app.waitFor("id:usage-details-toggle");
+  await app.press("id:usage-details-toggle");
+  await app.waitFor("text:Endpoint not recorded · small-model");
+  await app.waitFor("text:33 in · 17 out · 3 cached");
+  expect(app.enabled("usage-buckets-newer")).toBe(false);
+  await app.press("usage-buckets-older");
+  await app.waitFor("text:1 in · 17 out · 3 cached");
+  expect(app.enabled("usage-buckets-older")).toBe(false);
+  await app.press("usage-buckets-newer");
+  await app.waitFor("text:3 in · 17 out · 3 cached");
+});

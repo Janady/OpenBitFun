@@ -627,15 +627,17 @@ function openWorkingCopyInFiles(path: string, compact: boolean): void {
   navigateScene("files");
 }
 
-function WorkingCopyView(props: { compact?: boolean; stacked?: boolean; aux?: boolean }) {
+function WorkingCopyView(props: { compact?: boolean; stacked?: boolean; aux?: boolean; short?: boolean }) {
   const selectedDiffStats = signal<DiffStats | null>(null);
   const hasDiff = computed(() => !diffLoading() && /\S/.test(selectedGitDiff()));
   // Stacked (narrow) layout: the change list first; a pressed row pushes its diff.
   const detailOpen = signal(false);
+  const commitOpen = signal(false);
   effect(() => {
     const _wsId = activeWorkspace()?.id ?? "";
     void _wsId;
     detailOpen.set(false);
+    commitOpen.set(false);
   });
   effect(() => {
     if (!selectedGitFile()) {
@@ -653,6 +655,7 @@ function WorkingCopyView(props: { compact?: boolean; stacked?: boolean; aux?: bo
   const clean = () => Boolean(gitStatus()) && totalWorkingChanges() === 0 &&
     !workingFileFilter() && !selectedGitFile() && !diffLoading() &&
     !confirmingDiscardFile() && checkedGitPaths().length === 0;
+  const editingCommit = () => props.short && !clean() && commitOpen();
   const singlePane = () => props.stacked || clean();
   const showList = () => !props.stacked || !detailOpen();
   const showDetail = () => !clean() && (!props.stacked || detailOpen());
@@ -696,18 +699,31 @@ function WorkingCopyView(props: { compact?: boolean; stacked?: boolean; aux?: bo
       >
         <If when={!clean()}>
           <View style={{ paddingHorizontal: space.sm, paddingVertical: space.xs, gap: space.xs }}>
-            <InputBox
-              size="sm"
-              leadingIcon="search"
-              clearable
-              clearLabel={tr("common.clearFilter")}
-              value={workingFileFilter()}
-              placeholder={props.compact || props.aux ? tr("git.filterFiles") : tr("git.filterChanged")}
-              accessibilityLabel="git-filter-files"
-              surface="filter"
-              onChange={value => workingFileFilter.set(value)}
-            />
-            <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.xs }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
+              <InputBox
+                style={{ flex: 1, minWidth: 0 }}
+                size="sm"
+                leadingIcon="search"
+                clearable
+                clearLabel={tr("common.clearFilter")}
+                value={workingFileFilter()}
+                placeholder={props.compact || props.aux ? tr("git.filterFiles") : tr("git.filterChanged")}
+                accessibilityLabel="git-filter-files"
+                surface="filter"
+                onChange={value => workingFileFilter.set(value)}
+              />
+              <If when={props.short}>
+                <Button
+                  label={tr(editingCommit() ? "git.tabChanges" : "git.commit")}
+                  variant="secondary"
+                  size="sm"
+                  accessibilityLabel="git-toggle-commit"
+                  onPress={() => commitOpen.set(!commitOpen())}
+                />
+              </If>
+            </View>
+            <View style={{ display: editingCommit() ? "none" : "flex",
+              flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.xs }}>
               <Text style={{ ...textStyle("caption", { tabular: true }), marginLeft: space.sm, flexGrow: 1 }}>
                 {formatPlural(totalWorkingChanges(), "format.changeOne", "format.changeOther")}
               </Text>
@@ -731,7 +747,7 @@ function WorkingCopyView(props: { compact?: boolean; stacked?: boolean; aux?: bo
           </View>
         </If>
 
-        <If when={checkedGitPaths().length > 0}>
+        <If when={!editingCommit() && checkedGitPaths().length > 0}>
           <View
             accessibilityLabel="git-batch-bar"
             style={{
@@ -825,8 +841,11 @@ function WorkingCopyView(props: { compact?: boolean; stacked?: boolean; aux?: bo
         <Scroll
           wheelLineHeight={desktopWheelLineHeight()}
           smoothWheel
-          style={{ flex: 1, minHeight: 0 }}
+          style={{ display: editingCommit() ? "none" : "flex", flex: 1, minHeight: 0 }}
           contentStyle={{
+            // Give virtualized rows the viewport width. Otherwise NSH can
+            // measure just their fixed accessories and elide every filename.
+            width: "100%",
             flexGrow: clean() ? 1 : undefined,
             justifyContent: clean() ? "center" : undefined,
             padding: space.sm,
@@ -1038,6 +1057,7 @@ function WorkingCopyView(props: { compact?: boolean; stacked?: boolean; aux?: bo
           style={{
             width: "100%",
             alignSelf: "center",
+            display: !props.short || clean() || editingCommit() ? "flex" : "none",
             maxWidth: clean() ? layout.modalFormWidth : undefined,
             padding: clean() ? space.lg : space.sm,
             gap: space.xs,
@@ -1780,7 +1800,11 @@ function CommitGraphRail(props: {
 
 function commitTimeMs(date: string): number | undefined {
   if (!date) return undefined;
-  const parsed = Date.parse(date.includes("T") ? date : date.replace(" ", "T"));
+  // git --date=iso emits "YYYY-MM-DD HH:mm:ss +0800". JS engines require an ISO offset.
+  const iso = date.replace(/^(\d{4}-\d{2}-\d{2}) /, "$1T")
+    .replace(/ ([+-]\d{2})(\d{2})$/, "$1:$2")
+    .replace(/ UTC$/, "Z");
+  const parsed = Date.parse(iso);
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
@@ -1907,10 +1931,11 @@ function HistoryRow(props: {
         <If when={!hideDate()}>
           <Text
             style={{
-              minWidth: narrowRow() ? 0 : 72,
+              maxWidth: 96,
               ...textStyle("caption", { color: palette().textMuted, tabular: true }),
               textAlign: "right",
               numberOfLines: 1,
+              textOverflow: "ellipsis",
               flexShrink: 0,
             }}
           >
@@ -1919,7 +1944,7 @@ function HistoryRow(props: {
         </If>
         <Text
           style={{
-            width: 58,
+            numberOfLines: 1,
             ...textStyle("mono", { color: palette().textSecondary, tabular: true }),
             textAlign: "right",
             flexShrink: 0,
@@ -2325,7 +2350,11 @@ function HistoryView(props: { compact?: boolean; stacked?: boolean }) {
             <View style={{ flex: 1, minHeight: 0, paddingVertical: space.xs, paddingBottom: space.lg }}>
               <If when={gitCommits().length === 0}>
                 <View style={{ padding: space.xl }}>
-                  <EmptyStateCard icon="history" title={tr("git.noCommitsTitle")} subtitle={tr("git.noCommitsSubtitle")} />
+                  <If when={gitBusy() || gitActionBusy()} else={
+                    <EmptyStateCard icon="history" title={tr("git.noCommitsTitle")} subtitle={tr("git.noCommitsSubtitle")} />
+                  }>
+                    <Text style={textStyle("caption", { color: palette().textMuted })}>{tr("common.loading")}</Text>
+                  </If>
                 </View>
               </If>
               <If when={gitCommits().length > 0}>
@@ -2550,6 +2579,11 @@ function WorktreesView(props: { compact?: boolean }) {
                         >
                           {wt().path}
                         </Text>
+                        <If when={confirmingRemoveWorktree() === wt().path}>
+                          <Text style={textStyle("caption", { color: palette().text })}>
+                            {tr("git.removeWorktreeConfirm", { path: wt().path })}
+                          </Text>
+                        </If>
                       </View>
                     </View>
 
@@ -2565,6 +2599,7 @@ function WorktreesView(props: { compact?: boolean }) {
                         disabled={gitActionBusy() || isRemoteWorkspace()}
                         accessibilityLabel={`git-remove-worktree-${wt().path}`}
                         confirmAccessibilityLabel={`git-remove-worktree-confirm-${wt().path}`}
+                        confirmLabel={tr("git.removeWorktree")}
                         tooltip={tr("git.removeWorktree")}
                         onConfirm={() => void removeGitWorktree(wt().path)}
                       />
@@ -3177,7 +3212,8 @@ export function GitScene(props: GitSceneProps = {}) {
           <If when={gitTab() === "working"}>
             <WorkingCopyView
               compact={narrow()}
-              stacked={sceneWidth.stacked()}
+              stacked={sceneWidth.stacked() || sceneWidth.short()}
+              short={sceneWidth.short()}
               aux={props.compact}
             />
           </If>
@@ -3226,11 +3262,10 @@ export function GitScene(props: GitSceneProps = {}) {
         <View style={{ gap: space.md }}>
           <If when={gitError()}>
             {err => (
-              <FloatingNotice
-                tone="danger"
-                message={localizeHostError(err())}
-                group="git-operation-error" onDismiss={() => gitError.set("")}
-              />
+              <Text style={textStyle("body", { color: palette().danger })}>
+                {/not a valid branch name|invalid branch name|不是一个有效的分支名/i.test(err())
+                  ? tr("git.invalidBranch") : localizeHostError(err())}
+              </Text>
             )}
           </If>
           <InputBox
@@ -3240,7 +3275,7 @@ export function GitScene(props: GitSceneProps = {}) {
             monospace={true}
             autoFocus={true}
             accessibilityLabel="git-new-branch-name"
-            onChange={value => newBranchName.set(value)}
+            onChange={value => { gitError.set(""); newBranchName.set(value); }}
             onSubmit={() => {
               if (newBranchName().trim() && !gitActionBusy()) void createGitBranch();
             }}
@@ -3251,7 +3286,7 @@ export function GitScene(props: GitSceneProps = {}) {
             placeholder={tr("git.startPointPlaceholder")}
             monospace={true}
             accessibilityLabel="git-new-branch-start"
-            onChange={value => newBranchStartPoint.set(value)}
+            onChange={value => { gitError.set(""); newBranchStartPoint.set(value); }}
             onSubmit={() => {
               if (newBranchName().trim() && !gitActionBusy()) void createGitBranch();
             }}

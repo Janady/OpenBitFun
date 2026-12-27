@@ -12,7 +12,7 @@
 
 import { Clipboard, signal, Text, View, type JSX } from "nsh";
 import { revealInExplorer, type WorkspaceRecord } from "../api";
-import { saveAssistantWorkspaceAvatar } from "../assistantStore";
+import { assistantCatalogDevice, discardPersonaDrafts, loadAssistants, saveAssistantWorkspaceAvatar } from "../assistantStore";
 import { fleetActive, invokeCommand, invokeRawCommand, listenEvent } from "../bridge";
 import { fleetDeviceById, refreshFleetNavigator } from "../fleetStore";
 import { formatBytes } from "../format";
@@ -32,6 +32,7 @@ import {
 import {
   closeWorkspace,
   deviceContext,
+  forgetWorkspaceView,
   loadWorkspaces,
   navigateScene,
   openInAuxPane,
@@ -176,6 +177,10 @@ async function executeAssistantAction(target: WorkspaceActionTarget & { action: 
   try {
     const command = target.action === "reset" ? "reset_assistant_workspace" : "delete_assistant_workspace";
     await invokeCommand<unknown>(command, { workspaceId: target.workspaceId }, routeOptions(target));
+    const device = fleetActive() ? target.deviceId : "";
+    discardPersonaDrafts(device, target.workspaceId);
+    if (target.action === "delete") forgetWorkspaceView(device, target.workspaceId);
+    if (device === deviceContext() && device === assistantCatalogDevice()) void loadAssistants();
     pushToast(
       target.action === "reset"
         ? tr("shell.ws.assistantReset", { name: target.name })
@@ -183,8 +188,7 @@ async function executeAssistantAction(target: WorkspaceActionTarget & { action: 
       "success",
     );
     assistantTarget.set(null);
-    if (fleetActive()) void refreshFleetNavigator();
-    else await loadWorkspaces();
+    await loadWorkspaces();
   } catch (error) {
     pushToast(errorText(error), "error");
   } finally {
@@ -354,6 +358,8 @@ export function workspaceMenuItems(target: WorkspaceActionTarget): DropdownMenuI
         icon: "trash",
         danger: true,
         confirmDelete: true,
+        confirmMessage: tr("assistants.deleteConfirmMessage", { name: target.name }),
+        confirmLabel: tr("assistants.deleteAssistant"),
         confirmAccessibilityLabel: "assistant-action-confirm",
         accessibilityLabel: `workspace-menu-delete-assistant-${key}`,
         onSelect: () => void executeAssistantAction({ ...target, action: "delete" }),

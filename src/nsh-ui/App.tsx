@@ -339,6 +339,7 @@ import {
   unreadNotificationCount,
 } from "./src/notificationStore";
 import { SessionsScene, SideQuestionCloseDialog } from "./src/scenes/SessionsScene";
+import { hasComposerDrafts } from "./src/composerDraftStore";
 import { SessionKeyboardRoot } from "./src/ui/SessionKeyboard";
 import { MiniAppAuxPane } from "./src/ui/miniAppFrame";
 import { notePaneToggle, sceneLeft } from "./src/ui/paneTravel";
@@ -3855,6 +3856,7 @@ function StudioApp() {
   // them natively and asks the page through events, a native NSH window builds
   // them from `nsh/desktop`. Both run the same actions.
   const shellActions: Parameters<typeof startShellIntegration>[0] = {
+    hasUnsentDrafts: hasComposerDrafts,
     newSession: () => runShellShortcut("chat.newSession"),
     openFolder: () => void pickAndOpenWorkspaceFolder(),
     newWorkspace: () => void openNewWorkspaceModal({ step: "project" }),
@@ -4276,7 +4278,10 @@ function App() {
     return 0;
   });
   return (
-    <SessionKeyboardRoot style={{ flex: 1, minHeight: 0, flexDirection: "column" }}>
+    <SessionKeyboardRoot
+      style={{ flex: 1, minHeight: 0, flexDirection: "column" }}
+      suspendTyping={auxPaneOpen() && (auxPaneTab() === "terminal" || auxPaneTab() === "whiteboard")}
+    >
       <If when={hasWindowsTitleBar()}>
         <WindowsTitleBar />
       </If>

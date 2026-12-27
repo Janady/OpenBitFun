@@ -1062,6 +1062,7 @@ export function canOpenSettingsSearchTarget(id: SettingsPageId, anchor?: string)
   if (!page || !settingsPageVisible(page)) return false;
   if (pageId === "storage" && !snapshotStorageAvailable()) return false;
   const section = anchor ?? SETTINGS_PAGE_ALIASES[id]?.anchor;
+  if (settingsCompact() && (section === "general" || section === "general-window" || section === "sidebar-navigation")) return false;
   return !section || page.anchors.some(entry => entry.id === section) ||
     SETTINGS_SECTIONS.some(entry => resolveSettingsPage(entry.page) === pageId && entry.id === section);
 }
@@ -1098,20 +1099,36 @@ const settingsSearchIndex = computed<SettingsSearchRecord[]>(() => {
   for (const group of SETTINGS_PAGE_GROUPS) {
     for (const page of visibleSettingsPages(group)) {
       const pageLabel = tr(page.labelKey);
-      const detail = tr(page.descriptionKey);
+      const compactGeneral = page.id === "general" && settingsCompact();
+      const detail = compactGeneral ? [tr("settings.language.title"), tr("settings.section.turnFooter")].join(" · ") : tr(page.descriptionKey);
       const context = [tr(group.labelKey), pageLabel].join(" › ");
       const common = { pageId: page.id, icon: page.icon };
       records.push({ ...common, key: "page:" + page.id, label: pageLabel, context, detail,
-        terms: [pageLabel, detail, page.id, ...page.keywords] });
+        terms: [pageLabel, detail, page.id, ...(compactGeneral ? [] : page.keywords)] });
+      // These two controls are rendered outside the declarative field sections.
+      if (page.id === "general") {
+        const language = tr("settings.language.title");
+        const hint = tr("settings.language.hint");
+        records.push({ ...common, key: "field:interface-language", label: language, detail: hint, context,
+          anchor: "general-language", terms: [language, hint, "language", "locale", "语言", "中文", "英文"] });
+        if (canOpenSettingsSearchTarget(page.id, "general")) {
+          const login = tr("settings.field.launchAtLogin");
+          const loginHint = tr("settings.field.launchAtLoginDesc");
+          records.push({ ...common, key: "field:launch-at-login", label: login, detail: loginHint, context,
+            anchor: "general", terms: [login, loginHint, "launchAtLogin"] });
+        }
+      }
       for (const anchor of page.anchors) {
+        if (!canOpenSettingsSearchTarget(page.id, anchor.id)) continue;
         const label = tr(anchor.labelKey);
         records.push({ ...common, key: "anchor:" + page.id + ":" + anchor.id, label, context, detail,
           anchor: anchor.id, terms: [label, anchor.id] });
       }
       for (const section of sectionsByPage.get(page.id) ?? []) {
+        if (!canOpenSettingsSearchTarget(page.id, section.id)) continue;
         for (const field of section.fields) {
           const label = fieldLabel(field);
-          const hint = fieldHint(field) ?? detail;
+          const hint = fieldHint(field) ?? "";
           const sectionLabel = sectionTitle(section);
           records.push({ ...common, key: "field:" + field.id, label, detail: hint,
             context: sectionLabel === pageLabel ? context : context + " › " + sectionLabel,
@@ -1130,8 +1147,12 @@ export function findSettingsHits(query: string, limit = 30): SettingsSearchHit[]
   const matches = settingsSearchIndex().filter(record =>
     record.terms.some(text => text.toLowerCase().includes(needle)));
   const matchedDetails = new Set(matches.filter(record => record.anchor).map(record => record.pageId));
+  const rank = (record: SettingsSearchRecord) => {
+    const name = record.label.toLowerCase();
+    return name === needle ? 0 : name.includes(needle) ? 1 : 2;
+  };
   return matches.filter(record => record.anchor || !matchedDetails.has(record.pageId) ||
-    record.label.toLowerCase() === needle).slice(0, limit);
+    record.label.toLowerCase() === needle).sort((a, b) => rank(a) - rank(b)).slice(0, limit);
 }
 
 const settingsSearchResults = computed(() => findSettingsHits(settingsSearchQuery()));
@@ -4439,6 +4460,15 @@ function UsageSection() {
   const hasUsage = () => (usageTotals()?.requests ?? 0) > 0;
   const hourly = () => usageGranularity() === "hour";
   const details = signal(false);
+  // Keep one calendar month visible at once, with access to every earlier bucket.
+  const pageSize = 31;
+  const bucketPage = signal(0);
+  effect(() => { usageBuckets(); bucketPage.set(0); });
+  const pageBuckets = computed(() => {
+    const all = usageBuckets();
+    const end = Math.max(0, all.length - bucketPage() * pageSize);
+    return all.slice(Math.max(0, end - pageSize), end);
+  });
   const showFilter = () => usageVisibleRows().hidden || Boolean(usageEntryFilter());
   const distributionPeak = (): number =>
     usageVisibleRows().rows.reduce((max, row) => Math.max(max, row.tokens), 0);
@@ -4613,7 +4643,8 @@ function UsageSection() {
               <Each of={usageEndpoints()} key="index">
                 {(endpoint, index) => (
                   <SettingsRow first={index() === 0}
-                    label={`${endpoint().name}${endpoint().providerName ? ` · ${endpoint().providerName}` : ""}`}>
+                    label={[endpoint().name === "/unknown" ? tr("settings.usage.unrecordedEndpoint") : endpoint().name,
+                      endpoint().modelName, endpoint().providerName].filter(Boolean).join(" · ")}>
                     <RowValue text={(() => {
                       const metrics = tr("settings.usage.rowMetrics", {
                         requests: formatCount(endpoint().requests),
@@ -4632,7 +4663,17 @@ function UsageSection() {
 
           <If when={usageBuckets().length > 0}>
             <SettingsSection title={hourly() ? tr("settings.usage.byHour") : tr("settings.usage.byDay")} flush>
-              <Each of={usageBuckets().slice(-12)} key={bucket => bucket.bucket}>
+              <If when={usageBuckets().length > pageSize}>
+                <View style={{ flexDirection: "row", justifyContent: "space-between", padding: space.sm }}>
+                  <Button label={tr("settings.usage.older")} size="sm" variant="secondary"
+                    accessibilityLabel="usage-buckets-older" disabled={(bucketPage() + 1) * pageSize >= usageBuckets().length}
+                    onPress={() => bucketPage.set(bucketPage() + 1)} />
+                  <Button label={tr("settings.usage.newer")} size="sm" variant="secondary"
+                    accessibilityLabel="usage-buckets-newer" disabled={bucketPage() === 0}
+                    onPress={() => bucketPage.set(Math.max(0, bucketPage() - 1))} />
+                </View>
+              </If>
+              <Each of={pageBuckets()} key={bucket => bucket.bucket}>
                 {(bucket, index) => (
                   <ConfigRow label={formatBucket(bucket().bucket, hourly())} descriptionTabular
                     topDivider={index() > 0} divider={false}
@@ -4804,7 +4845,7 @@ function ModelRow(props: { providerLabel?: string; lastInProvider?: boolean; mod
             <If when={outcome().status === "testing"}>
               <Text style={textStyle("caption", { color: palette().textMuted })}>{tr("common.testing")}</Text>
             </If>
-            <If when={outcome().status === "success"}>
+            <If when={outcome().status === "success" || outcome().status === "partial"}>
               <Text style={textStyle("caption", { color: palette().textSecondary })}>
                 {outcome().message || tr("common.connected")}
               </Text>
@@ -4821,8 +4862,19 @@ function ModelRow(props: { providerLabel?: string; lastInProvider?: boolean; mod
             )}
           </If>
           <If when={unavailable()}>{reason => <Text style={textStyle("caption")}>{reason()}</Text>}</If>
-          <If when={outcome().status === "error" && outcome().errorDetails ? outcome().errorDetails! : ""}>
+          <If when={outcome().errorDetails ?? ""}>
             {detail => <Text style={textStyle("caption", { color: stateColor("failed") })}>{detail()}</Text>}
+          </If>
+          <If when={outcome().status === "partial" && !disabled()}>
+            <View style={{ alignItems: "flex-start", gap: space.xs }}>
+              <If when={!outcome().retryImage}>
+                <Text style={textStyle("caption")}>{tr("settings.models.imageRetryNeedsUpdate")}</Text>
+              </If>
+              <Button label={tr(outcome().retryImage ? "settings.models.retryImage" : "settings.models.retryConnection")}
+                size="sm" variant="secondary"
+                accessibilityLabel={`model-retry-${outcome().retryImage ? "image" : "connection"}-${props.model().id}`}
+                onPress={() => void testSavedModelConnection(props.model(), outcome().retryImage)} />
+            </View>
           </If>
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 0, gap: space.sm }}>
@@ -5299,12 +5351,22 @@ function ModelSection() {
   const providerUI = () => storedProviderGroups() !== null;
   const action = () => modelDraft().action;
   const newConnection = () => action() === "create" && !firstModelStep();
+  const catalogOnly = () => action() === "create" && modelCatalogProvider() !== null &&
+    !modelDraft().apiKey.trim() && !modelDraft().customHeaders.trim();
   const connectionFields = () => !action() || newConnection() || action() === "update";
   const modelFields = () => action() !== "update" && !newConnection();
   const adding = () => action() === "create" || action() === "addModels";
   // Adding picks any number of models in place: discovered, from the catalog, or typed.
   const choosingModels = () => modelFields() && (adding() || (!action() && !modelDraft().editingId));
   const chosenCount = computed(() => chosenModelIds(modelDraft()).length);
+  const testDraft = (imageOnly = false) => testDraftConnection(choosingModels()
+    ? { ...modelDraft(), modelName: chosenModelIds(modelDraft())[0] ?? "" }
+    : modelDraft(), imageOnly);
+  // A successful text probe belongs only to the model and configuration tested.
+  effect(() => {
+    chosenModelIds(modelDraft());
+    draftTestOutcome.set({ status: "idle" });
+  });
   const busy = () => modelEditorSaving() || providerDeleting();
   const canSubmit = () => !busy() && (choosingModels() ? chosenCount() > 0 : (!action() || (
     (!modelFields() || Boolean(modelDraft().modelName.trim())) &&
@@ -5331,7 +5393,7 @@ function ModelSection() {
     if (!modelFormOpen() || !choosingModels() || !action()) return;
     untracked(() => {
       void loadModelCatalog();
-      if (!remoteDiscoveryFetched() && !remoteDiscoveryLoading()) void detectModelsForConfig(modelDraft());
+      if (!catalogOnly() && !remoteDiscoveryFetched() && !remoteDiscoveryLoading()) void detectModelsForConfig(modelDraft());
     });
   });
   const providerModelIds = (): string[] =>
@@ -5713,9 +5775,7 @@ function ModelSection() {
                     disabled={choosingModels() ? chosenCount() === 0 : Boolean(action()) && !modelDraft().modelName.trim()}
                     loading={testStatus().status === "testing"}
                     accessibilityLabel="model-draft-test"
-                    onPress={() => void testDraftConnection(choosingModels()
-                      ? { ...modelDraft(), modelName: chosenModelIds(modelDraft())[0] ?? "" }
-                      : modelDraft())}
+                    onPress={() => void testDraft()}
                   />
                 </If>
                 <If when={testStatus().status === "success"}>
@@ -5752,6 +5812,16 @@ function ModelSection() {
           }
         >
           <View style={{ gap: space.lg }}>
+            <If when={testStatus().status === "partial"}>
+              <Text style={textStyle("caption")}>{testStatus().message}</Text>
+              <Text style={textStyle("caption", { color: stateColor("failed") })}>{testStatus().errorDetails}</Text>
+              <If when={testStatus().retryImage} else={
+                <Text style={textStyle("caption")}>{tr("settings.models.imageRetryNeedsUpdate")}</Text>
+              }>
+                <Button label={tr("settings.models.retryImage")} size="sm" variant="secondary"
+                  accessibilityLabel="model-draft-retry-image" onPress={() => void testDraft(true)} />
+              </If>
+            </If>
             <If when={testStatus().status === "error" && testStatus().errorDetails ? testStatus().errorDetails! : ""}>
               {err => <FloatingNotice tone="danger" message={err()} />}
             </If>
@@ -5873,6 +5943,9 @@ function ModelSection() {
                     updateDraft({ apiKey: value });
                   }}
                 />
+                <If when={catalogOnly()}>
+                  <Text style={textStyle("caption")}>{tr("settings.models.catalogOnly")}</Text>
+                </If>
               </If>
             </If>
             <If when={modelFields() && !choosingModels()}>
@@ -9781,8 +9854,8 @@ function SettingsNavigationPanel(props: { compact?: boolean; docked?: boolean })
             <View role="listbox" style={props.compact ? insetGroupStyle() : { gap: space.hair }}>
               <Each of={settingsSearchResults()} key={hit => hit.key}>
                 {(hit, index) => <SettingsNavRow
-                  label={hit().anchor ? hit().context + " › " + hit().label : hit().context}
-                  secondary={hit().detail} icon={hit().icon} query={settingsSearchQuery()}
+                  label={hit().label}
+                  secondary={hit().anchor ? hit().context : hit().detail} icon={hit().icon} query={settingsSearchQuery()}
                   compact={props.compact} docked={props.docked} first={index() === 0}
                   active={!props.compact && selectedSettingsPage() === hit().pageId && (hit().anchor ?? null) === activeSettingsAnchor()}
                   dirty={dirtyPages().has(hit().pageId)} highlighted={highlighted() === hit().key}

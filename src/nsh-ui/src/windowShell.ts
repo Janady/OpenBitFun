@@ -48,6 +48,7 @@ export interface WindowChromeSink {
 
 /** What the UI's menus and tray run. */
 export interface ShellActions {
+  hasUnsentDrafts?(): boolean;
   newSession(): void;
   openFolder(): void;
   newWorkspace(): void;

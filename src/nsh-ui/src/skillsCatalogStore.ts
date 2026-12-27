@@ -506,6 +506,7 @@ export async function inspectSkill(skill: SkillRecord): Promise<void> {
 
 export async function removeInstalledSkill(skill: SkillRecord): Promise<void> {
   if (!canDeleteInstalledSkill(skill)) return;
+  const device = deviceContext();
   const workspace = activeWorkspace();
   const workspaceId = workspace?.id ?? activeWorkspaceId() ?? null;
   const workspacePath = workspace?.rootPath || activeWorkspaceRoot() || null;
@@ -518,6 +519,7 @@ export async function removeInstalledSkill(skill: SkillRecord): Promise<void> {
       workspacePath: workspacePath ?? null,
       expectedImportId: null,
     });
+    if (device !== deviceContext()) return;
     confirmDeleteSkillKey.set(null);
     if (inspectedSkillKey() === skill.key) {
       closeSkillInspector();
@@ -525,7 +527,7 @@ export async function removeInstalledSkill(skill: SkillRecord): Promise<void> {
     skillsNotice.set(tr("skills.store.deleted", { name: skill.name }));
     await loadSkillsCatalog(true);
   } catch (error) {
-    skillsNotice.set(error instanceof Error ? error.message : String(error));
+    if (device === deviceContext()) skillsNotice.set(error instanceof Error ? error.message : String(error));
   }
 }
 
@@ -589,7 +591,10 @@ export async function validateFolderSkillPath(): Promise<void> {
       valid: Boolean(result?.valid),
       name: result?.name,
       description: result?.description,
-      error: result?.error,
+      error: result?.error === "Path does not exist" ? tr("error.notFound")
+        : result?.error === "Path is not a directory" ? tr("skills.notDirectory")
+        : result?.error === "Directory is missing SKILL.md file" ? tr("skills.missingDocument")
+        : result?.error,
     });
   } catch (error) {
     folderValidation.set({
@@ -626,6 +631,7 @@ export async function installFolderSkill(): Promise<void> {
     return;
   }
 
+  const device = deviceContext();
   addingFolderSkill.set(true);
   folderInstallError.set(null);
   try {
@@ -638,11 +644,12 @@ export async function installFolderSkill(): Promise<void> {
       targetName: null,
       expectedSourceFingerprint: null,
     });
+    if (device !== deviceContext()) return;
     const addedName = folderValidation()?.name || sourcePath;
     folderPathInput.set("");
     folderValidation.set(null);
     installDrawerOpen.set(false);
-    skillsNotice.set(tr("skills.store.installed", { name: addedName, level }));
+    skillsNotice.set(tr("skills.store.installed", { name: addedName, level: tr(level === "project" ? "common.project" : "common.user") }));
     await loadSkillsCatalog(true);
   } catch (error) {
     folderInstallError.set(error instanceof Error ? error.message : String(error));
@@ -720,6 +727,7 @@ export async function installMarketSkill(
     return;
   }
 
+  const device = deviceContext();
   const pkg = item.installId || item.id;
   downloadingPackage.set(item.key);
   skillsNotice.set(null);
@@ -731,10 +739,11 @@ export async function installMarketSkill(
       level,
       ...(workspaceId ? { workspaceId, workspacePath } : {}),
     });
+    if (device !== deviceContext()) return;
     recentlyInstalledPackages.update(current =>
       current.includes(pkg) ? current : [...current, pkg],
     );
-    skillsNotice.set(tr("skills.store.marketInstalled", { name: item.name, level }));
+    skillsNotice.set(tr("skills.store.marketInstalled", { name: item.name, level: tr(level === "project" ? "common.project" : "common.user") }));
     await loadSkillsCatalog(true);
   } catch (error) {
     marketError.set(error instanceof Error ? error.message : String(error));

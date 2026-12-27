@@ -165,6 +165,9 @@ export function ModelPoolEditor() {
       </Text>
       <PoolMemberPicker />
     </View>
+    <If when={members().length > 0}>
+      <Text style={textStyle("caption")}>{tr("settings.pools.healthHint")}</Text>
+    </If>
     <View role="list" style={{ gap: space.xs }}>
       <Each of={members()} key={id => id}>{(id, index) => <PoolMember id={id()} index={index()} count={members().length} />}</Each>
     </View>

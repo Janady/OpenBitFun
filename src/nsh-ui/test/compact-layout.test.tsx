@@ -278,6 +278,36 @@ test("user and assistant message actions have the same compact spacing on a phon
   expect(actions.x - (userCopy.x + userCopy.width)).toBe(gap);
 });
 
+test("phone suggestions stay above the editor when turning to landscape", async () => {
+  for (const [key, menu] of [["@", "id:mention-popover-surface"], ["/", "id:slash-command-list"]]) {
+    const app = await open("./fixtures/obpApp.tsx", { ...PHONE, host: { handlers: host().handlers } });
+    await app.waitFor("label:NSH skeleton");
+    await app.press("label:NSH skeleton");
+    await app.type("composer", key);
+    await app.waitFor(menu);
+    await app.setViewport(844, 390);
+    await app.waitUntil(() => {
+      const suggestions = app.layout(menu);
+      const editor = app.layout("composer");
+      return Boolean(suggestions && editor && suggestions.height > 44 && suggestions.y + suggestions.height <= editor.y);
+    });
+  }
+});
+
+test("phone fork actions require confirmation after resizing the chat", async () => {
+  const app = await open("./fixtures/obpApp.tsx", { ...PHONE, host: { handlers: host().handlers } });
+  await app.waitFor("label:NSH skeleton");
+  await app.press("label:NSH skeleton");
+  await app.waitFor("fork-turn-turn-2");
+  await app.setViewport(844, 390);
+  await app.setViewport(390, 445);
+  await app.press("fork-turn-turn-2");
+  await app.waitFor("id:fork-turn-confirm");
+  await app.press("id:fork-turn-cancel");
+  await app.waitFor("id:fork-turn-confirm", { state: "gone" });
+  expect(app.shows("fork-turn-turn-2")).toBe(true);
+});
+
 test("a wrapped turn footer on a phone expands vertically without overlapping the next user message", async () => {
   const backend = createBackend();
   const baseInvoke = backend.handlers["openbitfun.invoke"];
@@ -343,6 +373,9 @@ test("a wrapped turn footer on a phone expands vertically without overlapping th
 
   const copyBox = app.layout("copy-answer-turn-1")!;
   const footerBox = app.layout("turn-footer-turn-1")!;
+  const fork = app.layout("fork-turn-turn-1")!;
+  const metadata = app.layout("id:turn-metadata-turn-1")!;
+  expect(metadata.x).toBeGreaterThan(fork.x + fork.width);
   const nextUserBox = app.layout("text:Follow-up question after long metadata")!;
   expect(footerBox.height).toBeGreaterThan(copyBox.height);
   expect(footerBox.y + footerBox.height).toBeLessThanOrEqual(nextUserBox.y);

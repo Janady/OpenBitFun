@@ -170,6 +170,8 @@ export interface DropdownMenuItem {
   confirmDelete?: boolean;
   /** Optional label for the in-place confirm button (defaults to the supplied confirmation label). */
   confirmLabel?: string;
+  /** Object and scope of the action, kept visible through confirmation. */
+  confirmMessage?: string;
   /** Optional accessibilityLabel for the in-place confirm button. */
   confirmAccessibilityLabel?: string;
   /** Optional accessibilityLabel for the in-place cancel button. */
@@ -547,14 +549,20 @@ function AnchoredMenuList(props: Pick<DropdownMenuProps, "compactItemHeight" | "
                       </MenuItem>
                     }
                   >
-                    <MenuConfirmItem label={item().id + "-inline-confirm"} compact={Boolean(props.compactItemHeight)}
-                      minHeight={props.compactItemHeight}
-                      cancelLabel={props.confirmationLabels.cancel} confirmLabel={item().confirmLabel ?? props.confirmationLabels.confirm}
-                      cancelAccessibilityLabel={item().cancelAccessibilityLabel ?? item().id + "-cancel"}
-                      confirmAccessibilityLabel={item().confirmAccessibilityLabel ?? item().id + "-confirm"}
-                      confirmTestID={item().confirmTestID}
-                      onCancel={() => props.onConfirmingChange(null)}
-                      onConfirm={() => { props.onClose(); item().onSelect?.(); }} />
+                    <>
+                      <If when={item().confirmMessage}>
+                        {message => <Text style={{ fontSize: 12, color: token("color.content.primary"),
+                          padding: space(2), minWidth: 0 }}>{message()}</Text>}
+                      </If>
+                      <MenuConfirmItem label={item().id + "-inline-confirm"} compact={Boolean(props.compactItemHeight)}
+                        minHeight={props.compactItemHeight}
+                        cancelLabel={props.confirmationLabels.cancel} confirmLabel={item().confirmLabel ?? props.confirmationLabels.confirm}
+                        cancelAccessibilityLabel={item().cancelAccessibilityLabel ?? item().id + "-cancel"}
+                        confirmAccessibilityLabel={item().confirmAccessibilityLabel ?? item().id + "-confirm"}
+                        confirmTestID={item().confirmTestID}
+                        onCancel={() => props.onConfirmingChange(null)}
+                        onConfirm={() => { props.onClose(); item().onSelect?.(); }} />
+                    </>
                   </If>
                 </If>
               </View>

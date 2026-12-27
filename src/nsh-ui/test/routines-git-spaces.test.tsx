@@ -210,7 +210,9 @@ function createWorkbenchBackend(
         let draft: unknown;
         if (schedule) {
           draft =
-            schedule.kind === "cron" && String(schedule.expr ?? "").includes("bad")
+            schedule.kind === "at" && schedule.at === "2000-01-01T00:00:00Z"
+              ? { valid: false, issue: { field: "schedule", code: "expired_timestamp" }, occurrences: [], truncated: false }
+            : schedule.kind === "cron" && String(schedule.expr ?? "").includes("bad")
               ? { valid: false, issue: { field: "schedule", code: "invalid_cron", message: "Invalid cron expression" }, occurrences: [], truncated: false }
               : { valid: true, occurrences: [fromMs + 3_600_000, fromMs + 7_200_000], truncated: false };
         }
@@ -1210,6 +1212,7 @@ test("git: working copy stage/unstage/discard/AI commit, branches, worktrees, hi
 
   await app.press("label:git-remove-worktree-/repo-wt-hotfix");
   await app.waitFor("label:git-remove-worktree-confirm-/repo-wt-hotfix");
+  expect(app.texts()).toContain("Remove the worktree directory “/repo-wt-hotfix” and its files?");
   await app.press("label:git-remove-worktree-confirm-/repo-wt-hotfix");
   expect(backend.calls.find(c => c.action === "git_remove_worktree")?.request).toMatchObject({
     workspaceId: "workspace-1",
@@ -1769,6 +1772,20 @@ test("studio polish: Routines, Spaces and Devices lay out at phone width with th
   expect(app.shows("sidebar-new-workspace")).toBe(true);
 });
 
+test("routines: expired one-time previews offer a usable future example", async () => {
+  const backend = createWorkbenchBackend({}, {});
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await app.press("nav-task-board");
+  await app.waitFor("Daily PR Triage");
+  await app.press("label:routines-new");
+  await app.press("label:routine-schedule-kind-at");
+  await app.clear("label:routine-at-iso");
+  await app.type("label:routine-at-iso", "2000-01-01T00:00:00Z");
+  await app.waitFor("This time has passed. Choose a future time before saving or resuming.");
+  await app.press("label:routine-at-example");
+  expect(Date.parse(app.value("label:routine-at-iso")!)).toBeGreaterThan(Date.now());
+});
+
 test("routines: the editor previews and validates through the host scheduler", async () => {
   const backend = createWorkbenchBackend({}, {});
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
@@ -1798,6 +1815,7 @@ test("routines: the editor previews and validates through the host scheduler", a
   await app.clear("label:routine-cron-expr");
   await app.type("label:routine-cron-expr", "0 9 * * 1-5");
   await app.waitUntil(() => app.texts().some(text => text.includes("Next:")));
+  expect(app.texts().some(text => text.includes("(local time)") && /UTC[+-]\d\d:\d\d/.test(text))).toBe(true);
   await app.press("label:routine-save");
   await app.waitFor("Broken");
   expect(backend.calls.find(c => c.action === "create_cron_job")?.request).toMatchObject({

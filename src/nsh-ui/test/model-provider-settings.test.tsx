@@ -411,3 +411,86 @@ test("OpenCode Go switches protocol bases and keeps saved aliases usable offline
   await app.press("model-format-openai");
   expect(app.value("model-base-url")).toBe("https://proxy.example/v1");
 });
+
+test("a preset without a key previews its catalog until the user requests discovery", async () => {
+  const provider = { id: "deepseek", name: "DeepSeek", models: [{ id: "deepseek-chat" }],
+    endpoints: [{ base_url: "https://example.test/v1", api_format: "openai" }] };
+  const backend = createBackend({ modelCatalog: { provider_catalog: { providers: [provider] } } });
+  const invoke = backend.handlers["openbitfun.invoke"];
+  let discoveryCalls = 0;
+  const tests: Array<{ category: string; imageOnly: boolean }> = [];
+  const handlers = { ...backend.handlers, "openbitfun.invoke": (data: unknown) => {
+    const { action, request } = data as { action: string; request: { imageOnly?: boolean; config: { category: string } } };
+    if (action === "test_ai_config_connection") {
+      tests.push({ category: request.config.category, imageOnly: request.imageOnly === true });
+      return { ok: true, transport: "dev", value: request.imageOnly ? { success: true, image_input_success: true } :
+        { success: false, image_input_success: false, message_code: "image_input_check_failed" } };
+    }
+    if (action === "get_ai_model_settings") return { ok: true, value: { models: [], providers: [] }, transport: "dev" };
+    if (action === "list_ai_models_by_config") {
+      discoveryCalls++;
+      return { ok: false, error: "HTTP 401", transport: "dev" };
+    }
+    return invoke(data);
+  } };
+  const app = await open("../App.tsx", { width: 1440, height: 1000, platform: "macos", host: { handlers } });
+  await app.press("Settings");
+  await app.press("nav-settings-page-models");
+  await app.press("add-model");
+  await app.press("model-catalog-provider-deepseek");
+  expect(app.texts().some(value => value.includes("Without an API key"))).toBe(true);
+  await app.press("save-model");
+  await app.waitFor("model-discovery-option-deepseek-chat");
+  expect(discoveryCalls).toBe(0);
+  await app.press("model-discovery-option-deepseek-chat");
+  await app.press("model-draft-test");
+  await app.waitFor("model-draft-retry-image");
+  await app.press("model-draft-retry-image");
+  await app.waitFor("Connected · Generation passed · Image check passed");
+  expect(tests).toEqual([{ category: "multimodal", imageOnly: false }, { category: "multimodal", imageOnly: true }]);
+  await app.press("model-discovery-refresh");
+  expect(discoveryCalls).toBe(1);
+});
+
+test("failed image probes keep the connection result visible and retry only image input", async () => {
+  const backend = createBackend();
+  const invoke = backend.handlers["openbitfun.invoke"];
+  const model = { id: "vision", name: "Lab", provider: "openai", model_name: "model-vision", base_url: "https://lab.example/v1",
+    enabled: true, category: "multimodal", capabilities: ["text_chat", "image_understanding"] };
+  const probes: boolean[] = [];
+  const handlers = { ...backend.handlers, "openbitfun.invoke": (data: unknown) => {
+    const { action, request } = data as { action: string; request: { imageOnly?: boolean } };
+    if (action === "get_ai_model_settings") return { ok: true, transport: "dev", value: {
+      models: [model], providers: [{ sourceId: model.id, name: model.name, modelIds: [model.id], enabledCount: 1 }],
+    } };
+    if (action === "test_ai_config_connection") {
+      probes.push(request.imageOnly ?? false);
+      if (probes.length === 1) return { ok: true, transport: "dev", value: {
+        success: false, message_code: "image_input_check_failed",
+      } };
+      return { ok: true, transport: "dev", value: request.imageOnly ? { success: true, image_input_success: true } :
+        { success: false, image_input_success: false, message_code: "image_input_check_failed" } };
+    }
+    return invoke(data);
+  } };
+  const app = await open("../App.tsx", { width: 1440, height: 1000, platform: "macos", host: { handlers } });
+  await app.press("Settings");
+  await app.press("nav-settings-page-models");
+  await app.press("provider-group-toggle-vision");
+  await app.press("model-actions-vision");
+  await app.press("model-test-vision");
+  await app.waitFor("Connected · Generation passed · Image check failed");
+  expect(app.shows("model-retry-image-vision")).toBe(false);
+  await app.press("model-retry-connection-vision");
+  await app.press("model-retry-image-vision");
+  await app.waitFor("Connected · Generation passed · Image check passed");
+  expect(probes).toEqual([false, false, true]);
+  expect(app.shows("model-retry-image-vision")).toBe(false);
+  await app.press("models-tab-pools");
+  await app.press("add-pool");
+  await app.press("pool-add-members");
+  await app.press("pool-toggle-vision");
+  await app.press("pool-member-picker-done");
+  await app.waitFor("text:Untested in pool");
+  expect(app.texts().some(value => value.includes("Pool health reflects requests"))).toBe(true);
+});

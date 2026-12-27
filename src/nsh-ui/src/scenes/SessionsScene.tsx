@@ -657,7 +657,7 @@ import {
 } from "../btwStore";
 import { AcpHandoffPreview } from "../ui/AcpHandoffPreview";
 import { ChoiceCheckbox } from "../ui/ChoiceIndicator";
-import { deleteSessionTarget, renameSessionTarget, sessionMenuItems, setSessionArchived, type SessionActionTarget } from "../ui/sessionActions";
+import { deleteSessionTarget, renameSessionTarget, sessionDeleteConfirmation, sessionMenuItems, setSessionArchived, type SessionActionTarget } from "../ui/sessionActions";
 import { ReviewLauncherDialog } from "../ui/ReviewLauncher";
 import { ReviewProgress } from "../ui/ReviewProgress";
 import { computerWindowLabel } from "../computerUsePresentation";
@@ -3983,6 +3983,7 @@ function TurnFooter(props: {
   const hasAnswer = computed(() => turnHasAssistantText(props.turn, props.btw));
   const turnId = computed(() => turnKeyOf(props.turn));
   const meta = computed(() => turnMetadataLabel(props.turn, props.preferences()));
+  const forkRequest = signal<{ session: string; turn: string } | null>(null);
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
   cleanup(() => {
     if (copyTimer) {
@@ -4028,13 +4029,43 @@ function TurnFooter(props: {
             iconSize={flowMetadata.metadataIconSize}
             accessibilityLabel={`fork-turn-${id()}`}
             tooltip={tr("chat.forkFromHere")}
-            onPress={() => void forkActiveSession(id(), props.pane)}
+            onPress={() => {
+              const owner = session();
+              if (!owner) return;
+              if (compactLayout()) forkRequest.set({ session: owner, turn: id() });
+              else void forkActiveSession(id(), props.pane);
+            }}
           />
         )}
       </If>
       <If when={meta()}>
         {text => (
-          <Text style={{ ...textStyle("caption", { tabular: true }), marginLeft: space.xs, flexShrink: 1, minWidth: 0 }}>{text()}</Text>
+          <Text testID={`turn-metadata-${turnId()}`} style={{
+            ...textStyle("caption", { tabular: true }), marginLeft: space.xs,
+            flex: compactLayout() ? 1 : undefined, flexShrink: 1, minWidth: 0,
+          }}>{text()}</Text>
+        )}
+      </If>
+      {/* Keep text beside the touch targets. A tap adjusted to a nearby
+          button by the browser must not create a persistent session. */}
+      <If when={forkRequest()}>
+        {request => (
+          <ConfirmDialog
+            open={request().session === session() && request().turn === turnId() && !running()}
+            title={tr("chat.forkFromHere")}
+            closeLabel={tr("common.close")}
+            cancelText={tr("common.cancel")}
+            confirmText={tr("common.confirm")}
+            cancelTestID="fork-turn-cancel"
+            confirmTestID="fork-turn-confirm"
+            onOpenChange={open => { if (!open) forkRequest.set(null); }}
+            onConfirm={() => {
+              const target = request();
+              if (target.session === session() && target.turn === turnId() && !running()) {
+                void forkActiveSession(target.turn, props.pane);
+              }
+            }}
+          />
         )}
       </If>
     </MessageActionRow>
@@ -4390,6 +4421,13 @@ function DesktopWelcome() {
     <WelcomeGreeting brand={`OpenBitFun${tr("welcome.desktop.separator")}`}
       density={width() <= 400 ? "tiny" : width() <= 560 ? "compact" : "regular"}
       phrases={phrases()} stillPhrase={stillPhrase()} />
+    <If when={activeWorkspaceKey()}>
+      {workspace => (
+        <Button label={tr("nav.newSession")} leadingIcon="plus" variant="primary"
+          style={{ marginTop: space.lg }} accessibilityLabel="welcome-new-session"
+          onPress={() => void newSessionHere(workspace().workspaceId, workspace().deviceId, { reuseBlank: true })} />
+      )}
+    </If>
   </View>;
 }
 
@@ -6197,7 +6235,7 @@ function SlashCommandRow(props: {
   );
 }
 
-function SlashCommandSurface(props: { placement: Placement; slash: ComposerSlash; sections: ReturnType<ComposerSlash["sections"]>; unsupported: boolean }) {
+function SlashCommandSurface(props: { placement: Placement; maxHeight?: number; slash: ComposerSlash; sections: ReturnType<ComposerSlash["sections"]>; unsupported: boolean }) {
   const slash = props.slash;
   const prefix = slash.pane.index === 1 ? "secondary-" : "";
   const motion = usePopoverMotion(() => props.placement, "start", slash.cancel);
@@ -6208,6 +6246,7 @@ function SlashCommandSurface(props: { placement: Placement; slash: ComposerSlash
         overlayPopoverStyle(432, true),
         {
           width: sheetWidth(),
+          maxHeight: props.maxHeight,
           padding: space.sm,
           gap: space.xs,
           transformOrigin: popoverOrigin(props.placement, "start"),
@@ -6215,7 +6254,7 @@ function SlashCommandSurface(props: { placement: Placement; slash: ComposerSlash
         motion.style,
       ]}
     >
-      <Scroll wheelLineHeight={desktopWheelLineHeight()} testID={`${prefix}slash-command-list`} smoothWheel style={{ maxHeight: 312, minHeight: 0 }} contentStyle={{ paddingBottom: space.xs }} scrollbar={true}>
+      <Scroll wheelLineHeight={desktopWheelLineHeight()} testID={`${prefix}slash-command-list`} smoothWheel style={{ maxHeight: 312, minHeight: 0, flexShrink: 1 }} contentStyle={{ paddingBottom: space.xs }} scrollbar={true}>
         <View style={{ gap: space.hair }}>
           <Each of={props.sections} key={section => section.label}>
             {section => (
@@ -8671,14 +8710,18 @@ function SessionComposer(props: SessionComposerProps) {
 function ComposerSlashOverlay(props: { slash: ComposerSlash }) {
   const slash = props.slash;
   const dismiss = slash.cancel;
+  const availableHeight = signal<number>();
   return (
     <PopupPresence when={slash.visible() && (slash.rows().length || slash.unsupported())
       ? { sections: slash.sections(), unsupported: slash.unsupported() } : null}>
       {result => <PopupOverlay anchor={slash.pane.anchor()} placement="top" align="start" offset={8} margin={8}
-        onPosition={pos => slash.placement.set(pos.placement)} onPressOutside={() => slash.dismiss()} onCancel={dismiss}>
+        onPosition={pos => {
+          slash.placement.set(pos.placement);
+          availableHeight.set(pos.available.height);
+        }} onPressOutside={() => slash.dismiss()} onCancel={dismiss}>
         <If when={result().sections.length > 0}
           else={<SlashCommandsUnavailable placement={slash.placement()} dismiss={dismiss} />}>
-          <SlashCommandSurface placement={slash.placement()} slash={slash} sections={result().sections} unsupported={result().unsupported} />
+          <SlashCommandSurface placement={slash.placement()} maxHeight={availableHeight()} slash={slash} sections={result().sections} unsupported={result().unsupported} />
         </If>
       </PopupOverlay>}
     </PopupPresence>
@@ -8717,6 +8760,7 @@ function ComposerOverlays() {
     mentionSelectedPath.set(null);
   });
   const mentionAnchor = () => paneRuntimeFor(mentionPane())?.cardAnchor() ?? null;
+  const mentionHeight = signal<number>();
   return (
     <>
       <PopupPresence when={mentionOpen()}>
@@ -8726,11 +8770,14 @@ function ComposerOverlays() {
           align="start"
           offset={8}
           margin={8}
-          onPosition={pos => mentionPlacement.set(pos.placement)}
+          onPosition={pos => {
+            mentionPlacement.set(pos.placement);
+            mentionHeight.set(pos.available.height);
+          }}
           onPressOutside={closeMentionPopover}
           onCancel={closeMentionPopover}
         >
-          <MentionPopoverSurface placement={mentionPlacement()} />
+          <MentionPopoverSurface placement={mentionPlacement()} maxHeight={mentionHeight()} />
           <ToastHost inOverlay />
         </PopupOverlay>
       </PopupPresence>
@@ -9621,7 +9668,7 @@ function MentionHitRow(props: {
   );
 }
 
-function MentionPopoverSurface(props: { placement: Placement }) {
+function MentionPopoverSurface(props: { placement: Placement; maxHeight?: number }) {
   // Inline completions use the shared opacity fade without moving away from the caret.
   const open = usePopupOpen();
   // Closing clears the store immediately. Keep the outgoing result view
@@ -9719,7 +9766,8 @@ function MentionPopoverSurface(props: { placement: Placement }) {
         overlayPopoverStyle(464, true),
         {
           width: sheetWidth(),
-          minHeight: filtering() ? Math.min(browseHeight(), Math.max(0, windowSize().height - 16)) : 0,
+          maxHeight: props.maxHeight,
+          minHeight: filtering() ? Math.min(browseHeight(), props.maxHeight ?? Math.max(0, windowSize().height - 16)) : 0,
           gap: space.xs,
           padding: space.sm,
           transformOrigin: popoverOrigin(props.placement, "start"),
@@ -9804,7 +9852,7 @@ function MentionPopoverSurface(props: { placement: Placement }) {
         </Scroll>
       </If>
       <If when={source() === "sources"}>
-        <Scroll wheelLineHeight={desktopWheelLineHeight()} testID="mention-source-list" smoothWheel style={{ maxHeight: 312, minHeight: 0 }} scrollbar={true}>
+        <Scroll wheelLineHeight={desktopWheelLineHeight()} testID="mention-source-list" smoothWheel style={{ maxHeight: 312, minHeight: 0, flexShrink: 1 }} scrollbar={true}>
           <View style={{ gap: POPOVER_ROW_GAP }}>
             <Each of={mentionSourceRows} key={row => row.id}>
               {(row, idx) => {
@@ -10045,7 +10093,7 @@ function MentionPopoverSurface(props: { placement: Placement }) {
         </Text>
       </If>
       <If when={mentionHits().length > 0}>
-        <Scroll wheelLineHeight={desktopWheelLineHeight()} testID="mention-result-list" smoothWheel style={{ maxHeight: 312, minHeight: 0 }} scrollbar={true}>
+        <Scroll wheelLineHeight={desktopWheelLineHeight()} testID="mention-result-list" smoothWheel style={{ maxHeight: 312, minHeight: 0, flexShrink: 1 }} scrollbar={true}>
           <View style={{ gap: space.hair }}>
             <Each of={hitSections()} key={section => section.key}>
               {(section, sectionIdx) => (
@@ -14113,6 +14161,7 @@ function createRegularSessionPaneModel(slot: RegularSessionSlot): SessionPaneMod
         danger: true,
         separator: true,
         confirmDelete: true,
+        ...sessionDeleteConfirmation(target),
         accessibilityLabel: slot.ids.deleteTriggerLabel,
         cancelAccessibilityLabel: slot.ids.deleteCancelLabel,
         confirmAccessibilityLabel: slot.ids.deleteConfirmLabel,

@@ -130,6 +130,7 @@ import {
   saveOpenPdfReviews,
   searchMode,
   searchFoundNothing,
+  fileSearchError,
   searchQuery,
   searchResults,
   selectedPath,
@@ -1032,6 +1033,9 @@ function PendingEditBar() {
               if (event.key === "Escape") cancelEdit();
             }}
           />
+          <If when={edit().error && edit().value === editValue()}>
+            <Text style={textStyle("caption", { color: palette().danger })}>{edit().error}</Text>
+          </If>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
             <Button
               label={tr("common.save")}
@@ -1291,7 +1295,7 @@ function SearchMatchRow(props: { hit: SearchHit; onOpen: () => void }) {
   );
 }
 
-function SearchResults(props: { compact?: boolean; onOpenDetail: () => void }) {
+function SearchResults(props: { compact?: boolean; short?: boolean; onOpenDetail: () => void }) {
   async function openHit(hit: SearchHit): Promise<void> {
     pendingRevealLine.set(null);
     const scope = editorSelectionKey("");
@@ -1304,6 +1308,7 @@ function SearchResults(props: { compact?: boolean; onOpenDetail: () => void }) {
   return (
     <View
       style={{
+        flex: props.short ? 1 : undefined, minHeight: 0,
         borderBottomWidth: 1,
         borderColor: palette().borderSubtle,
       }}
@@ -1349,7 +1354,8 @@ function SearchResults(props: { compact?: boolean; onOpenDetail: () => void }) {
           onPress={clearFileSearchResults}
         />
       </View>
-      <Scroll wheelLineHeight={desktopWheelLineHeight()} smoothWheel style={{ maxHeight: props.compact ? 160 : 280, minHeight: 0 }}>
+      <Scroll wheelLineHeight={desktopWheelLineHeight()} smoothWheel
+        style={{ flex: props.short ? 1 : undefined, maxHeight: props.short ? undefined : props.compact ? 160 : 280, minHeight: 0 }}>
         <View style={{ paddingHorizontal: space.xs, paddingBottom: space.xs, paddingTop: 2, gap: 2 }}>
           <List<SearchRow> viewport="parent" each={searchRows().rows} keyExtractor={row => row.key}
             estimatedItemSize={compactLayout() ? WORKBENCH_TOUCH_MIN : layout.navItemHeight}
@@ -1630,6 +1636,8 @@ function renderExplorerRow(
 
 function FileTree(props: {
   compact?: boolean;
+  short?: boolean;
+  inlineTools?: boolean;
   width: number;
   stacked?: boolean;
   onOpenDetail: () => void;
@@ -1714,92 +1722,94 @@ function FileTree(props: {
       }}
     >
       <View style={{ paddingHorizontal: space.md, paddingBottom: compactLayout() ? space.xs : space.sm, gap: compactLayout() ? 0 : space.xs }}>
-        <View style={{ ...toolBarStyle(), paddingHorizontal: 0 }}>
-          <Text
-            style={{
-              ...textStyle("label"),
-              fontWeight: uiFontWeight("600"), flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis",
-            }}
-          >
-            {tr("files.explorer")}
-          </Text>
-          <Text
-            style={{
-              ...textStyle("caption", { color: palette().textMuted, tabular: true }),
-              flexShrink: 0,
-            }}
-          >
-            {formatCount(treeItems().length)}
-          </Text>
-          <View style={{ flex: 1, minWidth: 0 }} />
-          <If when={fileWatchState().kind === "unsupported"}>
-            <View
-              accessibilityLabel="file-watch-unsupported"
-              tooltip={<TooltipBubble text={tr("files.watchUnsupportedHint")} />}
-              style={{ flexShrink: 1, minWidth: 0 }}
+        <View style={{ flexDirection: props.inlineTools ? "row" : "column", gap: props.inlineTools ? space.md : 0 }}>
+          <View style={{ ...toolBarStyle(), paddingHorizontal: 0 }}>
+            <Text
+              style={{
+                ...textStyle("label"),
+                fontWeight: uiFontWeight("600"), flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis",
+              }}
             >
-              <Text
-                style={{
-                  ...textStyle("caption", { color: palette().warning }),
-                  numberOfLines: 1,
-                  textOverflow: "ellipsis",
-                }}
+              {tr("files.explorer")}
+            </Text>
+            <Text
+              style={{
+                ...textStyle("caption", { color: palette().textMuted, tabular: true }),
+                flexShrink: 0,
+              }}
+            >
+              {formatCount(treeItems().length)}
+            </Text>
+            <View style={{ flex: 1, minWidth: 0 }} />
+            <If when={fileWatchState().kind === "unsupported"}>
+              <View
+                accessibilityLabel="file-watch-unsupported"
+                tooltip={<TooltipBubble text={tr("files.watchUnsupportedHint")} />}
+                style={{ flexShrink: 1, minWidth: 0 }}
               >
-                {tr("files.watchUnsupported")}
-              </Text>
-            </View>
-          </If>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 }}>
-            <IconButton
-              icon="plus"
-              size={compactLayout() ? "md" : "xs"}
-              iconSize={compactLayout() ? undefined : 12}
-              tooltip={tr("files.newFile")}
-              accessibilityLabel="file-quick-new"
-              onPress={() => startCreate("file")}
-            />
-            <IconButton
-              icon="refresh"
-              size={compactLayout() ? "md" : "xs"}
-              iconSize={compactLayout() ? undefined : 12}
-              tooltip={tr("files.refreshExplorer")}
-              accessibilityLabel="Refresh"
-              onPress={() => void refreshDirectory(activeWorkspaceRoot())}
-            />
-            <View ref={el => fileActionsAnchor.set(el)} style={{ flexShrink: 0 }}>
+                <Text
+                  style={{
+                    ...textStyle("caption", { color: palette().warning }),
+                    numberOfLines: 1,
+                    textOverflow: "ellipsis",
+                  }}
+                >
+                  {tr("files.watchUnsupported")}
+                </Text>
+              </View>
+            </If>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 }}>
               <IconButton
-                icon="more"
+                icon="plus"
                 size={compactLayout() ? "md" : "xs"}
                 iconSize={compactLayout() ? undefined : 12}
-                active={fileActionsMenuOpen()}
-                tooltip={tr("files.fileActions")}
-                accessibilityLabel="file-actions-menu"
-                onPress={() => fileActionsMenuOpen.set(!fileActionsMenuOpen())}
+                tooltip={tr("files.newFile")}
+                accessibilityLabel="file-quick-new"
+                onPress={() => startCreate("file")}
               />
+              <IconButton
+                icon="refresh"
+                size={compactLayout() ? "md" : "xs"}
+                iconSize={compactLayout() ? undefined : 12}
+                tooltip={tr("files.refreshExplorer")}
+                accessibilityLabel="Refresh"
+                onPress={() => void refreshDirectory(activeWorkspaceRoot())}
+              />
+              <View ref={el => fileActionsAnchor.set(el)} style={{ flexShrink: 0 }}>
+                <IconButton
+                  icon="more"
+                  size={compactLayout() ? "md" : "xs"}
+                  iconSize={compactLayout() ? undefined : 12}
+                  active={fileActionsMenuOpen()}
+                  tooltip={tr("files.fileActions")}
+                  accessibilityLabel="file-actions-menu"
+                  onPress={() => fileActionsMenuOpen.set(!fileActionsMenuOpen())}
+                />
+              </View>
             </View>
           </View>
-        </View>
 
-        <View style={{ flexDirection: props.stacked ? "row" : "column", flexWrap: props.stacked ? "wrap" : "nowrap",
-          alignItems: props.stacked ? "center" : "stretch", gap: space.sm }}>
-          <InputBox
-            size="sm"
-            leadingIcon="search"
-            clearable={true}
-            clearLabel={tr("common.clearSearch")}
-            value={searchQuery()}
-            placeholder={
-              searchMode() === "content"
-                ? tr("files.searchContentPlaceholder")
-                : tr("files.searchPlaceholder")
-            }
-            accessibilityLabel="file-search"
-            surface="filter"
-            style={{ flex: props.stacked ? 1 : undefined, minWidth: 120 }}
-            onChange={setFileSearchQuery}
-            onSubmit={() => void runFileSearch()}
-          />
-          <InlineSearchModeToggle />
+          <View style={{ flex: props.inlineTools ? 1 : undefined, flexDirection: props.stacked ? "row" : "column", flexWrap: props.stacked ? "wrap" : "nowrap",
+            alignItems: props.stacked ? "center" : "stretch", gap: space.sm }}>
+            <InputBox
+              size="sm"
+              leadingIcon="search"
+              clearable={true}
+              clearLabel={tr("common.clearSearch")}
+              value={searchQuery()}
+              placeholder={
+                searchMode() === "content"
+                  ? tr("files.searchContentPlaceholder")
+                  : tr("files.searchPlaceholder")
+              }
+              accessibilityLabel="file-search"
+              surface="filter"
+              style={{ flex: props.stacked ? 1 : undefined, minWidth: 120 }}
+              onChange={setFileSearchQuery}
+              onSubmit={() => void runFileSearch()}
+            />
+            <InlineSearchModeToggle />
+          </View>
         </View>
         <WorkspaceIndexStatus workspace={activeWorkspace()} deviceId={deviceContext()} />
 
@@ -1870,13 +1880,13 @@ function FileTree(props: {
       />
 
       <PendingEditBar />
-      <If when={changedPaths().length > 0}>
+      <If when={changedPaths().length > 0 && !(props.short && searchQuery().trim())}>
         <ChangedFiles compact={props.compact} />
       </If>
       <If when={searchResults().length > 0}>
-        <SearchResults compact={props.compact} onOpenDetail={props.onOpenDetail} />
+        <SearchResults compact={props.compact} short={props.short} onOpenDetail={props.onOpenDetail} />
       </If>
-      <If when={searchFoundNothing()}>
+      <If when={searchFoundNothing() || searchRunning() || !!fileSearchError()}>
         <View
           style={{
             flexDirection: "row",
@@ -1889,11 +1899,18 @@ function FileTree(props: {
             borderColor: palette().borderSubtle,
           }}
         >
-          <Text style={{ flex: 1, minWidth: 0, ...textStyle("caption", { color: palette().textMuted }) }}>
-            {tr("files.findNoResults")}
+          <Text style={{ flex: 1, minWidth: 0, ...textStyle("caption", {
+            color: fileSearchError() ? palette().danger : palette().textMuted,
+          }) }}>
+            {fileSearchError() || (searchRunning()
+              ? tr("files.searchPending", { query: searchQuery() }) : tr("files.findNoResults"))}
           </Text>
+          <If when={fileSearchError()}>
+            <Button label={tr("common.retry")} size="xs" variant="ghost"
+              accessibilityLabel="file-search-retry" onPress={() => void runFileSearch()} />
+          </If>
           <Button
-            label={tr("common.clearSearch")}
+            label={searchRunning() ? tr("common.cancel") : tr("common.clearSearch")}
             size="xs"
             variant="ghost"
             accessibilityLabel="clear-empty-file-search"
@@ -1908,6 +1925,7 @@ function FileTree(props: {
         onFileDrop={activeWorkspaceRoot() && canImportNativeFiles() ? rootDrop.receive : undefined}
         style={{
           flex: 1, minHeight: 0, overflow: "hidden",
+          display: props.short && searchResults().length ? "none" : "flex",
           backgroundColor: hoveredDirectory() === activeWorkspaceRoot() ? palette().accentSoft : "transparent",
         }}
         onContextMenu={rootContextTrigger.onContextMenu}
@@ -4247,9 +4265,9 @@ export function FilesScene(props: { compact?: boolean } = {}) {
           message={tr("pane.terminal.offline", { device: deviceLabel() })}
         />
       </If>
-      {/* Width-driven: narrow (< 600px) stacks list -> detail; wide (>= 600px, incl. bottom dock) renders side-by-side. */}
+      {/* In a short touch viewport give search and the tree the full width. */}
       <If
-        when={sceneWidth.stacked()}
+        when={sceneWidth.stacked() || sceneWidth.short()}
         else={
           <View
             style={{
@@ -4290,6 +4308,8 @@ export function FilesScene(props: { compact?: boolean } = {}) {
                 compact={props.compact}
                 width={explorerWidth()}
                 stacked={true}
+                short={sceneWidth.short()}
+                inlineTools={sceneWidth.short() && !sceneWidth.stacked()}
                 onOpenDetail={() => filesStackDetail.set(true)}
               />
             }

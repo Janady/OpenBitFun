@@ -78,6 +78,7 @@ import {
 } from "../theme";
 import {
   LibraryActionButton,
+  useLibraryNotice,
   LibraryFilterBar,
   LibraryInsetDivider,
   LibraryModalField,
@@ -464,6 +465,8 @@ function InstalledSkillRow(props: { skill: SkillRecord }) {
                       danger: true,
                       separator: true,
                       confirmDelete: true,
+                      confirmMessage: tr("skills.deleteConfirmBody", { name: props.skill.name }),
+                      confirmLabel: tr("skills.deleteSkill"),
                       confirmAccessibilityLabel: "skill-delete-confirm",
                       cancelAccessibilityLabel: "skill-delete-cancel",
                       accessibilityLabel: `skill-menu-delete-${props.skill.key}`,
@@ -788,6 +791,7 @@ const installedSkillGroups = computed(() => {
 });
 
 export function SkillsScene(props: { embedded?: boolean }) {
+  useLibraryNotice(skillsNotice, () => skillsNotice.set(null));
   let enteredScene = false;
   const groupSearch = signal("");
   const marketSettingsOpen = signal(false);
@@ -1034,7 +1038,6 @@ export function SkillsScene(props: { embedded?: boolean }) {
             when={
               (!groupsActive() && (isRemoteWorkspace(activeWorkspace())
                 || (!directSkillManagementSupported() && !skillsLoading())))
-              || Boolean(skillsNotice())
             }
           >
             <View style={{ gap: space.sm }}>
@@ -1043,16 +1046,6 @@ export function SkillsScene(props: { embedded?: boolean }) {
               </If>
               <If when={skillsTab() === "installed" && !directSkillManagementSupported() && !skillsLoading()}>
                 <InlineBanner tone="neutral" icon="lock" message={tr("skills.togglesReadOnly")} />
-              </If>
-              <If when={skillsNotice() ?? ""}>
-                {notice => (
-                  <FloatingNotice
-                    tone="neutral"
-                    icon="check-circle"
-                    message={localizeHostError(notice())}
-                    onDismiss={() => skillsNotice.set(null)}
-                  />
-                )}
               </If>
             </View>
           </If>

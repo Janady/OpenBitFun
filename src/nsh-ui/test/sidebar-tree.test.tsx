@@ -216,6 +216,37 @@ test("a peer menu checks that device even before it has offered an update", asyn
   await app.waitFor("id:sidebar-device-update-dev-b");
 });
 
+test("deleting the selected fleet session does not open a tab without its device", async () => {
+  const { app } = await openFleet();
+  await app.press("id:sidebar-session-session-2");
+  await app.press("id:sidebar-session-session-1");
+  await app.waitFor("id:workbench-session-dev-a/session-1");
+  await app.hover("id:sidebar-session-session-1");
+  await app.press("sidebar-session-actions-session-1");
+  await app.press("session-menu-delete-session-1");
+  await app.press("session-delete-confirm");
+  await app.waitFor("id:workbench-session-dev-a/session-1", { state: "gone" });
+  expect(app.shows("id:workbench-session-/session-1")).toBe(false);
+});
+
+test("removing a workspace in another client clears its current thread and tab", async () => {
+  const nav = navigator();
+  const { app, host } = await openFleet(nav);
+  await app.press("id:sidebar-session-session-5");
+  await app.waitUntil(() => host.fleetCalls.some(call =>
+    call.target === "dev-b" && call.command === "get_session_transcript_view"));
+  expect(app.accessibility("id:sidebar-session-session-5")?.selected).toBe(true);
+  nav.devices[1].workspaces = [];
+  const revision = ++nav.revision;
+  await app.host.send("openbitfun.obpFrames", [JSON.stringify({
+    jsonrpc: "2.0", method: "event",
+    params: { seq: revision, event: "fleet://index-changed", payload: { revision, deviceIds: ["dev-b"] } },
+  })]);
+  await app.waitFor("id:sidebar-session-session-5", { state: "gone" });
+  await app.waitFor("Build release", { state: "gone" });
+  expect(app.shows("id:sidebar-session-session-1")).toBe(true);
+});
+
 test("an unavailable fleet workspace stays visible, recovers, and can still be closed", async () => {
   const nav = navigator();
   const [workspace] = nav.devices[1].workspaces as Array<{ directoryUnavailable?: boolean }>;
@@ -465,8 +496,8 @@ test("a detached job log recycles offscreen events without dropping the end of t
   await app.press("device-jobs-local");
   await app.waitFor("dispatch-observe-long-job");
   await app.press("dispatch-observe-long-job");
-  const first = "text:running · event-0";
-  const last = "text:succeeded · event-299";
+  const first = "text:Working · event-0";
+  const last = "text:Done · event-299";
   await app.waitFor(first);
   expect(app.shows(last)).toBe(false);
   await app.scroll(first, 10000);
@@ -1068,4 +1099,55 @@ test("leading active sessions stay visible past the 3-row preview and collapsed 
   await app.hover("text:Workspaces");
   await app.waitFor("id:sidebar-workspace-active-mark-ws-active");
   expect(app.shows("label:sidebar-workspace-ws-active >> label:Needs you")).toBe(true);
+});
+
+test("detached jobs only offer remote destinations, use managed worktrees and lock a pending submit", async () => {
+  const backend = createBackend();
+  const invoke = backend.handlers["openbitfun.invoke"]!;
+  let release!: () => void;
+  let started!: () => void;
+  const pending = new Promise<void>(resolve => { started = resolve; });
+  backend.handlers["openbitfun.invoke"] = data => {
+    const { action, request } = data as { action?: string; request?: { target?: { connectionId: string } } };
+    if (action === "dispatch_probe_target" && request?.target?.connectionId === "conn-2") {
+      return { ok: false, error: "OpenBitFun CLI dispatch runner is not installed on this device" };
+    }
+    if (action !== "dispatch_submit") return invoke(data);
+    return new Promise(resolve => {
+      release = () => resolve(invoke(data));
+      started();
+    });
+  };
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await showDevices(app);
+  await app.press("sidebar-device-actions-local");
+  await app.press("device-jobs-local");
+  await app.press("dispatch-form-toggle");
+  await app.waitFor("dispatch-source-workspace");
+  expect(app.shows("dispatch-workspace")).toBe(false);
+  await app.press("dispatch-target-select");
+  expect(app.shows("dispatch-target-local")).toBe(false);
+  await app.press("label:dispatch-target-ssh:conn-2");
+  await app.waitFor("dispatch-probe-retry");
+  expect(app.texts().some(line => line.includes("Install it there and retry."))).toBe(true);
+  expect(app.shows("dispatch-workspace")).toBe(false);
+  expect(app.enabled("dispatch-submit")).toBe(false);
+  await app.press("dispatch-target-select");
+  await app.press("label:dispatch-target-ssh:conn-1");
+  await app.type("dispatch-prompt", "Run the test suite");
+  const press = app.press("dispatch-submit");
+  await Promise.race([pending, press]);
+  try {
+    await app.waitFor("dispatch-submitting");
+    expect(app.shows("dispatch-probe-status")).toBe(false);
+    expect(app.enabled("dispatch-submit")).toBe(false);
+  } finally {
+    release();
+    await press;
+  }
+  await app.waitFor("dispatch-form-toggle");
+  expect(backend.submittedDispatch()).toMatchObject({
+    target: { kind: "ssh", connectionId: "conn-1", workspacePath: "" },
+    sourceWorkspaceId: "workspace-1",
+  });
 });

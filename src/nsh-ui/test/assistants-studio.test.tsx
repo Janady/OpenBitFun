@@ -99,6 +99,17 @@ function assistantHost() {
   return { backend: base, recorded, files };
 }
 
+test("starting chat with an empty assistant opens a writable session", async () => {
+  const { backend, recorded } = assistantHost();
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openAssistants(app);
+  await app.press("assistant-card-asst-2");
+  await app.press("assistant-chat-asst-2");
+  await app.waitUntil(() => recorded.some(call =>
+    call.action === "create_session" && call.payload.workspaceId === "asst-2"));
+  await app.waitFor("How can I help today?");
+});
+
 test("the assistants list puts the primary assistant first and offers delete only for the others", async () => {
   const { backend } = assistantHost();
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });

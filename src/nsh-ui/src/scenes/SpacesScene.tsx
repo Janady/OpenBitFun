@@ -345,11 +345,20 @@ function spaceMenuItems(space: SpaceMeta, running: boolean, onManage?: () => voi
       danger: true,
       disabled: spacesBusy() || systemAppBusy === space.id,
       confirmDelete: true,
+      confirmMessage: tr("spaces.deleteConfirmCard", { name: localizedSpace(space).name }),
+      confirmLabel: tr("spaces.deleteSpace"),
       confirmAccessibilityLabel: `space-delete-confirm-${space.id}`,
       accessibilityLabel: `space-menu-delete-${space.id}`,
       onSelect: () => void deleteSpaceAndUpdateListing(space.id),
     },
   ];
+}
+
+function installedVersionText(app: SpaceMeta): string {
+  const origin = Object.values(marketOrigins()).find(value => value.appId === app.id);
+  return origin
+    ? tr("spaces.marketVersion", { n: origin.releaseNumber })
+    : tr("spaces.localRevision", { n: app.version });
 }
 
 function InstalledSpaceRow(props: {
@@ -376,7 +385,7 @@ function InstalledSpaceRow(props: {
       onOpen={props.onDetails}
       metadata={
         <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 1, minWidth: 0, gap: space.xs }}>
-          <Text style={{ ...textStyle("caption", { tabular: true }), numberOfLines: 1 }}>{`v${app().version}`}</Text>
+          <Text style={{ ...textStyle("caption", { tabular: true }), numberOfLines: 1 }}>{installedVersionText(app())}</Text>
           <If when={running()}>
             <View accessibilityLabel={`space-running-${app().id}`} accessibilityDescription={tr("spaces.workerRunning")}
               style={{ flexDirection: "row", gap: space.xs, alignItems: "center", minWidth: 0, flexShrink: 1 }}>
@@ -452,7 +461,7 @@ function InstalledSpaceDetails(props: {
         subtitle={
           <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.xs }}>
             <Text style={textStyle("caption", { color: palette().textMuted, tabular: true })}>
-              {`${source()} · ${version()}`}
+              {origin() ? installedVersionText(app()) : `${source()} · ${installedVersionText(app())}`}
             </Text>
             <Each of={tags()} key={tag => tag}>
               {tag => <Badge tone="neutral" label={tag()} />}
@@ -596,7 +605,7 @@ function SpaceInspectorModal() {
       title={copy()?.name ?? tr("spaces.inspectTitle")}
       subtitle={
         selectedSpaceDetail()
-          ? `${selectedSpaceDetail()!.category} · v${selectedSpaceDetail()!.version} · ${selectedSpaceDetail()!.runtimeProfile}`
+          ? `${selectedSpaceDetail()!.category} · ${tr("spaces.localRevision", { n: selectedSpaceDetail()!.version })} · ${selectedSpaceDetail()!.runtimeProfile}`
           : tr("spaces.loadingMeta")
       }
       size="lg"
