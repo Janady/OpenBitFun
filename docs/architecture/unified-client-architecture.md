@@ -240,14 +240,13 @@ and the error says so. A headless process,
 SSH host, bot, browser gateway or detached job cannot substitute its own screen or receive automatic
 permission. The browser gateway carries OBP but has no native viewer tunnel.
 
-1. The controller calls `remote_desktop_open` on the target over authenticated OBP. It sends
-   `offer_rustdesk_link: true` (`offer_glass_link: false`) and requests raw RustDesk server mode
-   (`host_viewer: false`) when the native `openbitfun-rd` Flutter client is staged locally, or
-   `host_viewer: true` to fall back to the host-rendered RustDesk Web Viewer. The host checks the local
-   grant, session, display, permissions and media resources, and responds with `transportMode: "rustdesk_link"`
-   (`supportsRustdeskLink: true`, `rustdeskInstalled: true`; the retired Glass Link / Sunshine / Moonlight-Web
-   flags report `false`). A view-only request cannot unlock, send input, synchronize the clipboard or access
-   transfers. Changing access creates a fresh session.
+1. The controller calls `remote_desktop_open` on the target over authenticated OBP. A desktop with
+   the native `openbitfun-rd` client requests a RustDesk server (`hostViewer: false`). Phones and
+   desktops without that client request the host's RustDesk Web Viewer (`hostViewer: true`).
+   The host checks the local grant, session, display, permissions and media resources. A successful
+   response identifies the transport as `rustdesk_link` and reports `supportsRustdeskLink` and
+   `rustdeskInstalled`. View-only sessions cannot send input, synchronize the clipboard or transfer
+   files. Changing access creates a fresh session.
 2. The desktop or CLI host starts a session-scoped `openbitfun-rustdesk --host` sidecar and
    configures it through stdin. On macOS and Linux it runs as the interactive user. On Windows a
    user process cannot send input to administrator windows or show UAC prompts and the lock screen,
@@ -260,14 +259,11 @@ permission. The browser gateway carries OBP but has no native viewer tunnel.
    program or path from a client, and ends the host when the client disconnects. Files, clipboard and
    terminals are handled by a companion process with the signed-in user's token. There is no
    user-level fallback. macOS and Linux install no privileged helper.
-3. A native desktop controller opens a loopback `ViewerTunnel` to the selected Link service port. Link
-   supplies account membership, path selection, direct connection and relay. On the primary desktop path,
-   the controller launches the native `openbitfun-rd` Flutter desktop client (`--openbitfun-session`, passing
-   connection details and the one-time token strictly via process environment, watching piped stdin and
-   process exit to tear down the tunnel). When `openbitfun-rd` is not staged locally (or on mobile), the
-   controller tunnels to the host's in-process RustDesk Web Viewer; the session token travels strictly in the
-   launch URL fragment (`/#v2.<64-hex>`) and must stay out of request paths, navigation history, telemetry
-   and logs.
+3. The native desktop client uses KCP over a loopback `ViewerUdpTunnel` to the selected Link UDP
+   port. Its launcher passes the session address and one-time password through the process environment
+   and watches the client process to tear down the tunnel on exit. The Web Viewer uses a TCP
+   `ViewerTunnel` instead. Its token travels in the launch URL fragment (`/#v2.<64-hex>`) and must
+   stay out of request paths, navigation history, telemetry and logs.
 4. Video encoding, adaptive quality/resolution, display switching, audio, clipboard, and input handling are
    executed by the isolated `openbitfun-rustdesk` host and `openbitfun-rd` / host Web Viewer endpoints
    without altering the host display mode. Turning off either remote-control switch on the host, including
