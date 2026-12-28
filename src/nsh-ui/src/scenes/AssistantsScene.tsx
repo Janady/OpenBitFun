@@ -347,7 +347,6 @@ function AssistantRow(props: { item: AssistantWorkspaceView; artwork: ArtworkFli
               emoji={props.item.identity.emoji}
               name={props.item.name}
               size={size}
-              active={selectedAssistantId() === props.item.id}
               accessibilityLabel={`assistant-avatar-${props.item.id}`}
             />
           )}

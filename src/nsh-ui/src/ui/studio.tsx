@@ -740,7 +740,6 @@ export interface AssistantAvatarProps {
   emoji?: string;
   name?: string;
   size?: number;
-  active?: boolean;
   accessibilityLabel?: string;
   testID?: string;
 }
@@ -761,8 +760,6 @@ export function AssistantAvatar(props: AssistantAvatarProps) {
         borderRadius: radii.pill,
         alignItems: "center",
         justifyContent: "center",
-        borderWidth: usesPreset() ? 0 : 1,
-        borderColor: props.active ? palette().accentBorder : palette().borderSubtle,
         backgroundColor: usesPreset() ? "transparent" : palette().surfaceSubtle,
       }}
     >
