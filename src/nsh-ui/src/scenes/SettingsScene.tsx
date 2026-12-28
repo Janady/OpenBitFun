@@ -4040,6 +4040,7 @@ function AcpDefaultModelPicker(props: { client: AcpClient }) {
     catalog.set(null);
     failure.set("");
     open.set(true);
+    if (!props.client.supportsModelSelection) return;
     try {
       const result = await getAcpDelegationModels({ clientId }, { target: device });
       if (!current()) return;
@@ -4062,6 +4063,7 @@ function AcpDefaultModelPicker(props: { client: AcpClient }) {
       { id: "inherit", testID: id + "-inherit", label: tr("settings.acp.inheritModel"),
         active: !selected(), onSelect: () => void setAcpDefaultModel(device, clientId, null) },
     ];
+    if (!props.client.supportsModelSelection) return rows;
     if (failure()) {
       rows.push({ id: "retry", testID: id + "-retry", label: tr("common.retry"), hint: failure(),
         keepOpenOnSelect: true, onSelect: () => void discover() });
@@ -4183,7 +4185,7 @@ function AcpSection() {
                       testID={`acp-download-${client().id}`} disabled={Boolean(acpBusy())}
                       onPress={() => void downloadAcpAdapter(client().id)} />
                   </If>
-                  <If when={client().supportsModelSelection}>
+                  <If when={client().supportsModelSelection || client().canClearDefaultModel}>
                     <AcpDefaultModelPicker client={client()} />
                   </If>
                   <View

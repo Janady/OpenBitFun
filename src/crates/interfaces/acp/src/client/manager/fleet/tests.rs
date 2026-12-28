@@ -232,6 +232,36 @@ async fn catalog_is_passive_redacted_and_fails_closed() -> OpenBitFunResult<()> 
 }
 
 #[tokio::test]
+async fn settings_distinguish_model_discovery_from_clearing_a_default() -> OpenBitFunResult<()> {
+    let temp = tempfile::tempdir()?;
+    let host = service(
+        temp.path(),
+        json!({
+            "ready":{"command":"agent"},
+            "disabled":{"command":"agent","enabled":false},
+            "empty":{"command":"  "},
+            "main":{"command":"agent","subagent":{"enabled":false,"defaultModelId":"old"}},
+        }),
+    )
+    .await?;
+    let clients = host.list_clients().await?;
+    assert_eq!(clients.len(), 4);
+    for client in &clients {
+        let row = json!(client);
+        assert_eq!(row["supportsModelSelection"], client.id == "ready");
+        assert_eq!(row["canClearDefaultModel"], client.id == "main");
+        if client.id != "ready" {
+            assert!(host.delegation_models(&client.id, None).await.is_err());
+        }
+    }
+    assert!(host.clients.is_empty());
+    host.set_client_default_model("main", None).await?;
+    let clients = host.list_clients().await?;
+    assert!(clients.iter().all(|client| !client.can_clear_default_model));
+    Ok(())
+}
+
+#[tokio::test]
 async fn mentions_are_distinct_from_settings_and_respect_provider_revocation(
 ) -> OpenBitFunResult<()> {
     let temp = tempfile::tempdir()?;

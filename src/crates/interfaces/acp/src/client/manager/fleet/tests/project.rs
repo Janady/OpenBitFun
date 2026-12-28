@@ -101,6 +101,14 @@ for line in sys.stdin:
         elif method == 'session/prompt':
             assert model == sys.argv[3], model
             assert 'openbitfun_workspace' in params['prompt'][0]['text']
+            if model == 'single':
+                # Adapters can ask for permission before invoking an MCP tool.
+                # The submitting session must be able to answer that request.
+                send(id=91, method='session/request_permission', params=dict(sessionId='remote',
+                    toolCall=dict(toolCallId='review',title='Read the project'),
+                    options=[dict(optionId='yes',kind='allow_once',name='Allow')]))
+                approval = json.loads(sys.stdin.readline())
+                assert approval['id'] == 91 and approval['result']['outcome']['optionId'] == 'yes', approval
             assert 'source.txt' in call('LS',path='.')
             contents = call('Read',file_path='source.txt')
             assert 'unique_source_marker' in contents, contents
@@ -281,6 +289,12 @@ async fn check_project(mode: &str, test: &str) -> OpenBitFunResult<()> {
     let mut answer = String::new();
     let permission = async {
         loop {
+            for pending in host.pending_permissions.iter() {
+                assert_eq!(
+                    pending.openbitfun_session_id, session,
+                    "ACP approval did not reach the parent"
+                );
+            }
             for (id, _, _, _) in list_pending_external_permissions(session).unwrap() {
                 reply_external_permission_request(&id, ExternalPermissionDecision::Once)
                     .await
@@ -317,6 +331,34 @@ async fn check_project(mode: &str, test: &str) -> OpenBitFunResult<()> {
             context.dialog_turn_id = Some("turn".into());
             context.tool_call_id = Some("delegate".into());
             assert!(tool.is_available_in_context(Some(&context)).await);
+            if mode == "override" {
+                // Exercise catalog discovery and cold subagent startup on the
+                // same caller stack, before any task has been submitted.
+                let catalog = get_global_tool_registry()
+                    .read()
+                    .await
+                    .get_tool(openbitfun_agent_tools::ACP_LIST_MODELS_TOOL_NAME)
+                    .expect("registered ACP model catalog");
+                let options = catalog
+                    .call_impl(&json!({"client":client}), &context)
+                    .await?;
+                let [openbitfun_agent_tools::ToolResult::Result { data, .. }] = options.as_slice()
+                else {
+                    panic!("missing model choices");
+                };
+                assert_eq!(data["default_model_id"], "default-peer");
+                assert!(data["available_models"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|m| m["id"] == "single"));
+                assert!(pair
+                    .requests
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .all(|r| r["frame"]["method"] != "session/prompt"));
+            }
             let mut input = json!({"client":client,"prompt":prompt,"timeout_seconds":timeout});
             if mode == "override" {
                 input["model_id"] = json!("single");

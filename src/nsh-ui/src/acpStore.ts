@@ -36,6 +36,7 @@ export interface AcpClient {
   status: string;
   permissionMode: string;
   supportsModelSelection: boolean;
+  canClearDefaultModel: boolean;
   defaultModelId?: string;
   toolName: string;
   sessionCount: number;
@@ -114,6 +115,7 @@ function readClient(entry: unknown): AcpClient | null {
     status: readString(record, ["status"]) || "stopped",
     permissionMode: readString(record, ["permissionMode", "permission_mode"]),
     supportsModelSelection: record.supportsModelSelection === true,
+    canClearDefaultModel: record.canClearDefaultModel === true,
     defaultModelId: typeof subagent?.defaultModelId === "string" ? subagent.defaultModelId : undefined,
     toolName: readString(record, ["toolName", "tool_name"]),
     sessionCount: typeof record.sessionCount === "number" ? record.sessionCount : 0,

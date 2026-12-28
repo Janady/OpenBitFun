@@ -58,6 +58,12 @@ pub struct AcpClientConfig {
     pub permission_mode: AcpClientPermissionMode,
 }
 
+impl AcpClientConfig {
+    pub(super) fn can_query_delegation_models(&self) -> bool {
+        self.enabled && self.subagent.enabled && !self.command.trim().is_empty()
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum AcpClientPermissionMode {
@@ -72,6 +78,9 @@ pub enum AcpClientPermissionMode {
 pub struct AcpClientInfo {
     #[serde(default)]
     pub supports_model_selection: bool,
+    /// A saved override can be cleared even if this client no longer accepts tasks.
+    #[serde(default)]
+    pub can_clear_default_model: bool,
     pub id: String,
     pub name: String,
     pub command: String,

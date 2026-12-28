@@ -105,7 +105,7 @@ impl Bridge {
 pub(super) struct Origin {
     depth: u8,
     turn: String,
-    pub(super) fleet_parent: Option<(String, String)>,
+    pub(super) native_parent: Option<(String, String)>,
     chain: Vec<String>,
 }
 
@@ -113,7 +113,7 @@ impl Origin {
     pub(super) fn root(turn: &str, client: &str) -> Self {
         Self {
             depth: 0,
-            fleet_parent: None,
+            native_parent: None,
             turn: turn.into(),
             chain: vec![client.into()],
         }
@@ -397,7 +397,7 @@ impl Turn {
                         None => input.model_id,
                     },
                     depth: self.depth + 1,
-                    fleet_parent: None,
+                    native_parent: None,
                     service: Arc::downgrade(&service),
                     target: target.into(),
                     chain: self.chain.clone(),
@@ -443,7 +443,7 @@ impl Turn {
 struct Child {
     model_id: Option<String>,
     depth: u8,
-    fleet_parent: Option<(String, String)>,
+    native_parent: Option<(String, String)>,
     service: Weak<AcpClientService>,
     chain: Vec<String>,
     target: String,
@@ -463,7 +463,7 @@ impl ExternalSubagentExecutor for Child {
             .service
             .upgrade()
             .ok_or_else(|| OpenBitFunError::service("ACP host closed".to_owned()))?;
-        let model_id = if self.fleet_parent.is_some() {
+        let model_id = if self.native_parent.is_some() && self.target.starts_with(fleet::PREFIX) {
             // Only native tool calls can introduce a fleet target. The
             // provider rechecks subagent access when opening the process.
             service.fleet_target(&self.target)?;
@@ -488,15 +488,16 @@ impl ExternalSubagentExecutor for Child {
         };
         let mut chain = self.chain.clone();
         chain.push(self.target.clone());
+        let child = delegation_models::DelegatedSessionGuard::new(&service, session);
         let result = tokio::select! {
             biased;
             _ = cancel.cancelled() => Err(OpenBitFunError::cancelled("Delegation cancelled")),
             result = service.prompt_with_origin(
-                &self.target, prompt, Some(workspace), None, session.clone(), None, None,
-                Some(Origin { turn, chain, depth: self.depth, fleet_parent: self.fleet_parent.clone() }), model_id,
+                &self.target, prompt, Some(workspace), None, child.id.clone(), None, None,
+                Some(Origin { turn, chain, depth: self.depth, native_parent: self.native_parent.clone() }), model_id,
             ) => result,
         };
-        service.release_openbitfun_session(&session).await;
+        child.close().await;
         result
     }
 }
@@ -512,22 +513,16 @@ impl AcpClientService {
     ) -> OpenBitFunResult<String> {
         // Keep workspace tools and their approvals on the submitting turn.
         // The ACP process still has a distinct child session for cancellation.
-        let fleet_parent = if target.starts_with(fleet::PREFIX) {
-            Some(
-                context
-                    .session_id
-                    .clone()
-                    .zip(context.dialog_turn_id.clone())
-                    .ok_or_else(|| {
-                        OpenBitFunError::tool("Fleet ACP requires an active parent turn")
-                    })?,
-            )
-        } else {
-            None
-        };
+        let native_parent = context
+            .session_id
+            .clone()
+            .zip(context.dialog_turn_id.clone())
+            .ok_or_else(|| {
+                OpenBitFunError::tool("ACP delegation requires an active parent turn")
+            })?;
         let executor = Arc::new(Child {
             model_id,
-            fleet_parent,
+            native_parent: Some(native_parent),
             service: Arc::downgrade(self),
             chain: Vec::new(),
             target: target.into(),

@@ -101,6 +101,30 @@ const TURN_COMPLETION_DRAIN_MAX_DURATION: Duration = Duration::from_secs(2);
 type AcpOutgoingStream = Pin<Box<dyn FuturesAsyncWrite + Send>>;
 type AcpIncomingStream = Pin<Box<dyn FuturesAsyncRead + Send>>;
 
+enum PromptTimeout {
+    SessionSeconds(u64),
+    DirectDeadline(tokio::time::Instant),
+}
+
+/// Only bound steps that precede submission. Once sent, AcpPrompt owns the
+/// same deadline and can distinguish an unknown outcome from a setup timeout.
+pub(super) async fn before_direct_deadline<T>(
+    deadline: Option<tokio::time::Instant>,
+    prepare: impl Future<Output = OpenBitFunResult<T>>,
+) -> OpenBitFunResult<T> {
+    let Some(deadline) = deadline else {
+        return prepare.await;
+    };
+    let expired = || OpenBitFunError::Timeout("ACP tool timed out before task submission".into());
+    // timeout_at can succeed on a ready future even after its deadline.
+    if tokio::time::Instant::now() >= deadline {
+        return Err(expired());
+    }
+    tokio::time::timeout_at(deadline, prepare)
+        .await
+        .map_err(|_| expired())?
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubmitAcpPermissionResponseRequest {
@@ -939,8 +963,10 @@ impl AcpClientService {
                 session_count += client.sessions.len();
             }
             let status = aggregate_client_status(&statuses);
+            let local = !id.starts_with(fleet::PREFIX);
             infos.push(AcpClientInfo {
-                supports_model_selection: true,
+                supports_model_selection: local && config.can_query_delegation_models(),
+                can_clear_default_model: local && config.subagent.default_model_id.is_some(),
                 tool_name: AcpAgentTool::tool_name_for(&id),
                 name: config.name.clone().unwrap_or_else(|| id.clone()),
                 command: config.command.clone(),
@@ -2240,7 +2266,7 @@ impl AcpClientService {
             remote_connection_id,
             openbitfun_session_id,
             session_storage_path,
-            timeout_seconds,
+            timeout_seconds.map(PromptTimeout::SessionSeconds),
             None,
             None,
         )
@@ -2253,10 +2279,11 @@ impl AcpClientService {
         prompt: String,
         workspace_path: Option<String>,
         session_id: String,
-        timeout_seconds: Option<u64>,
+        deadline: Option<tokio::time::Instant>,
         model_id: Option<String>,
     ) -> OpenBitFunResult<String> {
-        let default = self.local_delegation_default(client_id).await?;
+        let default =
+            before_direct_deadline(deadline, self.local_delegation_default(client_id)).await?;
         self.prompt_with_origin(
             client_id,
             prompt,
@@ -2264,7 +2291,7 @@ impl AcpClientService {
             None,
             session_id,
             None,
-            timeout_seconds,
+            deadline.map(PromptTimeout::DirectDeadline),
             None,
             model_id.or(default),
         )
@@ -2279,39 +2306,60 @@ impl AcpClientService {
         remote_connection_id: Option<String>,
         openbitfun_session_id: String,
         session_storage_path: Option<PathBuf>,
-        timeout_seconds: Option<u64>,
+        timeout: Option<PromptTimeout>,
         mut origin: Option<delegation::Origin>,
         model_id: Option<String>,
     ) -> OpenBitFunResult<String> {
-        let isolated = (origin.is_none() && model_id.is_some())
-            .then(|| delegation_models::DirectModelTask::new(self, &openbitfun_session_id));
-        let disposable = isolated.is_some();
-        let fleet_parent = origin.as_mut().and_then(|o| o.fleet_parent.take());
-        let mut resolved = self
-            .resolve_or_create_client_session(
+        let (timeout_seconds, direct_deadline) = match timeout {
+            Some(PromptTimeout::SessionSeconds(seconds)) => (Some(seconds), None),
+            Some(PromptTimeout::DirectDeadline(deadline)) => (None, Some(deadline)),
+            None => (None, None),
+        };
+        // Custom startup models may disappear from the list once switched.
+        // Never change a warm conversation for a temporary model selection.
+        let isolated = (origin.is_none() && model_id.is_some()).then(|| {
+            let id = format!("{openbitfun_session_id}:acp-model-{}", uuid::Uuid::new_v4());
+            delegation_models::DelegatedSessionGuard::new(self, id)
+        });
+        let disposable = origin.is_some() || isolated.is_some();
+        let native_parent = origin.as_mut().and_then(|o| o.native_parent.take());
+        let mut resolved = before_direct_deadline(
+            direct_deadline,
+            self.resolve_or_create_client_session(
                 client_id,
                 workspace_path,
                 remote_connection_id.as_deref(),
                 isolated
                     .as_ref()
                     .map_or(&openbitfun_session_id, |task| &task.id),
-                if fleet_parent.is_some() {
+                if native_parent.is_some() && client_id.starts_with(fleet::PREFIX) {
                     fleet::Role::Delegate
                 } else {
                     fleet::Role::Conversation
                 },
-            )
-            .await?;
+            ),
+        )
+        .await?;
 
-        let (mut session, stop_requested, deadline) = self
-            .prepare_prompt_session(
+        // The connection and session key above belong to the child. Route
+        // agent permission requests to the same visible parent as MCP tools.
+        let approval_session = native_parent
+            .as_ref()
+            .map_or(openbitfun_session_id.as_str(), |(parent, _)| {
+                parent.as_str()
+            });
+        let (mut session, stop_requested, session_deadline) = before_direct_deadline(
+            direct_deadline,
+            self.prepare_prompt_session(
                 &mut resolved,
-                &openbitfun_session_id,
+                approval_session,
                 remote_connection_id.as_deref(),
                 session_storage_path.as_deref(),
                 timeout_seconds,
-            )
-            .await?;
+            ),
+        )
+        .await?;
+        let deadline = direct_deadline.or(session_deadline);
         if stop_requested.has_changed().unwrap_or(false) {
             return Err(OpenBitFunError::cancelled(
                 "ACP prompt cancelled before submission",
@@ -2322,7 +2370,7 @@ impl AcpClientService {
             .as_ref()
             .ok_or_else(|| OpenBitFunError::service("ACP session was not initialized"))?;
         let remote_session_id = active.session_id().to_string();
-        let workspace = match &fleet_parent {
+        let workspace = match &native_parent {
             Some((parent, turn)) => fleet::activate(&resolved, parent, Some(turn))?,
             None => None,
         };

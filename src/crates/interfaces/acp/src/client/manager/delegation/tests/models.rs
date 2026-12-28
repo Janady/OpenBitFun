@@ -138,3 +138,85 @@ async fn mcp_delegation_selects_explicit_and_default_models() -> OpenBitFunResul
     );
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn aborting_a_scheduled_child_releases_its_connection() -> OpenBitFunResult<()> {
+    let root = tempfile::tempdir()?;
+    let script = r#"
+import json,sys
+for line in sys.stdin:
+    row=json.loads(line)
+    if row.get("method")=="initialize":
+        result=dict(protocolVersion=1,agentCapabilities={})
+    elif row.get("method")=="session/new":
+        result=dict(sessionId="worker")
+    elif row.get("method")=="session/prompt":
+        prompt=row["id"]
+        print(json.dumps(dict(jsonrpc="2.0",id=7,method="session/request_permission",
+            params=dict(sessionId="worker",toolCall=dict(toolCallId="a",title="Wait"),
+                options=[dict(optionId="ok",kind="allow_once",name="Allow")]))),flush=True)
+        continue
+    elif row.get("method")=="session/cancel":
+        print(json.dumps(dict(jsonrpc="2.0",id=prompt,result=dict(stopReason="cancelled"))),flush=True)
+        continue
+    else:
+        continue
+    print(json.dumps(dict(jsonrpc="2.0",id=row["id"],result=result)),flush=True)
+"#;
+    let paths = Arc::new(PathManager::with_user_root_for_tests(
+        root.path().join("user"),
+    ));
+    let config = ConfigService::with_settings(ConfigManagerSettings {
+        path_manager: Some(paths.clone()),
+        ..Default::default()
+    })
+    .await?;
+    config
+        .set_config(
+            CONFIG_PATH,
+            json!({"acpClients":{
+                "worker":{"command":"python3","args":["-I","-u","-c",script]}
+            }}),
+        )
+        .await?;
+    let service = AcpClientService::new(Arc::new(config), paths)?;
+    let child = Child {
+        target: "worker".into(),
+        service: Arc::downgrade(&service),
+        chain: vec![],
+        depth: 1,
+        model_id: None,
+        native_parent: None,
+    };
+    let cwd = root.path().display().to_string();
+    let handle = tokio::spawn(async move {
+        child
+            .execute(
+                "child".into(),
+                "turn".into(),
+                cwd,
+                "ask".into(),
+                CancellationToken::new(),
+            )
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while service.pending_permissions.is_empty() {
+            assert!(!handle.is_finished());
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("approval request missing");
+    handle.abort();
+    assert!(handle.await.unwrap_err().is_cancelled());
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !service.clients.is_empty() || !service.pending_permissions.is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("cancelled child leaked a connection or approval");
+    assert!(service.required_restores.is_empty());
+    Ok(())
+}

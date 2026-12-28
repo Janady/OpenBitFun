@@ -66,7 +66,7 @@ impl AcpClientService {
             .load_configs()
             .await?
             .remove(client_id)
-            .filter(|c| c.enabled && c.subagent.enabled && !c.command.trim().is_empty())
+            .filter(AcpClientConfig::can_query_delegation_models)
             .ok_or_else(|| {
                 OpenBitFunError::tool(format!(
                     "ACP client '{client_id}' is not enabled for delegation"
@@ -203,6 +203,11 @@ impl AcpRemoteSession {
                 "ACP prompt cancelled before submission",
             ));
         }
+        if deadline.is_some_and(|end| tokio::time::Instant::now() >= end) {
+            return Err(OpenBitFunError::tool(
+                "ACP prompt timed out before submission",
+            ));
+        }
         let active = self
             .active
             .as_ref()
@@ -212,39 +217,46 @@ impl AcpRemoteSession {
     }
 }
 
-/// Some agents advertise a custom startup model that cannot be reselected
-/// after switching away. Use an independent connection for a model-specific
-/// direct call, just like scheduled delegates. Keep approvals on the parent.
-pub(super) struct DirectModelTask {
+/// Scheduled children can be aborted while waiting for model selection or
+/// permission. Retire their temporary connections even on task cancellation.
+pub(super) struct DelegatedSessionGuard {
     service: Arc<AcpClientService>,
     pub(super) id: String,
 }
 
-impl DirectModelTask {
-    pub(super) fn new(service: &Arc<AcpClientService>, parent: &str) -> Self {
+impl DelegatedSessionGuard {
+    pub(super) fn new(service: &Arc<AcpClientService>, id: String) -> Self {
         Self {
             service: service.clone(),
-            id: format!("{parent}:acp-model-{}", uuid::Uuid::new_v4()),
+            id,
         }
+    }
+
+    fn release(&mut self) -> Option<tokio::task::JoinHandle<()>> {
+        if self.id.is_empty() {
+            return None;
+        }
+        let runtime = tokio::runtime::Handle::try_current().ok()?;
+        let id = std::mem::take(&mut self.id);
+        let service = self.service.clone();
+        Some(runtime.spawn(async move {
+            service.release_openbitfun_session(&id).await;
+            service.forget_session_recovery(&id);
+        }))
     }
 
     pub(super) async fn close(mut self) {
-        self.service.release_openbitfun_session(&self.id).await;
-        self.id.clear();
+        // The runtime keeps releasing the session if the waiter is aborted.
+        if let Some(release) = self.release() {
+            if let Err(error) = release.await {
+                warn!("ACP delegation cleanup interrupted: {error}");
+            }
+        }
     }
 }
 
-impl Drop for DirectModelTask {
+impl Drop for DelegatedSessionGuard {
     fn drop(&mut self) {
-        if self.id.is_empty() {
-            return;
-        }
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            let service = self.service.clone();
-            let id = std::mem::take(&mut self.id);
-            runtime.spawn(async move {
-                service.release_openbitfun_session(&id).await;
-            });
-        }
+        drop(self.release());
     }
 }

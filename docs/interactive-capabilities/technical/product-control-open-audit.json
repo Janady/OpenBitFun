@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "1330a49a27178ddea43ad52ae179e29e2ef6b2b300b65c23b23bad359d739332",
+  "catalogDigest": "a46f30b85a953c6d71b4df372c4c68c46942a53bd270791bb907f209ed59c8b5",
   "count": 152,
   "reasonCounts": {
     "externalAuth": 3,
@@ -2564,8 +2564,8 @@
       "titleZh": "选择 ACP 会话模型和配置项，设置委派任务使用的模型",
       "titleEn": "Choose ACP session options and models for delegated tasks",
       "reasonCode": "unstructuredInteraction",
-      "reasonZh": "可选模型和配置项取决于当前智能体。打开设置后，可以查看智能体提供的选项并确认默认模型。",
-      "reasonEn": "Available models and options depend on the selected agent. Open Settings to review its choices and confirm the default model.",
+      "reasonZh": "“选择 ACP 会话模型和配置项，设置委派任务使用的模型”需要先读取目标设备上智能体当前提供的选项。打开设置后，可以查看模型列表并确认该智能体的默认委派模型。",
+      "reasonEn": "“Choose ACP session options and models for delegated tasks” requires the current options from the agent on the selected device. Open Settings to review the list and confirm that agent’s default model for delegation.",
       "presentationTarget": {
         "kind": "settings",
         "pageId": "tools.acp"

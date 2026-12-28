@@ -17,7 +17,18 @@ use openbitfun_core::util::errors::{OpenBitFunError, OpenBitFunResult};
 use serde_json::Value;
 
 use super::config::AcpClientConfig;
-use super::manager::AcpClientService;
+use super::manager::{before_direct_deadline, AcpClientService};
+
+fn direct_tool_deadline(seconds: Option<u64>) -> OpenBitFunResult<Option<tokio::time::Instant>> {
+    seconds
+        .filter(|seconds| *seconds > 0)
+        .map(|seconds| {
+            tokio::time::Instant::now()
+                .checked_add(std::time::Duration::from_secs(seconds))
+                .ok_or_else(|| OpenBitFunError::validation("ACP timeout_seconds is too large"))
+        })
+        .transpose()
+}
 
 pub(super) struct AcpAgentTool {
     delegates: bool,
@@ -222,11 +233,15 @@ impl Tool for AcpAgentTool {
         } else {
             // Delegated children already hold a scheduler permit. Direct
             // clients (including auto-approved ones) share that same budget.
+            // Start the clock before queuing, preserving sub-second remainders.
+            let deadline = direct_tool_deadline(timeout_seconds)?;
             let _permit = match get_global_coordinator() {
                 Some(coordinator) => Some(
-                    coordinator
-                        .acquire_direct_external_slot(context, self.name(), timeout_seconds)
-                        .await?,
+                    before_direct_deadline(
+                        deadline,
+                        coordinator.acquire_direct_external_slot(context, self.name(), None),
+                    )
+                    .await?,
                 ),
                 None => None,
             };
@@ -242,7 +257,7 @@ impl Tool for AcpAgentTool {
                     prompt,
                     workspace_path,
                     openbitfun_session_id,
-                    timeout_seconds,
+                    deadline,
                     model_id,
                 ) => result?,
                 _ = wait_cancelled => {
@@ -344,6 +359,37 @@ mod tests {
 
     use super::*;
     use crate::client::config::AcpClientPermissionMode;
+
+    #[tokio::test(start_paused = true)]
+    async fn direct_tool_time_spent_queued_counts_toward_setup() {
+        use tokio::time::{advance, Duration, Instant};
+
+        let deadline = direct_tool_deadline(Some(1)).unwrap();
+        let slots = tokio::sync::Semaphore::new(0);
+        let permit = before_direct_deadline(deadline, async { Ok(slots.acquire().await.unwrap()) });
+        tokio::pin!(permit);
+        let release = async {
+            advance(Duration::from_millis(900)).await;
+            slots.add_permits(1);
+        };
+        let (permit, ()) = tokio::join!(permit, release);
+        let _permit = permit.unwrap();
+        let setup = before_direct_deadline(deadline, async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            Ok(())
+        });
+        assert!(matches!(setup.await, Err(OpenBitFunError::Timeout(_))));
+        assert!(Instant::now() < deadline.unwrap() + Duration::from_millis(100));
+        let expired = before_direct_deadline(deadline, async { Ok(()) }).await;
+        assert!(matches!(expired, Err(OpenBitFunError::Timeout(_))));
+    }
+
+    #[test]
+    fn direct_tool_timeout_preserves_unbounded_calls_and_rejects_overflow() {
+        assert_eq!(direct_tool_deadline(None).unwrap(), None);
+        assert_eq!(direct_tool_deadline(Some(0)).unwrap(), None);
+        assert!(direct_tool_deadline(Some(u64::MAX)).is_err());
+    }
 
     #[test]
     fn acp_agent_tool_name_preserves_current_prompt_visible_shape() {

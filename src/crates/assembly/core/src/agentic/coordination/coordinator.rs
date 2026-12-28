@@ -13959,14 +13959,16 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
     }
 
     /// Preserve the settled turn for scheduling before reporting the task result.
-    pub(super) async fn execute_prepared_hidden_subagent(
-        &self,
+    /// Keep the cold-start future behind one allocation. Forwarding it through
+    /// multiple async callers otherwise exhausts the stack in ACP delegation
+    /// while loading the child session's project configuration.
+    pub(super) fn execute_prepared_hidden_subagent<'a>(
+        &'a self,
         request: HiddenSubagentExecutionRequest,
-        cancel_token: Option<&CancellationToken>,
+        cancel_token: Option<&'a CancellationToken>,
         timeout_seconds: Option<u64>,
-    ) -> OpenBitFunResult<SettledSubagentTurn> {
-        self.run_hidden_subagent(request, cancel_token, timeout_seconds, None)
-            .await
+    ) -> futures::future::BoxFuture<'a, OpenBitFunResult<SettledSubagentTurn>> {
+        Box::pin(self.run_hidden_subagent(request, cancel_token, timeout_seconds, None))
     }
 
     async fn await_hidden_subagent_receiver(

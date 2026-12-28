@@ -261,6 +261,42 @@ test("delegation models are fetched on demand and saved only on the configured a
   expect(backend.acpSaves).toEqual([]);
 });
 
+test("ineligible ACP clients only offer clearing a saved delegation model without probing", async () => {
+  const backend = createBackend({ acpProbes: [] });
+  let selected: string | null = "provider/model-unavailable";
+  const writes: unknown[] = [];
+  let reads = 0;
+  Object.assign(backend.handlers, wrapInvoke(backend, {
+    get_acp_clients: () => [
+      { id: "main", name: "Main only", enabled: true, supportsModelSelection: false,
+        canClearDefaultModel: selected !== null, subagent: { enabled: false, defaultModelId: selected } },
+      { id: "disabled", name: "Disabled client", enabled: false, supportsModelSelection: false },
+      { id: "empty", name: "Missing command", enabled: true, command: "", supportsModelSelection: false },
+      { id: "legacy", name: "Older host", enabled: true, subagent: { defaultModelId: "old" } },
+    ],
+    get_acp_delegation_models: () => { ++reads; return null; },
+    set_acp_client_default_model: request => { writes.push(request); selected = null; return null; },
+  }));
+  const host = fleetAcpHost(backend, []);
+  const app = await open("./fixtures/settingsApp.tsx", { ...DESKTOP, width: 375, host: { handlers: host.handlers } });
+  await app.press("settings-compact-page-external-agents");
+  const picker = "id:acp-default-model-main";
+  await app.waitFor(picker);
+  for (const id of ["disabled", "empty", "legacy"]) {
+    expect(app.shows("id:acp-default-model-" + id)).toBe(false);
+  }
+  const control = app.layout(picker)!;
+  expect(control.x + control.width).toBeLessThanOrEqual(375);
+  await app.press(picker);
+  await app.waitFor(picker + "-inherit");
+  expect(app.shows(picker + "-retry")).toBe(false);
+  await app.press(picker + "-inherit");
+  await app.waitUntil(() => !app.shows(picker));
+  expect(reads).toBe(0);
+  expect(writes).toEqual([{ clientId: "main", modelId: null }]);
+  expect(app.shows("id:acp-permission-main")).toBe(true);
+});
+
 test("compact ACP settings can retry discovery and clear a stale model even if the agent is offline", async () => {
   const backend = createBackend({ acpProbes: [] });
   const invoke = backend.handlers["openbitfun.invoke"]!;
