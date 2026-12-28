@@ -60,7 +60,9 @@ impl Binding {
 
 impl AcpClientConnection {
     pub(super) fn supports_delegation(&self, http: bool) -> bool {
-        http && !self.remote && !self.config.readonly
+        http && matches!(&self.launch, StartClientConfig::Configured {
+            remote_connection_id: None, config
+        } if !config.readonly)
     }
 }
 
@@ -164,7 +166,7 @@ pub(super) async fn activate(
     let (Some(binding), Some(origin)) = (&session.delegation, origin) else {
         return Ok(None);
     };
-    if origin.depth >= 2 || resolved.client.remote {
+    if origin.depth >= 2 || resolved.client.launch.is_remote() {
         return Ok(None);
     }
     let configs = service.load_configs().await?;

@@ -16,7 +16,7 @@ mod server;
 
 pub use agent_client_protocol as protocol;
 #[cfg(feature = "client")]
-pub use client::AcpClientService;
+pub use client::{AcpClientService, FleetAcpDevice, FleetAcpPeers};
 #[cfg(feature = "server")]
 pub use runtime::OpenBitFunAcpRuntime;
 #[cfg(feature = "server")]

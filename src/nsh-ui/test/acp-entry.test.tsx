@@ -5,6 +5,15 @@ import { createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSessi
 const DESKTOP = { width: 1280, height: 820, platform: "macos" as const };
 const APP = "../App.tsx";
 
+const FLEET_ACP = {
+  id: "acp:fleet:worker/claude-code",
+  name: "Claude Code · Studio",
+  clientId: "fleet:worker/claude-code",
+  runtimeKind: "acp",
+  availability: "ready",
+  statusHint: "fleet_acp",
+};
+
 const ACP_MODES = [
   { id: "Standard", name: "Standard", description: "Balanced built-in mode" },
   { id: "Ultimate", name: "Ultimate", description: "Deep multi-step execution" },
@@ -164,6 +173,65 @@ test("grouped AgentPicker selects an external ACP agent lazily and switches mode
   expect(configSetCalls).toHaveLength(1);
   expect(configSetCalls[0]?.configId).toBe("mode");
   expect(configSetCalls[0]?.value).toMatchObject({ value: "plan" });
+});
+
+function fleetAcpHost(backend: Backend, sessions: Record<string, unknown>[]) {
+  return fleetObpHost(backend, {
+    fleet: { protocol: 1, cursorState: {}, deviceId: "entry" },
+    navigator: { revision: 1, full: true, removedDeviceIds: [], devices: [
+      fleetDeviceRow("entry", "Controller", [], { isClientDevice: true }),
+      fleetDeviceRow("owner", "Developer host", [{
+        workspaceId: "workspace-1", name: "Project", rootPath: "/home/dev/project", sessions,
+      }]),
+      fleetDeviceRow("worker", "Studio", []),
+    ] },
+  });
+}
+
+test("the owner refreshes its ACP choices and receives the full peer identity for binding and model settings", async () => {
+  const agentModes: Record<string, unknown>[] = [...ACP_MODES];
+  const backend = createBackend({
+    agentModes,
+    sessions: [{ sessionId: "blank", workspaceId: "workspace-1", sessionName: "New session",
+      agentType: "Standard", messageCount: 0, lastActiveAt: Date.now() }],
+  });
+  const options = { currentModelId: "basic", availableModels: [{ id: "pro", name: "Pro" }], configOptions: [] };
+  Object.assign(backend.handlers, wrapInvoke(backend, {
+    get_acp_session_options: () => options,
+    set_acp_session_model: () => ({ ...options, currentModelId: "pro" }),
+  }));
+  const host = fleetAcpHost(backend, [
+    { ...fleetSessionRow("owner", "workspace-1", "blank", "New session"), messageCount: 0 },
+  ]);
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, platform: "web", host: { handlers: host.handlers } });
+  await app.press("id:sidebar-session-blank");
+  await app.waitUntil(() => host.fleetCalls.some(call => call.command === "get_session_mode_catalog"
+    && (call.args.request as { sessionId?: string }).sessionId === "blank"));
+  agentModes.push(FLEET_ACP);
+  await app.press("agent-picker");
+  await app.hover("label:agent-submenu-external");
+  await app.waitFor("label:agent-option-" + FLEET_ACP.id + " >> text:" + FLEET_ACP.name);
+  expect(app.shows("label:agent-option-acp:claude-code")).toBe(true);
+  const hint = "text:Remote agents run tools in a separate folder on the named device. They can’t work directly in this workspace.";
+  expect(app.shows(hint)).toBe(true);
+  await app.press("label:agent-option-" + FLEET_ACP.id);
+  await app.waitFor("label:agent-picker >> text:" + FLEET_ACP.name);
+  expect(backend.sessionModeWrites).toEqual([{ sessionId: "blank", workspaceId: "workspace-1", modeId: FLEET_ACP.id }]);
+  await app.press("bot-capsule-trigger");
+  await app.waitFor("label:acp-model-option-pro");
+  expect(app.shows("id:acp-options-popover >> " + hint)).toBe(true);
+  await app.press("acp-model-option-pro");
+  await app.waitUntil(() => host.fleetCalls.some(call => call.command === "set_acp_session_model"));
+  const calls = host.fleetCalls.filter(call => call.command === "get_acp_session_options" || call.command === "set_acp_session_model");
+  expect(calls.some(call => call.command === "get_acp_session_options")).toBe(true);
+  for (const call of calls) {
+    expect(call).toMatchObject({ target: "owner", args: {
+      request: { sessionId: "blank", workspaceId: "workspace-1", clientId: FLEET_ACP.clientId,
+        ...(call.command === "get_acp_session_options" ? { observeOnly: true } : { modelId: "pro" }) },
+    } });
+  }
+  expect(host.fleetCalls.find(call => call.command === "update_session_mode")?.target).toBe("owner");
+  expect(host.pageHostCalls).toHaveLength(0);
 });
 
 test("historical ACP session shows sidebar badge, degraded resume banner, and ACP slash commands without spawning", async () => {
@@ -430,11 +498,12 @@ test("compact agent picker drills down into external agents submenu and backs ou
 function handoffHost(supported = true) {
   const seen: Record<string, unknown>[] = [];
   const submitted: Record<string, unknown>[] = [];
+  const agentModes: Record<string, unknown>[] = [...ACP_MODES,
+    { id: "acp:agy", name: "Antigravity CLI", runtimeKind: "acp", clientId: "agy", availability: "ready" },
+    { id: "acp:codex", name: "Codex", runtimeKind: "acp", clientId: "codex", availability: "ready" },
+  ];
   const backend = createBackend({
-    agentModes: [...ACP_MODES,
-      { id: "acp:agy", name: "Antigravity CLI", runtimeKind: "acp", clientId: "agy", availability: "ready" },
-      { id: "acp:codex", name: "Codex", runtimeKind: "acp", clientId: "codex", availability: "ready" },
-    ] as never,
+    agentModes,
     sessions: [
       { sessionId: "acp-work", sessionName: "Build a menu", workspaceId: "workspace-1",
         agentType: "acp:claude-code", messageCount: 4, lastActiveAt: Date.now() },
@@ -462,7 +531,7 @@ function handoffHost(supported = true) {
       return { outcome: "started", turnId: req.turnId };
     },
   });
-  return { backend, handlers, seen, submitted };
+  return { backend, handlers, seen, submitted, agentModes };
 }
 
 async function pickRecipient(app: Awaited<ReturnType<typeof open>>, clientId: string) {
@@ -635,6 +704,37 @@ test("handoff in the right split pane leaves the left composer intact", async ()
   expect(submitted[0]?.agentType).toBe("acp:agy");
   expect(app.value("composer")).toBe("Stay here");
   expect(app.shows("label:agent-picker >> text:Claude Code")).toBe(true);
+});
+
+test("the split pane refreshes its own ACP recipients and hands off to a peer with the same local client id", async () => {
+  const { backend, handlers, submitted, seen, agentModes } = handoffHost();
+  Object.assign(backend.handlers, handlers);
+  const host = fleetAcpHost(backend, [
+    { ...fleetSessionRow("owner", "workspace-1", "acp-work", "Build a menu"), agentType: "acp:claude-code" },
+    { ...fleetSessionRow("owner", "workspace-1", "other", "Another task"), agentType: "acp:claude-code" },
+  ]);
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, width: 1500, platform: "web", host: { handlers: host.handlers } });
+  await app.press("id:sidebar-session-acp-work");
+  await app.waitFor("Model for claude-code");
+  await app.press("id:session-split-toggle");
+  await app.waitFor("label:secondary-agent-picker");
+  await app.waitUntil(() => host.fleetCalls.some(call => call.command === "get_session_mode_catalog"
+    && (call.args.request as { sessionId?: string }).sessionId === "other"));
+  agentModes.push(FLEET_ACP);
+  await app.press("secondary-agent-picker");
+  await app.waitFor("text:Next message");
+  await app.press("label:agent-option-" + FLEET_ACP.id);
+  await app.waitFor("text:Claude Code → " + FLEET_ACP.name);
+  await app.waitFor("label:secondary-agent-picker >> text:" + FLEET_ACP.name);
+  expect(app.shows("label:agent-picker >> text:Claude Code")).toBe(true);
+  expect(seen.some(req => req.clientId === FLEET_ACP.clientId && req.handoffFromClientId === "claude-code")).toBe(true);
+  await app.type("secondary-composer", "Plan the change");
+  await app.submit("secondary-composer");
+  await app.waitUntil(() => submitted.length > 0);
+  expect(submitted[0]).toMatchObject({ sessionId: "other", agentType: FLEET_ACP.id,
+    userMessageMetadata: { acpHandoff: { fromClientId: "claude-code", toClientId: FLEET_ACP.clientId } } });
+  expect(host.fleetCalls.find(call => call.command === "submit_user_message")?.target).toBe("owner");
+  expect(backend.sessionModeWrites).toHaveLength(0);
 });
 
 test("an OBP controller previews and submits to the session owner, including on SSH workspaces", async () => {

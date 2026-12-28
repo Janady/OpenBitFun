@@ -18,14 +18,20 @@ use openbitfun_core::service::{
 async fn binding_requires_local_http_and_active_turn() {
     let bridge = Bridge::default();
     let config: AcpClientConfig = serde_json::from_value(json!({"command":"test"})).unwrap();
-    let mut client = AcpClientConnection::new("a".into(), "a".into(), config);
+    let mut client = AcpClientConnection::new("a".into(), "a".into(), config.clone());
     assert!(!client.supports_delegation(false));
-    client.remote = true;
+    client.launch = StartClientConfig::Configured {
+        remote_connection_id: Some("ssh".into()),
+        config: config.clone(),
+    };
     assert!(!client.supports_delegation(true));
-    client.remote = false;
-    client.config.readonly = true;
+    client.launch = AcpClientConfig {
+        readonly: true,
+        ..config.clone()
+    }
+    .into();
     assert!(!client.supports_delegation(true));
-    client.config.readonly = false;
+    client.launch = config.into();
     assert!(client.supports_delegation(true));
     let binding = bridge.bind().await.unwrap();
     assert!(bridge.sessions.contains_key(&binding.key));

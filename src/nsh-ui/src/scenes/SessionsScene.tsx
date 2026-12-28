@@ -327,6 +327,7 @@ import {
   isAssistantSessionContext,
   isAcpAgentType,
   isSessionAgentLocked,
+  loadAgentModes,
   loadAgentModesForTarget,
   partitionAgentChoices,
   reloadAgentModes,
@@ -8957,10 +8958,33 @@ function agentPickerUsesAlternateCatalog(target: AgentPickerTarget | null): bool
   return wsId !== activeWorkspaceId() || dev !== activeSessionDevice();
 }
 
+function pickerCatalog(target: AgentPickerTarget | null) {
+  const workspaceId = target?.workspaceId?.();
+  if (!target || target.pane === 0 || !workspaceId) return null;
+  return agentCatalogForTarget({ workspaceId, sessionId: target.sessionId(), deviceId: target.deviceId?.() });
+}
+
+function composerAcpChoice(agent: string, sessionId: string | null, deviceId: string, workspaceId?: string | null) {
+  if (!isAcpAgentType(agent)) return undefined;
+  const choices = workspaceId && (sessionId !== activeSessionId() || deviceId !== activeSessionDevice())
+    ? agentCatalogForTarget({ workspaceId, sessionId, deviceId })?.choices
+    : agentChoices();
+  return choices?.find(choice => agentIdsMatch(choice.id, agent));
+}
+
+function isFleetAcpChoice(choice?: AgentChoice): boolean {
+  return choice?.statusHint === "fleet_acp";
+}
+
 function openAgentPickerFor(target: AgentPickerTarget): void {
   agentPickerTarget.set(target);
   closePickers("agent");
-  if (target.pane !== 0) {
+  // A peer can come online or change its agents while this session stays open.
+  // Refresh the owner's catalog without blocking the picker or connecting an ACP.
+  if (target.pane === 0) {
+    const wsId = activeWorkspaceId();
+    if (fleetActive() && wsId) void loadAgentModes(wsId);
+  } else {
     const wsId = target.workspaceId?.();
     if (wsId) {
       void loadAgentModesForTarget({
@@ -8968,7 +8992,7 @@ function openAgentPickerFor(target: AgentPickerTarget): void {
         workspacePath: agentPickerTargetWorkspacePath(target),
         sessionId: target.sessionId(),
         deviceId: target.deviceId?.() || undefined,
-      });
+      }, { force: fleetActive() });
     }
   }
   agentPickerOpen.set(true);
@@ -8996,6 +9020,9 @@ function AgentPickerTrigger(props: {
   const locked = props.locked ?? (() => false);
   const modeType = () => props.pane === "btw" ? agentTypeOf(sessionId(), props.deviceId?.())
     : composerAgentType(sessionId(), props.deviceId?.());
+  const choice = computed(() =>
+    composerAcpChoice(modeType(), sessionId(), props.deviceId?.() ?? activeSessionDevice(), props.workspaceId?.()));
+  const modeLabel = () => agentLabel(modeType(), choice()?.label);
   const label = props.accessibilityLabel ?? "agent-picker";
   const openHere = () => agentPickerOpen() && (agentPickerTarget()?.pane ?? 0) === props.pane;
   return (
@@ -9003,6 +9030,7 @@ function AgentPickerTrigger(props: {
       ref={bindTrigger}
       role="button"
       accessibilityLabel={label}
+      tooltip={isFleetAcpChoice(choice()) ? <TooltipBubble text={modeLabel()} /> : undefined}
       onMouseEnter={() => props.onHoverChange?.(true)}
       onMouseLeave={() => props.onHoverChange?.(false)}
       onPress={() => {
@@ -9059,10 +9087,10 @@ function AgentPickerTrigger(props: {
           lineHeight: textLineHeight(13, 1.3),
           fontWeight: "400",
           numberOfLines: 1,
-          textOverflow: "ellipsis",
+          textOverflow: isFleetAcpChoice(choice()) ? "ellipsis-middle" : "ellipsis",
         }}
       >
-        {agentLabel(modeType())}
+        {modeLabel()}
       </Text>
     </View>
   );
@@ -9351,9 +9379,10 @@ function ModelPickerTrigger(props: {
     if (acpAgent) {
       const sid = props.sessionId ? props.sessionId() : activeSessionId();
       const dev = props.deviceId ? props.deviceId() : activeSessionDevice();
+      const choice = composerAcpChoice(acpAgent, sid, dev, props.workspaceId?.());
       return acpModelLabelForSession(
         sid,
-        tr("sessions.acpManagedModel", { name: agentLabel(acpAgent) }),
+        tr("sessions.acpManagedModel", { name: agentLabel(acpAgent, choice?.label) }),
         dev,
       );
     }
@@ -10216,10 +10245,11 @@ function AgentRow(props: {
   const needsSetup = () =>
     props.choice.availability === "needs_setup" || props.choice.availability === "unavailable";
   const running = () => !needsSetup() && props.choice.statusHint === "running";
-  const detail = () =>
-    needsSetup() && props.choice.statusHint
-      ? props.choice.statusHint
-      : agentDescription(props.choice).trim();
+  const detail = () => {
+    if (isFleetAcpChoice(props.choice)) return label() + "\n" + tr("sessions.fleetAcpWorkspaceHint");
+    if (needsSetup() && props.choice.statusHint) return props.choice.statusHint;
+    return agentDescription(props.choice).trim();
+  };
   const rowDisabled = () =>
     props.locked() || (!props.onHandoff && !current() && !needsSetup() && props.choice.switchable === false);
   const rowDimmed = () => rowDisabled() && !current();
@@ -10255,6 +10285,7 @@ function AgentRow(props: {
       <ListRowContent
         leading={<Icon name={agentModeIcon(props.choice.id)} size={POPOVER_ICON_SIZE} color={palette().textMuted} />}
         title={label()}
+        titleOverflow={isFleetAcpChoice(props.choice) ? "ellipsis-middle" : "ellipsis"}
         titleWeight={current() ? selectedRowFontWeight() : "400"}
         trailing={
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 0 }}>
@@ -10347,6 +10378,11 @@ function AgentSubmenuContent(props: {
   const tooltipSide = (): Placement => (props.tooltipPlacement?.() === "left" ? "left" : "right");
   return (
     <View style={{ gap: POPOVER_ROW_GAP }}>
+      <If when={isExternal() && choices().some(isFleetAcpChoice)}>
+        <Text style={{ ...textStyle("caption", { color: palette().textSecondary }), paddingHorizontal: POPOVER_ROW_PADDING_X, paddingVertical: space.xs }}>
+          {tr("sessions.fleetAcpWorkspaceHint")}
+        </Text>
+      </If>
       <If when={hasChoices()}>
         <Scroll wheelLineHeight={desktopWheelLineHeight()} smoothWheel style={{ maxHeight: 320, minHeight: 0 }} scrollbar={true}>
           <View
@@ -10493,7 +10529,7 @@ function AcpHandoffPicker(props: { target: AgentPickerTarget; placement: Placeme
   const status = signal<"loading" | "ready" | "unsupported" | "failed">("loading");
   const motion = usePopoverMotion(() => props.placement, "start", () => closePickers());
   const choices = computed(() => partitionAgentChoices(
-    agentPickerUsesAlternateCatalog(target) ? secondaryAgentChoices() : agentChoices(),
+    pickerCatalog(target)?.choices ?? (agentPickerUsesAlternateCatalog(target) ? secondaryAgentChoices() : agentChoices()),
   ).external);
   const busy = () => target.pane !== "btw" && messagePaneHasWork(target.pane);
   const changed = () => !workspaceId || target.sessionId() !== sessionId || target.workspaceId?.() !== workspaceId
@@ -10584,17 +10620,7 @@ function AgentPickerSurface(props: { placement: Placement }) {
 
 
   const target = () => agentPickerTarget();
-  const targetCatalog = () => {
-    const currentTarget = target();
-    if (!currentTarget || currentTarget.pane === 0) return null;
-    const wsId = currentTarget.workspaceId?.();
-    if (!wsId) return null;
-    return agentCatalogForTarget({
-      workspaceId: wsId,
-      sessionId: currentTarget.sessionId(),
-      deviceId: currentTarget.deviceId?.(),
-    });
-  };
+  const targetCatalog = () => pickerCatalog(target());
   const useAlternateCatalog = () => agentPickerUsesAlternateCatalog(target());
   const activeChoices = () => {
     const cat = targetCatalog();
@@ -11132,7 +11158,9 @@ function AcpOptionsSurface(props: {
   onDismiss: () => void;
 }) {
   const motion = usePopoverMotion(() => props.placement, "start", props.onDismiss);
-  const name = () => agentLabel(props.agentType);
+  const choice = computed(() =>
+    composerAcpChoice(props.agentType, props.sessionId, props.deviceId, props.workspaceId));
+  const name = () => agentLabel(props.agentType, choice()?.label);
   const options = () => acpOptionsForSession(props.sessionId, props.deviceId);
   const extraOptions = () => acpExtraConfigOptions(options());
   const mutation = () => acpOptionMutation(props.sessionId, props.deviceId, props.agentType);
@@ -11159,6 +11187,11 @@ function AcpOptionsSurface(props: {
         <Text style={{ ...textStyle("label", { color: palette().text }), fontWeight: uiFontWeight("500") }}>
           {tr("sessions.acpOptionsTitle", { name: name() })}
         </Text>
+        <If when={isFleetAcpChoice(choice())}>
+          <Text style={textStyle("caption", { color: palette().textSecondary })}>
+            {tr("sessions.fleetAcpWorkspaceHint")}
+          </Text>
+        </If>
       </View>
       <If when={mutation()?.error}>
         {err => <FloatingNotice tone="danger" message={localizeHostError(err())} />}

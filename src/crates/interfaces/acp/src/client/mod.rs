@@ -28,8 +28,9 @@ pub use execution::{
 pub use handoff_context::AcpHandoffExcerpt;
 pub use manager::{
     AcpClientPermissionResponse, AcpClientService, AcpSessionConfigValue,
-    CreateAcpFlowSessionRecordResponse, SetAcpSessionConfigOptionRequest,
-    SetAcpSessionModelRequest, SubmitAcpPermissionResponseRequest,
+    CreateAcpFlowSessionRecordResponse, FleetAcpDevice, FleetAcpPeers,
+    SetAcpSessionConfigOptionRequest, SetAcpSessionModelRequest,
+    SubmitAcpPermissionResponseRequest,
 };
 pub use session_options::{
     AcpAvailableCommand, AcpPlanEntry, AcpSessionConfigKind, AcpSessionConfigOption,

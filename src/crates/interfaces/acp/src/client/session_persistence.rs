@@ -58,7 +58,14 @@ impl AcpSessionPersistence {
         client_id: &str,
         session_name: Option<String>,
     ) -> OpenBitFunResult<CreateAcpFlowSessionRecordResponse> {
-        let session_id = format!("acp_{}_{}", client_id, uuid::Uuid::new_v4());
+        // The identity belongs in metadata. A device-qualified client id
+        // contains ':' and '/', neither of which belongs in a session filename.
+        let key = if client_id.contains([':', '/', '\\']) {
+            "agent"
+        } else {
+            client_id
+        };
+        let session_id = format!("acp_{}_{}", key, uuid::Uuid::new_v4());
         let agent_type = format!("acp:{}", client_id);
         let session_name = session_name
             .filter(|value| !value.trim().is_empty())

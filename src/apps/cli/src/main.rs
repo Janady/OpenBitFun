@@ -180,6 +180,7 @@ pub(crate) fn ensure_cli_acp_service(
         }
     };
 
+    service.set_fleet_peers(Arc::new(crate::fleet_host::CliAcpPeers));
     if ACP_CLIENT_SERVICE.set(service.clone()).is_err() {
         return get_acp_client_service();
     }

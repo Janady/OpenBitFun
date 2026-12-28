@@ -354,6 +354,15 @@ any of them can be the entry, there is no home device, and the user never picks 
   which is offline"; a stored reference this host cannot resolve fails the turn instead of running the
   primary model. Publishing the catalog is the negotiation: a device with a catalog runs a build whose relay
   admits other devices.
+- **External ACP agents across devices.** For a local project, the session host includes agents from online
+  desktop and CLI peers advertising `fleet_acp_v1` in `get_session_mode_catalog`. The private `fleet_acp`
+  verb accepts only account-device connections. Catalog replies contain client IDs and names. A selection
+  binds `acp:fleet:<deviceId>/<clientId>` to the session or its next ACP handoff. The session host owns
+  the transcript, model selection, cancellation and permission mailbox. The peer launches its configured
+  agent with its own credentials and a persistent, separate working directory for that session. This
+  directory provides neither a sandbox nor a copy of the project. SSH sessions retain their SSH agent
+  catalog. Sequenced writes and cursor reads allow a lost response to be retried without resending the
+  prompt to the agent. A closed or expired link stops the agent and never selects a local substitute.
 - **Events: per-origin cursors** (`fleet/mux.rs`). A client that sends `fleet: {protocol: 1, cursor: {[deviceId]:
   {instanceId, seq}}}` on its hello gets one stream of frames `{seq, event, payload, origin, originInstance}`,
   where `seq` is the origin's own and the payload is unchanged. Order holds within an origin only. The entry keeps

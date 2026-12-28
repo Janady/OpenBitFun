@@ -5622,6 +5622,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "sessions.agentGroupExternal": "外部智能体",
   "sessions.agentNeedsSetup": "去配置",
   "sessions.agentRunning": "运行中",
+  "sessions.fleetAcpWorkspaceHint": "远端代理在标注设备的独立目录中运行工具，无法直接操作当前工作区。",
   "sessions.agentManageExternal": "管理外部智能体…",
   "sessions.handoffWorkspace": "请从原工作区重新打开此会话，再发送消息。",
   "sessions.handoffRestore": "请先用 {{name}} 恢复未完成的会话，再切换智能体。",

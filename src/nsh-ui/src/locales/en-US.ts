@@ -5623,6 +5623,7 @@ export const enUSMessages = {
   "sessions.agentGroupExternal": "External agents",
   "sessions.agentNeedsSetup": "Set up",
   "sessions.agentRunning": "Running",
+  "sessions.fleetAcpWorkspaceHint": "Remote agents run tools in a separate folder on the named device. They can’t work directly in this workspace.",
   "sessions.agentManageExternal": "Manage external agents…",
   "sessions.handoffWorkspace": "Reopen this conversation from its original workspace before sending.",
   "sessions.handoffRestore": "Resume the unfinished conversation with {{name}} before switching agents.",

@@ -5622,6 +5622,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "sessions.agentGroupExternal": "外部智能體",
   "sessions.agentNeedsSetup": "去設定",
   "sessions.agentRunning": "執行中",
+  "sessions.fleetAcpWorkspaceHint": "遠端代理會在標示裝置的獨立資料夾中執行工具，無法直接操作目前的工作區。",
   "sessions.agentManageExternal": "管理外部智能體…",
   "sessions.handoffWorkspace": "請從原工作區重新開啟此對話，再傳送訊息。",
   "sessions.handoffRestore": "請先用 {{name}} 恢復未完成的對話，再切換智慧體。",
