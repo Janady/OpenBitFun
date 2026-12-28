@@ -315,7 +315,6 @@ function routineMenuItems(job: CronJobRecord, workspace?: CronWorkspaceRef): Dro
       icon: "trash",
       danger: true,
       confirmDelete: true,
-      confirmMessage: tr("routines.deleteConfirm", { name: job.name }),
       confirmLabel: tr("routines.deleteRoutine"),
       confirmAccessibilityLabel: `routine-delete-confirm-${job.id}`,
       accessibilityLabel: `routine-delete-${job.id}`,

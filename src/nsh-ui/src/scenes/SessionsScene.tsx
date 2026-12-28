@@ -658,7 +658,7 @@ import {
 } from "../btwStore";
 import { AcpHandoffPreview } from "../ui/AcpHandoffPreview";
 import { ChoiceCheckbox } from "../ui/ChoiceIndicator";
-import { deleteSessionTarget, renameSessionTarget, sessionDeleteConfirmation, sessionMenuItems, setSessionArchived, type SessionActionTarget } from "../ui/sessionActions";
+import { deleteSessionTarget, renameSessionTarget, sessionDeleteLabel, sessionMenuItems, setSessionArchived, type SessionActionTarget } from "../ui/sessionActions";
 import { ReviewLauncherDialog } from "../ui/ReviewLauncher";
 import { ReviewProgress } from "../ui/ReviewProgress";
 import { computerWindowLabel } from "../computerUsePresentation";
@@ -14203,14 +14203,15 @@ function createRegularSessionPaneModel(slot: RegularSessionSlot): SessionPaneMod
         items.push(index === 0 && !hasTurns ? { ...item, separator: true } : item);
       });
 
+      const deleteLabel = sessionDeleteLabel(target);
       items.push({
         id: slot.ids.deleteMenuItemId,
         icon: "trash",
-        label: tr(followed() ? "sessions.externalHistoryRemove" : "common.delete"),
+        label: deleteLabel,
         danger: true,
         separator: true,
         confirmDelete: true,
-        ...sessionDeleteConfirmation(target),
+        confirmLabel: deleteLabel,
         accessibilityLabel: slot.ids.deleteTriggerLabel,
         cancelAccessibilityLabel: slot.ids.deleteCancelLabel,
         confirmAccessibilityLabel: slot.ids.deleteConfirmLabel,

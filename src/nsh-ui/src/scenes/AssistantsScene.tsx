@@ -25,7 +25,6 @@ import {
   avatarCustomInput,
   avatarPickerOpen,
   beginAssistantNameEdit,
-  cancelAssistantConfirm,
   cancelAssistantNameEdit,
   cancelAssistantSetup,
   cancelPersonaReset,
@@ -34,11 +33,11 @@ import {
   chooseAvatarPreset,
   closeNewAssistantModal,
   commitAssistantNameEdit,
-  confirmingAssistantAction,
+  confirmingAssistantReset,
   confirmingPersonaReset,
   createAssistant,
   editingAssistantName,
-  executeAssistantConfirm,
+  executeAssistantAction,
   galleryAssistants,
   identitySaveError,
   identitySaveStatus,
@@ -61,7 +60,6 @@ import {
   personaReloadToken,
   personaSaving,
   primaryAssistantId,
-  requestAssistantConfirm,
   requestPersonaReset,
   resetSelectedPersonaFiles,
   savePersonaFile,
@@ -271,9 +269,7 @@ function buildAssistantMenuItems(assistant: AssistantWorkspaceView): DropdownMen
       icon: "undo",
       disabled: assistantsBusy(),
       accessibilityLabel: `assistant-reset-${assistant.id}`,
-      onSelect: () => {
-        requestAssistantConfirm(assistant.id, "reset");
-      },
+      onSelect: () => confirmingAssistantReset.set(assistant.id),
     },
     {
       id: "delete",
@@ -281,15 +277,11 @@ function buildAssistantMenuItems(assistant: AssistantWorkspaceView): DropdownMen
       icon: "trash",
       danger: true,
       confirmDelete: true,
-      confirmMessage: tr("assistants.deleteConfirmMessage", { name: assistant.name }),
       confirmLabel: tr("assistants.deleteAssistant"),
       confirmAccessibilityLabel: `assistant-delete-confirm-${assistant.id}`,
       disabled: isPrimary || assistantsBusy(),
       accessibilityLabel: `assistant-delete-${assistant.id}`,
-      onSelect: () => {
-        requestAssistantConfirm(assistant.id, "delete");
-        void executeAssistantConfirm();
-      },
+      onSelect: () => void executeAssistantAction(assistant.id, "delete"),
     },
   ];
 }
@@ -1192,30 +1184,13 @@ function PersonaStudioPane(props: { artwork: ArtworkFlight }) {
                       <FloatingNotice tone="danger" message={localizeHostError(err())} />
                     )}
                   </If>
-                  <If
-                    when={
-                      confirmingAssistantAction()?.id === assistant().id
-                        ? confirmingAssistantAction()
-                        : null
-                    }
-                  >
-                    {confirm => (
-                      <InlineConfirmBar
-                        message={
-                          confirm().kind === "delete"
-                            ? tr("assistants.deleteConfirmMessage", { name: assistant().name })
-                            : tr("assistants.resetConfirmMessage", { name: assistant().name })
-                        }
-                        confirmLabel={
-                          confirm().kind === "delete"
-                            ? tr("common.confirmDelete")
-                            : tr("assistants.confirmReset")
-                        }
-                        danger={confirm().kind === "delete"}
-                        onCancel={cancelAssistantConfirm}
-                        onConfirm={() => void executeAssistantConfirm()}
-                      />
-                    )}
+                  <If when={confirmingAssistantReset() === assistant().id}>
+                    <InlineConfirmBar
+                      message={tr("assistants.resetConfirmMessage", { name: assistant().name })}
+                      confirmLabel={tr("assistants.confirmReset")}
+                      onCancel={() => confirmingAssistantReset.set(null)}
+                      onConfirm={() => void executeAssistantAction(assistant().id, "reset")}
+                    />
                   </If>
                 </View>
               }

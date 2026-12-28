@@ -1194,7 +1194,7 @@ test("git: working copy stage/unstage/discard/AI commit, branches, worktrees, hi
     force: false,
   });
 
-  // Worktrees tab: list, add via ModalDialog, remove via InlineConfirmBar
+  // Worktrees tab: list, add via ModalDialog, remove via InlineDeleteConfirm
   await app.press("Worktrees");
   await app.waitFor("hotfix/login");
   expect(backend.actions()).toContain("git_list_worktrees");
@@ -1212,7 +1212,9 @@ test("git: working copy stage/unstage/discard/AI commit, branches, worktrees, hi
 
   await app.press("label:git-remove-worktree-/repo-wt-hotfix");
   await app.waitFor("label:git-remove-worktree-confirm-/repo-wt-hotfix");
-  expect(app.texts()).toContain("Remove the worktree directory “/repo-wt-hotfix” and its files?");
+  expect(app.texts()).toContain("/repo-wt-hotfix");
+  expect(app.texts()).not.toContain("Remove the worktree directory “/repo-wt-hotfix” and its files?");
+  expect(backend.actions()).not.toContain("git_remove_worktree");
   await app.press("label:git-remove-worktree-confirm-/repo-wt-hotfix");
   expect(backend.calls.find(c => c.action === "git_remove_worktree")?.request).toMatchObject({
     workspaceId: "workspace-1",

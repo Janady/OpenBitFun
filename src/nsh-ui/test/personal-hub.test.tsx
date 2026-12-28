@@ -480,9 +480,11 @@ test("assistants scene supports modal creation, dropdown CRUD, persona studio ed
   await app.press("assistant-actions-asst-1");
   await app.waitFor("assistant-delete-asst-1");
   expect(app.enabled("assistant-delete-asst-1")).toBe(true);
+  const menu = app.layout("role:menu");
   await app.press("assistant-delete-asst-1");
   await app.waitFor("assistant-delete-confirm-asst-1");
-  expect(app.texts().some(text => text.includes("Muse") && text.includes("managed files"))).toBe(true);
+  expect(app.texts().join("\n")).not.toContain("managed files");
+  expect(app.layout("role:menu")).toEqual(menu);
   await app.press("assistant-delete-confirm-asst-1");
   await app.waitFor("Deleted assistant workspace.");
   expect(app.texts().filter(text => text === "Deleted assistant workspace.")).toHaveLength(1);

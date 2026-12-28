@@ -1,5 +1,5 @@
 import type { GlyphArtwork } from "./appearance";
-import { View, type JSX, type StyleProp, type ViewProps, type ViewStyle } from "nsh";
+import { effect, signal, View, type JSX, type StyleProp, type ViewProps, type ViewRef, type ViewStyle } from "nsh";
 import { ContextMenu, Menu as NativeMenu, MenuItem as NativeMenuItem, MenuSeparator as NativeMenuSeparator, Submenu } from "nsh/base";
 import { focusPaint, Glyph, sizeToken, space, TextLabel, textRecipe, token } from "./appearance";
 import { Button } from "./controls";
@@ -82,20 +82,26 @@ export function MenuSeparator(props: { style?: StyleProp<ViewStyle> } = {}) {
 }
 
 export function MenuConfirmItem(props: { label?: string; cancelLabel: string; confirmLabel: string;
+  /** Inactive controls participate in layout without accepting input or taking focus. */
+  active?: boolean;
   cancelAccessibilityLabel?: string; confirmAccessibilityLabel?: string; confirmTestID?: string;
   onCancel: () => void; onConfirm: () => void; compact?: boolean; minHeight?: number }) {
+  const cancelButton = signal<ViewRef | null>(null);
+  effect(() => { if (props.active !== false) cancelButton()?.focus(); });
   const rowHeight = () => props.minHeight ?? (props.compact ? space(12) : menuSize("itemHeight"));
   const buttonHeight = () => props.compact ? space(8) : space(6);
   return <View accessibilityLabel={props.label} style={{ flexDirection: "row", alignItems: "center", minWidth: 0,
     minHeight: rowHeight(), paddingHorizontal: space(1), paddingVertical: 3,
     gap: space(1), borderRadius: menuSize("itemRadius"), borderCurve: "continuous",
     backgroundColor: token("color.status.danger.surface") }}>
-    <Button label={props.cancelLabel} accessibilityLabel={props.cancelAccessibilityLabel} buttonRef={node => node?.focus()}
+    <Button label={props.cancelLabel} accessibilityLabel={props.cancelAccessibilityLabel} buttonRef={cancelButton.set}
+      disabled={props.active === false}
       onPress={props.onCancel} size="xs" pill={false} variant="quiet" labelBehavior="static"
       style={{ flexGrow: 1, flexShrink: 1, width: "auto", minWidth: 0, minHeight: buttonHeight(),
         borderRadius: sizeToken("radius.xs"), paddingHorizontal: space(2) }} />
     <View style={{ width: 1, height: sizeToken("control.icon.sizeSm"), backgroundColor: token("color.border.subtle") }} />
     <Button label={props.confirmLabel} accessibilityLabel={props.confirmAccessibilityLabel} testID={props.confirmTestID} onPress={props.onConfirm}
+      disabled={props.active === false}
       size="xs" pill={false} variant="outline" tone="danger" labelBehavior="static"
       style={{ flexGrow: 1, flexShrink: 1, width: "auto", minWidth: 0, minHeight: buttonHeight(),
         borderRadius: sizeToken("radius.xs"), paddingHorizontal: space(2) }} />

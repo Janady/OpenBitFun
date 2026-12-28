@@ -170,8 +170,6 @@ export interface DropdownMenuItem {
   confirmDelete?: boolean;
   /** Optional label for the in-place confirm button (defaults to the supplied confirmation label). */
   confirmLabel?: string;
-  /** Object and scope of the action, kept visible through confirmation. */
-  confirmMessage?: string;
   /** Optional accessibilityLabel for the in-place confirm button. */
   confirmAccessibilityLabel?: string;
   /** Optional accessibilityLabel for the in-place cancel button. */
@@ -365,7 +363,7 @@ function AnchoredMenuList(props: Pick<DropdownMenuProps, "compactItemHeight" | "
     <MenuList
       ref={node => { menuRef = node; node?.focus(); }}
       focusable={true}
-      accessibilityActiveDescendant={activeDescendant()}
+      accessibilityActiveDescendant={confirmingId() === null ? activeDescendant() : null}
       onKeyDown={typeahead}
       onLayout={props.onSheetHeight ? event => {
         if (event.bounds.size.height > 0) props.onSheetHeight?.(event.bounds.size.height);
@@ -416,14 +414,20 @@ function AnchoredMenuList(props: Pick<DropdownMenuProps, "compactItemHeight" | "
             {item => (
               <View
                 onLayout={props.sheet ? undefined : event => metrics.update(item().id, { wrapY: event.bounds.origin.y })}
-                style={{ gap: menuSize("rowGap") }}
+                style={{ gap: menuSize("rowGap"), display: item().confirmDelete ? "grid" : undefined }}
               >
                 <If when={item().separator}><MenuSeparator /></If>
                 <If when={item().header && item().label}><MenuSection label={item().label} /></If>
                 <If when={!item().header && Boolean(item().label)}>
-                  <If
-                    when={Boolean(item().confirmDelete && confirmingId() === item().id)}
-                    else={
+                  {() => {
+                    const confirming = () => confirmingId() === item().id;
+                    // Both states size the same grid cell. A separator, if present, takes the first row.
+                    const cellStyle = (visible: boolean): ViewStyle | undefined => item().confirmDelete ? {
+                      gridColumn: 1,
+                      gridRow: item().separator ? 2 : 1,
+                      visibility: visible ? undefined : "hidden",
+                    } : undefined;
+                    return <>
                       <MenuItem
                         ref={node => {
                           const id = item().id;
@@ -448,6 +452,7 @@ function AnchoredMenuList(props: Pick<DropdownMenuProps, "compactItemHeight" | "
                         onMouseEnter={props.sheet ? undefined : () => { if (!item().disabled && confirmingId() === null && !props.expandedId) highlight(item().id); }}
                         onPress={() => activate(item())}
                         style={{
+                          ...cellStyle(!confirming()),
                           minHeight: props.compactItemHeight ?? menuSize("itemHeight"),
                           flexDirection: "row",
                           alignItems: "center",
@@ -547,23 +552,21 @@ function AnchoredMenuList(props: Pick<DropdownMenuProps, "compactItemHeight" | "
                           }
                         />
                       </MenuItem>
-                    }
-                  >
-                    <>
-                      <If when={item().confirmMessage}>
-                        {message => <Text style={{ fontSize: 12, color: token("color.content.primary"),
-                          padding: space(2), minWidth: 0 }}>{message()}</Text>}
+                      <If when={item().confirmDelete}>
+                        <View style={{ ...cellStyle(confirming()), justifyContent: "center" }}>
+                          <MenuConfirmItem label={item().id + "-inline-confirm"} compact={Boolean(props.compactItemHeight)}
+                            active={confirming()}
+                            minHeight={props.compactItemHeight}
+                            cancelLabel={props.confirmationLabels.cancel} confirmLabel={item().confirmLabel ?? props.confirmationLabels.confirm}
+                            cancelAccessibilityLabel={item().cancelAccessibilityLabel ?? item().id + "-cancel"}
+                            confirmAccessibilityLabel={item().confirmAccessibilityLabel ?? item().id + "-confirm"}
+                            confirmTestID={item().confirmTestID}
+                            onCancel={() => props.onConfirmingChange(null)}
+                            onConfirm={() => { props.onClose(); item().onSelect?.(); }} />
+                        </View>
                       </If>
-                      <MenuConfirmItem label={item().id + "-inline-confirm"} compact={Boolean(props.compactItemHeight)}
-                        minHeight={props.compactItemHeight}
-                        cancelLabel={props.confirmationLabels.cancel} confirmLabel={item().confirmLabel ?? props.confirmationLabels.confirm}
-                        cancelAccessibilityLabel={item().cancelAccessibilityLabel ?? item().id + "-cancel"}
-                        confirmAccessibilityLabel={item().confirmAccessibilityLabel ?? item().id + "-confirm"}
-                        confirmTestID={item().confirmTestID}
-                        onCancel={() => props.onConfirmingChange(null)}
-                        onConfirm={() => { props.onClose(); item().onSelect?.(); }} />
-                    </>
-                  </If>
+                    </>;
+                  }}
                 </If>
               </View>
             )}

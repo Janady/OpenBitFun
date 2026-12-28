@@ -2580,11 +2580,6 @@ function WorktreesView(props: { compact?: boolean }) {
                         >
                           {wt().path}
                         </Text>
-                        <If when={confirmingRemoveWorktree() === wt().path}>
-                          <Text style={textStyle("caption", { color: palette().text })}>
-                            {tr("git.removeWorktreeConfirm", { path: wt().path })}
-                          </Text>
-                        </If>
                       </View>
                     </View>
 
