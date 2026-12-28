@@ -119,11 +119,11 @@ function PoolMember(props: { id: string; index: number; count: number }) {
   const name = () => model() ? modelOptionLabel(model()!) : props.id;
   const retry = () => ["cooling_down", "needs_attention"].includes(status()?.status ?? "");
   return <View role="row" style={{ gap: space.xs, padding: space.sm, borderRadius: radii.md,
-    borderWidth: 1, borderColor: palette().borderSubtle, backgroundColor: palette().surfaceTertiary }}>
+    borderCurve: "continuous", borderWidth: 1, borderColor: palette().borderSubtle, backgroundColor: palette().surfaceTertiary }}>
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.xs }}>
       <Badge label={formatCount(props.index + 1)} size="xs" />
-      <View ref={anchor.set} style={{ minWidth: 0 }}>
-        <Button label={name()} size="sm" pill variant="secondary" trailingIcon="chevron-down"
+      <View ref={anchor.set} style={{ minWidth: 0, maxWidth: "100%" }}>
+        <Button label={name()} size="sm" variant="secondary" trailingIcon="chevron-down" expanded={open() && !poolBusy()}
           accessibilityLabel={`pool-member-actions-${props.id}`} disabled={poolBusy()} onPress={() => open.set(!open())} />
       </View>
       <Badge label={badge() ? tr(badge()!.label) : status()?.status ?? ""} tone={badge()?.tone} size="xs" />

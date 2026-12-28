@@ -16,11 +16,13 @@ import type { WorkspaceRecord } from "./api";
 import { fleetActive, invokeCommand, invokeRawCommand, listenEvent, pickLocalDirectory } from "./bridge";
 import { fleetDeviceById, refreshFleetNavigator } from "./fleetStore";
 import { localizeHostError, tr } from "./i18n";
+import { pushToast } from "./ui/overlays";
 import { isDeviceOnThisMachine } from "./shared/deviceScope";
 import { isRemoteWorkspace } from "./shared/workspaceUtils";
 import {
   activeScene,
   activeWorkspace,
+  assistantSetupRequest,
   closeWorkspace,
   deviceContext,
   insertWorkspaceRecord,
@@ -312,7 +314,7 @@ export interface OpenHostFileBrowserOptions {
 
 export interface OpenNewWorkspaceOptions {
   deviceId?: string;
-  step?: "choice" | "project";
+  step?: "open" | "project";
   showAssistantChoice?: boolean;
 }
 
@@ -797,7 +799,9 @@ export const portForwardDescription = signal<string>("");
 export const portForwardExposeOnLan = signal<boolean>(false);
 
 // New Workspace Modal state
-export const newWorkspaceStep = signal<"choice" | "project">("choice");
+export type WorkspaceTask = "open" | "project" | "assistant";
+export const newWorkspaceStep = signal<WorkspaceTask>("open");
+export const newWorkspaceAssistantName = signal("");
 export const newWorkspaceShowAssistantChoice = signal<boolean>(true);
 export const newWorkspaceSource = signal<WorkspaceSource>("host");
 export const newWorkspaceName = signal<string>("");
@@ -3077,19 +3081,26 @@ export async function browseFolderForNewWorkspace(): Promise<void> {
   }
 }
 
-export async function createAssistantFromNewWorkspace(): Promise<boolean> {
-  if (newWorkspaceBusy()) return false;
+async function createAssistantFromNewWorkspace(): Promise<boolean> {
+  if (!newWorkspaceShowAssistantChoice()) return false;
   const deviceId = newWorkspaceDeviceId();
   newWorkspaceBusy.set(true);
   newWorkspaceError.set("");
   try {
-    const created = await invokeCommand<WorkspaceRecord>("create_assistant_workspace", {}, deviceRoute(deviceId));
+    const name = newWorkspaceAssistantName().replace(/\s+/g, " ").trim();
+    const created = await invokeCommand<WorkspaceRecord>(
+      "create_assistant_workspace", name ? { name } : {}, deviceRoute(deviceId),
+    );
     await selectOpenedWorkspace(created, deviceId);
     if (fleetActive()) {
       void refreshFleetNavigator();
     }
+    assistantSetupRequest.set({ deviceId, id: created.id });
     navigateScene("assistants");
     newWorkspaceModalOpen.set(false);
+    if (name && created.identity?.name !== name) {
+      pushToast(tr("assistants.store.nameNeedsHostUpdate"), "warning");
+    }
     return true;
   } catch (error) {
     newWorkspaceError.set(errorMessage(error));
@@ -3099,28 +3110,28 @@ export async function createAssistantFromNewWorkspace(): Promise<boolean> {
   }
 }
 
+export function newWorkspaceProjectError(): string {
+  const name = newWorkspaceName().trim();
+  return /[\\/]/.test(name) || name === "." || name === ".." ? tr("ssh.invalidProjectName") : "";
+}
+
 export async function confirmNewWorkspace(): Promise<boolean> {
-  if (newWorkspaceBusy()) return false;
+  if (newWorkspaceBusy() || !newWorkspaceModalOpen() || browserPendingRebind()) return false;
+  const task = newWorkspaceStep();
+  if (task === "assistant") return createAssistantFromNewWorkspace();
   const deviceId = newWorkspaceDeviceId();
   const route = deviceRoute(deviceId);
   const source = newWorkspaceSource();
-  const folders = newWorkspaceFolders();
-  const name = newWorkspaceName().trim();
-
-  const typedLocalPath = source === "host" ? newWorkspaceLocalPathInput().trim() : "";
-  if (folders.length === 0 && !typedLocalPath && !name) {
-    newWorkspaceError.set("Workspace name is required.");
-    return false;
-  }
-  if (folders.length === 0 && !typedLocalPath && (/[\\/]/.test(name) || name === "." || name === "..")) {
-    newWorkspaceError.set("Workspace name must be a single folder name.");
-    return false;
-  }
+  // Keep drafts across tab changes, but never submit a hidden field.
+  const primary = task === "open" ? newWorkspaceFolders()[0] : undefined;
+  const typedLocalPath = task === "open" && source === "host" ? newWorkspaceLocalPathInput().trim() : "";
+  const name = task === "project" ? newWorkspaceName().trim() : "";
+  if (!primary && !typedLocalPath && !name) return false;
+  if (task === "project" && newWorkspaceProjectError()) return false;
 
   newWorkspaceBusy.set(true);
   newWorkspaceError.set("");
   try {
-    const primary = folders[0];
     if (primary?.remote) {
       const opened = await openRemoteWorkspace(primary.remote.connectionId, primary.path, {
         deviceId,
@@ -3157,8 +3168,9 @@ export async function confirmNewWorkspace(): Promise<boolean> {
       // Retain only a folder this form just created for a possible Open retry.
       if (newWorkspaceDeviceId() === deviceId && newWorkspaceSource() === source &&
           newWorkspaceConnectedRemote()?.connectionId === remote.connectionId &&
-          newWorkspaceName().trim() === name && !newWorkspaceFolders().length) {
+          newWorkspaceName().trim() === name) {
         newWorkspaceFolders.set([{ path: projectPath, remote }]);
+        newWorkspaceStep.set("open");
       }
       const opened = await openRemoteWorkspace(remote.connectionId, projectPath, {
         deviceId,
@@ -3172,9 +3184,8 @@ export async function confirmNewWorkspace(): Promise<boolean> {
     }
 
     // Local host empty workspace creation
-    const pendingInput = newWorkspaceLocalPathInput().trim();
-    if (pendingInput) {
-      await openPathWorkspace(pendingInput, deviceId);
+    if (typedLocalPath) {
+      await openPathWorkspace(typedLocalPath, deviceId);
       newWorkspaceModalOpen.set(false);
       navigateScene("sessions");
       return true;
@@ -3194,8 +3205,9 @@ export async function confirmNewWorkspace(): Promise<boolean> {
     // Creation succeeded. Keep the resulting path in the form so a failed
     // open can be retried as Open without issuing a second create request.
     if (newWorkspaceDeviceId() === deviceId && newWorkspaceSource() === source &&
-        newWorkspaceName().trim() === name && !newWorkspaceLocalPathInput().trim()) {
+        newWorkspaceName().trim() === name) {
       newWorkspaceLocalPathInput.set(projectPath);
+      newWorkspaceStep.set("open");
     }
     await openPathWorkspace(projectPath, deviceId);
     newWorkspaceModalOpen.set(false);
@@ -3213,9 +3225,9 @@ export async function confirmNewWorkspace(): Promise<boolean> {
 // ============================================================================
 
 export async function openNewWorkspaceModal(options: OpenNewWorkspaceOptions = {}): Promise<void> {
-  // The project form is the entry; the assistant is a secondary action on its footer.
   newWorkspaceDeviceId.set(options.deviceId ?? deviceContext());
-  newWorkspaceStep.set(options.step ?? "project");
+  newWorkspaceStep.set(options.step ?? "open");
+  newWorkspaceAssistantName.set("");
   newWorkspaceShowAssistantChoice.set(options.showAssistantChoice ?? true);
   newWorkspaceSource.set("host");
   newWorkspaceName.set("");

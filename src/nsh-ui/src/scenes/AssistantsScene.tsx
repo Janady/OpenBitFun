@@ -4,7 +4,7 @@ import type { SessionSummary } from "../api";
 import { revealPath } from "../fileStore";
 import { bindShortcutById } from "../shortcutsStore";
 import { isRemoteWorkspace, resolveWorkspaceMarkdownLink } from "../shared/workspaceUtils";
-import { activeWorkspace, navigateScene } from "../state";
+import { activeWorkspace, assistantSetupRequest, navigateScene } from "../state";
 import {
   ASSISTANT_EMOJI_PRESETS,
   PERSONA_FILES,
@@ -27,6 +27,8 @@ import {
   beginAssistantNameEdit,
   cancelAssistantConfirm,
   cancelAssistantNameEdit,
+  cancelAssistantSetup,
+  cancelPersonaReset,
   chatWithAssistant,
   chooseAvatarEmoji,
   chooseAvatarPreset,
@@ -60,6 +62,7 @@ import {
   personaSaving,
   primaryAssistantId,
   requestAssistantConfirm,
+  requestPersonaReset,
   resetSelectedPersonaFiles,
   savePersonaFile,
   selectPersonaFile,
@@ -259,7 +262,7 @@ function buildAssistantMenuItems(assistant: AssistantWorkspaceView): DropdownMen
       accessibilityLabel: "persona-reset-files",
       onSelect: () => {
         studioTab.set("persona");
-        confirmingPersonaReset.set(true);
+        requestPersonaReset(assistant);
       },
     },
     {
@@ -1121,7 +1124,7 @@ function PersonaStudioPane(props: { artwork: ArtworkFlight }) {
                 <View style={{ flexDirection: "row", alignItems: "center", minWidth: 0, gap: space.sm }}>
                   <AssistantNameEditor assistant={assistant()} />
                   <If when={primaryAssistantId() === assistant().id && !editingAssistantName()}>
-                    <Badge label={tr("common.primary")} size="xs" tone="accent" pill />
+                    <Badge label={tr("common.primary")} size="xs" tone="accent" />
                   </If>
                 </View>
               }
@@ -1332,9 +1335,7 @@ function PersonaStudioPane(props: { artwork: ArtworkFlight }) {
                           <InlineConfirmBar
                             message={tr("assistants.resetFilesConfirmMessage")}
                             confirmLabel={tr("assistants.confirmResetFiles")}
-                            onCancel={() => {
-                              confirmingPersonaReset.set(false);
-                            }}
+                            onCancel={cancelPersonaReset}
                             onConfirm={() => {
                               void resetSelectedPersonaFiles();
                             }}
@@ -1639,17 +1640,25 @@ export function AssistantsScene(props: { embedded?: boolean; artwork: ArtworkFli
   personaSourceMode.set(false);
   personaPreview.set(false);
   const enterRow = createGroupEntrance();
-  let initialMount = true;
-  let lastDevice = untracked(() => deviceContext());
+  let lastDevice: string | undefined;
+  cleanup(cancelAssistantSetup);
   effect(() => {
     // A new device context (the Library's scope chip) reads that device's assistants.
     const device = deviceContext();
-    const force = initialMount || device !== lastDevice;
+    const request = assistantSetupRequest();
+    const refresh = device !== lastDevice;
     lastDevice = device;
-    initialMount = false;
     untracked(() => {
-      studioMenuOpen.set(false);
-      syncAssistantsScope(force);
+      if (request) assistantSetupRequest.set(null);
+      if (refresh || request?.deviceId === device) props.artwork.cancel();
+      if (request?.deviceId === device) {
+        studioMenuOpen.set(false);
+        assistantSearch.set("");
+        void loadAssistants(request.id);
+      } else if (refresh) {
+        studioMenuOpen.set(false);
+        syncAssistantsScope(true);
+      }
     });
   });
 

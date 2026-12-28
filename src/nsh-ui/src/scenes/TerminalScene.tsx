@@ -399,7 +399,7 @@ function NewTerminalButton(props: { disabled: boolean; onCreate: (shellId?: stri
   return (
     <View
       ref={el => anchor.set(el)}
-      style={{ flexDirection: "row", alignItems: "center", borderRadius: radii.md, backgroundColor: palette().panelHover }}
+      style={{ flexDirection: "row", alignItems: "center", borderRadius: radii.md, borderCurve: "continuous", backgroundColor: palette().panelHover }}
     >
       <IconButton
         icon="plus"
@@ -416,6 +416,7 @@ function NewTerminalButton(props: { disabled: boolean; onCreate: (shellId?: stri
         iconSize={13}
         style={{ width: controlHeight.xs }}
         active={open()}
+        expanded={open() && !props.disabled}
         disabled={props.disabled}
         tooltip={tr("terminal.newWithShell")}
         accessibilityLabel={tr("terminal.newWithShell")}
@@ -1373,8 +1374,10 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
                   else sendTerminalInput(data);
                 }}
                 activeStyle={tactileActiveStyle(0.95, { backgroundColor: palette().panelHover })}
+                focusVisibleStyle={{ ...focusRingStyle(), outlineOffset: -1 }}
                 style={{
                   minWidth: 0, minHeight: WORKBENCH_TOUCH_MIN, paddingHorizontal: space.hair,
+                  borderRadius: radii.md, borderCurve: "continuous",
                   justifyContent: "center", cursor: "pointer", userSelect: "none",
                 }}
               >

@@ -422,7 +422,8 @@ function RoutineRow(props: {
             justifyContent: "center",
             gap: space.hair,
             cursor: "pointer",
-            borderRadius: radii.xs,
+            borderRadius: radii.md,
+            borderCurve: "continuous",
             ...pressTransition(),
           }}
           activeStyle={tactileActiveStyle(0.99)}
@@ -515,6 +516,7 @@ function ExpandLink(props: { total: number; expanded: boolean; onToggle: () => v
       <View
         role="button"
         accessibilityLabel={props.accessibilityLabel}
+        accessibilityState={{ expanded: props.expanded }}
         hitSlop={touchSlop(28)}
         onPress={props.onToggle}
         style={{
@@ -523,7 +525,8 @@ function ExpandLink(props: { total: number; expanded: boolean; onToggle: () => v
           paddingHorizontal: space.xs,
           minHeight: compactLayout() ? layout.touchTarget : 28,
           justifyContent: "center",
-          borderRadius: radii.xs,
+          borderRadius: radii.sm,
+          borderCurve: "continuous",
           cursor: "pointer",
           ...pressTransition(),
         }}
@@ -729,7 +732,8 @@ function CalendarGrid() {
                 style={{
                   width: 28,
                   height: 28,
-                  borderRadius: radii.pill,
+                  borderRadius: radii.md,
+                  borderCurve: "continuous",
                   borderWidth: 1,
                   ...paintTransition(),
                   borderColor: cell().isToday && !cell().isSelected ? palette().accentBorder : "transparent",

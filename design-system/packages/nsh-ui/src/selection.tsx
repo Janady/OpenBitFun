@@ -241,7 +241,7 @@ export function StatusPill(props: {
     <View accessibilityLabel={props.accessibilityLabel} accessibilityLiveRegion={props.live ? "polite" : undefined} style={[{
       flexDirection: "row", alignItems: "center", justifyContent: "center", flexShrink: 0, maxWidth: "100%",
       alignSelf: badge() ? undefined : "flex-start", gap: pill("gap"), borderCurve: "continuous",
-      borderRadius: props.shape === "rounded" ? sizeToken(props.compact ? "radius.xs" : "radius.sm") : pill("radius"),
+      borderRadius: props.shape === "pill" ? sizeToken("radius.pill") : props.compact ? sizeToken("radius.xs") : pill("radius"),
       paddingHorizontal: badge() ? (props.compact ? space(1) + 1 : space(2) - 1) : pill("paddingInline") - (props.compact ? 1 : 0),
       paddingVertical: pill("paddingBlock") - (props.compact ? 1 : 0),
       borderWidth: bordered() ? sizeToken("border.width.default") : 0,

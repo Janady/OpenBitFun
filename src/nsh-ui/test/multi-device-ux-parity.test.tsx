@@ -199,6 +199,7 @@ test("New Workspace on a peer device shows Browse, navigates the peer filesystem
   await app.press("sidebar-new-workspace-dev-b");
   await app.waitFor("new-workspace-modal");
   await app.waitFor("On Raing5Days_1");
+  expect(app.shows("new-workspace-modal >> text:Device")).toBe(true);
 
   // The Browse button MUST be visible and enabled on a peer device.
   await app.waitFor("new-workspace-browse-local");
@@ -346,6 +347,7 @@ test("New Workspace browses Docker and creates a WSL project on the chosen peer,
   await app.press("new-ws-env-wsl");
   await app.press("new-workspace-env-select");
   await app.press("Debian");
+  await app.press("new-workspace-choice-project");
   await app.type("new-workspace-name", "new-project");
   await app.press("new-workspace-confirm");
   await app.waitUntil(() => wire.fleetCalls.some(call => call.command === "open_remote_workspace"));
@@ -421,6 +423,9 @@ test("Skills folder install works on peer devices with in-app Browse and auto-va
   await app.press("skills-install-folder-toggle");
   await app.waitFor("skills-folder-install-dialog");
   await app.waitFor("On Raing5Days_1");
+
+  expect(app.shows("text:Install skill from folder")).toBe(true);
+  expect(app.texts().some(t => t.includes("folder containing SKILL.md"))).toBe(true);
 
   // Browse button is enabled on peer and auto-validates SKILL.md on dev-b.
   expect(app.enabled("skill-folder-browse")).toBe(true);

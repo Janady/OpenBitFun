@@ -156,7 +156,8 @@ export function AppearancePreviewCard(props: {
 
 export function NumberBadge(props: { value: number | string; label?: string; style?: SurfaceStyle }) {
   return <View accessibilityLabel={props.label} style={[{ alignSelf: "center", flexShrink: 0, minWidth: 18,
-    minHeight: 18, paddingHorizontal: 5, alignItems: "center", justifyContent: "center", borderRadius: sizeToken("radius.pill"),
+    minHeight: 18, paddingHorizontal: 5, alignItems: "center", justifyContent: "center",
+    borderRadius: sizeToken("radius.xs"), borderCurve: "continuous",
     backgroundColor: token("color.surface.tertiary") }, props.style]}>
     <TextLabel size={11} lineHeight={14} weight="500" tone="secondary" style={{ fontVariant: ["tabular-nums"] }}>{props.value}</TextLabel>
   </View>;

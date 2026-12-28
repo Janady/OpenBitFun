@@ -2547,6 +2547,7 @@ function FieldSection(props: {
             alignItems: "center",
             justifyContent: "center",
             borderRadius: radii.md,
+            borderCurve: "continuous",
             cursor: "pointer",
           }}
           hoverStyle={{ backgroundColor: palette().surfaceSubtle }}
@@ -4840,7 +4841,7 @@ function ModelRow(props: { providerLabel?: string; lastInProvider?: boolean; mod
               {detail => <Text style={textStyle("caption", { color: palette().textMuted })}>{detail()}</Text>}
             </If>
             <Each of={roles()} key={role => role}>
-              {role => <Badge label={role()} tone="neutral" pill size="xs" />}
+              {role => <Badge label={role()} tone="neutral" size="xs" />}
             </Each>
             <If when={outcome().status === "testing"}>
               <Text style={textStyle("caption", { color: palette().textMuted })}>{tr("common.testing")}</Text>
@@ -5666,31 +5667,9 @@ function ModelSection() {
                       <View
                         accessibilityLabel={`provider-model-count-${group().key}`}
                         tooltip={<TooltipBubble text={groupCountText(group())} />}
-                        style={{
-                          flexShrink: 0,
-                          minWidth: 18,
-                          minHeight: 18,
-                          paddingHorizontal: 5,
-                          borderRadius: radii.pill,
-                          alignItems: "center",
-                          justifyContent: "center",
-                          backgroundColor: palette().surfaceSubtle,
-                          borderWidth: 1,
-                          borderColor: palette().borderSubtle,
-                        }}
+                        style={{ flexShrink: 0 }}
                       >
-                        <Text
-                          style={{
-                            color: palette().textMuted,
-                            fontSize: textSize(11),
-                            lineHeight: textLineHeight(11, 1),
-                            fontWeight: uiFontWeight("500"),
-                            fontVariant: ["tabular-nums"],
-                            numberOfLines: 1,
-                          }}
-                        >
-                          {formatCount(group().total ?? group().models.length)}
-                        </Text>
+                        <Badge label={formatCount(group().total ?? group().models.length)} size="xs" bordered />
                       </View>
                       <If when={Boolean(group().host) && (Boolean(group().sourceId) || group().host !== group().label)}>
                         <Text
@@ -6388,6 +6367,7 @@ function AppearanceSwatchGallery() {
                           height: 11,
                           flex: 1,
                           borderRadius: radii.xs,
+                          borderCurve: "continuous",
                           backgroundColor: sw().panelRaised,
                           borderWidth: 1,
                           borderColor: sw().border,
@@ -6397,7 +6377,8 @@ function AppearanceSwatchGallery() {
                         style={{
                           height: 11,
                           width: 22,
-                          borderRadius: radii.pill,
+                          borderRadius: radii.xs,
+                          borderCurve: "continuous",
                           backgroundColor: sw().actionPrimaryBg,
                         }}
                       />
@@ -6880,7 +6861,7 @@ function PoolRow(props: { pool: () => ModelPool; first: boolean }) {
     <ConfigRow label={pool().name} topDivider={!props.first} divider={false}
       style={{ paddingHorizontal: space.lg }} controlStyle={{ gap: space.xs }}>
       <Badge label={tr("settings.pools.membersSummary", { strategy: poolStrategyLabel(pool().strategy),
-        count: formatCount(pool().memberModelIds.length) })} pill size="xs" />
+        count: formatCount(pool().memberModelIds.length) })} size="xs" />
       <IconButton icon="edit" size="sm" tooltip={tr("settings.pools.editPool")} disabled={busy()}
         accessibilityLabel={"edit-pool-" + pool().id} onPress={() => openPoolDraft(pool())} />
       <IconButton icon="trash" size="sm" tone="danger" tooltip={tr("settings.pools.deletePool")} disabled={busy()}
@@ -9807,7 +9788,6 @@ function SettingsNavigationPanel(props: { compact?: boolean; docked?: boolean })
       <View style={{ flexShrink: 0, paddingHorizontal: inset() }}>
         <SearchField value={settingsSearchQuery()} onChange={edit} onSubmit={submit} onClear={clear}
           surface={props.compact ? "filter" : undefined}
-          pill={props.compact ? false : undefined}
           inputRef={node => { input = node; }}
           onFocus={() => focused.set(true)}
           onBlur={() => {
@@ -9897,6 +9877,7 @@ function KeyCaps(props: { keystroke: string }) {
         paddingHorizontal: space.chip,
         minHeight: space.xxl,
         borderRadius: radii.sm,
+        borderCurve: "continuous",
         borderWidth: 1,
         borderColor: palette().borderSubtle,
         backgroundColor: palette().surfaceTertiary,
@@ -9959,6 +9940,7 @@ function ShortcutRecorder(props: { definition: ShortcutDefinition }) {
           minHeight: compactLayout() ? layout.touchTarget : controlHeight.sm,
           justifyContent: "center",
           borderRadius: radii.md,
+          borderCurve: "continuous",
           borderWidth: 1,
           borderColor: palette().accent,
         }}

@@ -1,6 +1,6 @@
 import { localizeHostError, tr } from "../src/i18n";
 import { expect, open, test } from "nsh/test";
-import { createBackend } from "./support";
+import { createBackend, fleetObpHost } from "./support";
 import catalog from "../../shared/ai-provider-catalog/providers.json";
 
 test("authentication and access errors identify the service that rejected the request", () => {
@@ -25,11 +25,8 @@ test("disabling one model names it and retires only its pending connection test"
   let models = [model, { ...model, id: "b", model_name: "model-beta" }];
   const view = () => ({ models, providers: [{ sourceId: "a", name: "Lab", modelIds: ["a", "b"],
     enabledCount: models.filter(m => m.enabled).length }] });
-  let finishTest!: () => void;
-  let markTesting!: () => void;
-  const testing = new Promise<void>(resolve => { markTesting = resolve; });
   let tests = 0;
-  const handlers = { ...backend.handlers, "openbitfun.invoke": (data: unknown) => {
+  backend.handlers["openbitfun.invoke"] = (data: unknown) => {
     const { action, request } = data as { action: string; request: { models: { id: string; enabled: boolean }[] } };
     if (action === "get_ai_model_settings") return { ok: true, value: view(), transport: "dev" };
     if (action === "ai_model_upsert") {
@@ -38,14 +35,24 @@ test("disabling one model names it and retires only its pending connection test"
       return { ok: true, value: view(), transport: "dev" };
     }
     if (action === "test_ai_config_connection") {
-      const reply = { ok: true, value: { success: true, response_time_ms: ++tests }, transport: "dev" };
-      if (tests === 2) return new Promise(resolve => { finishTest = () => resolve(reply); markTesting(); });
-      return reply;
+      return { ok: true, value: { success: true, response_time_ms: ++tests }, transport: "dev" };
     }
     return invoke(data);
-  } };
-  const app = await open("../App.tsx", { width: 1440, height: 1000, platform: "macos",
-    storage: { "openbitfun.nsh.locale.v1": "zh-CN" }, host: { handlers } });
+  };
+  // Hold only the second probe's response so the test and toggle presses
+  // can run in order while the model still shows a pending connection.
+  const host = fleetObpHost(backend, { fleet: null });
+  const send = host.handlers["openbitfun.obpSend"];
+  let delayed: string[] = [];
+  host.handlers["openbitfun.obpSend"] = data => {
+    const frame = JSON.parse((data as { frame: string }).frame);
+    const replies = send(data) as string[];
+    if (frame.params?.command !== "test_ai_config_connection" || tests !== 2) return replies;
+    delayed = replies;
+    return [];
+  };
+  const app = await open("./fixtures/obpApp.tsx", { width: 1440, height: 1000, platform: "macos",
+    storage: { "openbitfun.nsh.locale.v1": "zh-CN" }, host: { handlers: host.handlers, params: { viewer: "desktop" } } });
   await app.press("设置");
   await app.press("nav-settings-page-models");
   await app.press("provider-group-toggle-a");
@@ -53,18 +60,14 @@ test("disabling one model names it and retires only its pending connection test"
   await app.press("model-test-b");
   await app.waitFor("已连接 · 1 毫秒");
   await app.press("model-actions-a");
-  const pending = app.press("model-test-a");
-  await Promise.race([testing, pending]);
+  await app.press("model-test-a");
   await app.waitFor("测试中…");
-  const toggle = app.press("model-enabled-a");
-  try {
-    await app.waitFor("已禁用模型 model-alpha");
-    expect(app.shows("测试中…")).toBe(false);
-  } finally {
-    // A slow or older host can still answer after the disabled row has rendered.
-    finishTest();
-    await Promise.all([pending, toggle]);
-  }
+  expect(delayed).toHaveLength(1);
+  await app.press("model-enabled-a");
+  await app.waitFor("已禁用模型 model-alpha");
+  expect(app.shows("测试中…")).toBe(false);
+  // A slow or older host can still answer after the disabled row has rendered.
+  await app.host.send("openbitfun.obpFrames", delayed);
   expect(app.shows("已连接 · 2 毫秒")).toBe(false);
   expect(app.shows("已连接 · 1 毫秒")).toBe(true);
   await app.press("model-actions-a");

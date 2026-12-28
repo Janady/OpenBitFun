@@ -46,11 +46,7 @@ export function SegmentedControl<T extends string>(props: {
   const segmented = () => props.variant === "segmented";
   const border = () => segmented() ? 1 : 0;
   const pad = () => pills() ? 0 : metric(large() || (segmented() && !small()) ? "paddingMd" : "padding");
-  const trackRadius = () => {
-    if (!segmented()) return metric("radius");
-    if (small()) return sizeToken("radius.sm");
-    return sizeToken(large() ? "radius.lg" : "radius.md");
-  };
+  const trackRadius = () => small() ? sizeToken("radius.sm") : metric("radius");
   const itemHeight = () => {
     if (small()) return sizeToken("control.button.xsHeight") - 2 * (pad() + border());
     if (segmented()) {
@@ -61,9 +57,7 @@ export function SegmentedControl<T extends string>(props: {
   };
   const radius = () => {
     if (pills()) return large() ? sizeToken("radius.pill") : metric("pillSegmentRadius");
-    if (!segmented()) return metric("segmentRadius");
-    if (small()) return sizeToken("radius.xs");
-    return sizeToken(large() ? "radius.md" : "radius.sm");
+    return small() ? sizeToken("radius.xs") : metric("segmentRadius");
   };
   const frames = signal<Readonly<Record<string, { x: number; width: number }>>>({});
   const pointer = signal<ViewRef | null>(null);
@@ -182,7 +176,7 @@ export function SegmentedControl<T extends string>(props: {
               minWidth: large() ? 18 : 16,
               minHeight: large() ? 18 : 16,
               paddingHorizontal: large() ? 5 : 4,
-              borderRadius: sizeToken("radius.pill"),
+              borderRadius: sizeToken("radius.xs"), borderCurve: "continuous",
               alignItems: "center",
               justifyContent: "center",
               flexShrink: 0,

@@ -1392,10 +1392,10 @@ export type ControlSize = keyof typeof controlHeight;
  * `concentricRadius(outer, inset)`; no raw `borderRadius` numbers.
  * - `xs` 4: inline code, key caps, diff word marks, focus inset
  * - `sm` 6: chips, badges, small (24) buttons, code wells inside cards
- * - `md` 8: inputs, menu items, row hover and selection
+ * - `md` 8: buttons, inputs, segmented tracks, menu items, row hover and selection
  * - `lg` 12: cards, inset groups, menus, popovers and toasts
  * - `xl` 16: the composer, modals, phone sheets (top corners)
- * - `pill`: status dots, avatars, segmented track and thumb, toggles, counts
+ * - `pill`: status dots, avatars, toggles, slider thumbs and progress tracks
  */
 export const radii = { ...designTokens.metrics.radius, surface: layout.canvasRadius } as const;
 

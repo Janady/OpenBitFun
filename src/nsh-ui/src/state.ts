@@ -240,6 +240,8 @@ export function closeSceneTab(scene: SceneId): void {
 export const LIBRARY_TABS = ["assistants", "agents", "skills", "spaces"] as const;
 export type LibraryTab = typeof LIBRARY_TABS[number];
 export const libraryTab = signal<LibraryTab>("assistants");
+/** A workspace creation can target an already mounted Library tab. */
+export const assistantSetupRequest = signal<{ deviceId: string; id: string } | null>(null);
 
 /**
  * The device the session tree unfolds and brings into view next (a device
@@ -247,15 +249,12 @@ export const libraryTab = signal<LibraryTab>("assistants");
  */
 export const revealedDevice = signal<string | null>(null);
 
-/**
- * Where the account's sessions are listed: the sidebar's device tree on a wide
- * window, the session list scene (`all-sessions`) on a phone. `device` and
- * `devices` are older ids of the same place.
- */
-function sessionListScene(): SceneId {
-  if (compactLayout()) return "all-sessions";
-  drawerOpen.set(true);
-  return "sessions";
+/** A session-list navigation can reveal the tree even on the current scene.
+ * The shell chooses the docked sidebar or the temporary drawer. */
+export const sessionTreeRequest = signal(0);
+
+function isSessionListAlias(scene: SceneId): boolean {
+  return scene === "all-sessions" || scene === "device" || scene === "devices";
 }
 
 /**
@@ -266,6 +265,7 @@ function sessionListScene(): SceneId {
  * session list, the desktop's sidebar).
  */
 export function resolveSceneAlias(scene: SceneId): SceneId {
+  if (isSessionListAlias(scene)) return compactLayout() ? "all-sessions" : "sessions";
   switch (scene) {
     case "openbitfun":
       // The Super Agent scene is gated off (`productGates.ts`): its links land on the session view.
@@ -280,10 +280,6 @@ export function resolveSceneAlias(scene: SceneId): SceneId {
       return "library";
     case "routines":
       return "task-board";
-    case "devices":
-    case "device":
-    case "all-sessions":
-      return sessionListScene();
     default:
       return scene;
   }
@@ -318,6 +314,7 @@ function commitSceneNavigation(requested: SceneId): void {
   const scene = resolveSceneAlias(requested);
   batch(() => {
     openSceneTab(scene);
+    if (scene === "sessions" && isSessionListAlias(requested)) sessionTreeRequest.update(n => n + 1);
     const history = navHistory();
     const idx = navIndex();
     if (history[idx] === scene) return;

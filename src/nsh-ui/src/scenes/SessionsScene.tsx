@@ -30,6 +30,7 @@ import { CaptionActionStrip, SceneAtWindowTop, SceneCaptionInset, SceneLeadingNa
 import { backendConnection, entryDeviceId, fleetActive, fleetDeviceContext, invokeCommand, transportKind } from "../bridge";
 import { errorMessageOf } from "../backendConnection";
 import { bindPickerNavigation } from "../ui/pickerNavigation";
+import { OverflowText } from "../../../../design-system/packages/nsh-ui/src/content";
 import { ConversationGreeting, WelcomeGreeting } from "../../../../design-system/packages/nsh-ui/src/welcome";
 import { bindShortcutById } from "../shortcutsStore";
 import { openToolSubagent } from "../subagentNavigation";
@@ -508,7 +509,6 @@ import {
 import {
   compactLayout,
   componentAppearance,
-  concentricRadius,
   controlHeight,
   elevationShadow,
   fontMono,
@@ -709,7 +709,6 @@ import {
   resolveTooltip,
   Button,
   IconButton,
-  IconCircleButton,
   InlineBanner,
   InputBox,
   LoadingSpinner,
@@ -1002,6 +1001,9 @@ interface PaneTransferSnapshot {
   search: PaneTranscriptSearchSnapshot;
 }
 
+type ComposerMenu = "model" | "agent" | "permission" | "context";
+type ComposerAnchors = Record<ComposerMenu, Signal<ViewRef | null>>;
+
 interface SessionPaneRuntime {
   id: SessionPaneId;
   paneIndex: 0 | 1;
@@ -1010,7 +1012,7 @@ interface SessionPaneRuntime {
   setInputRef: (ref: ComposerInputHandle | undefined) => void;
   focusInput: () => void;
   cardAnchor: Signal<ViewRef | null>;
-  modelAnchor: Signal<ViewRef | null>;
+  menuAnchors: ComposerAnchors;
   plusAnchor: Signal<ViewRef | null>;
   plusOpen: Signal<boolean>;
   caretBounds: Signal<Bounds | null>;
@@ -1091,10 +1093,30 @@ type AgentPickerTarget = {
   hidden?: () => boolean;
 };
 
-const agentPickerAnchor = signal<ViewRef | null>(null);
 const agentPickerTarget = signal<AgentPickerTarget | null>(null);
-const modelPickerAnchor = signal<ViewRef | null>(null);
-const quickActionsAnchor = signal<ViewRef | null>(null);
+const modelPickerOwner = signal<SessionPaneId>("primary");
+
+// A layout change replaces the toolbar. Keep each menu attached to the current
+// trigger in its own pane, falling back to "+" for actions folded into it.
+function composerMenuAnchor(id: SessionPaneId, menu: ComposerMenu): ViewRef | null {
+  const pane = paneRuntimeFor(id);
+  return pane?.menuAnchors[menu]() ?? pane?.plusAnchor() ?? pane?.cardAnchor() ?? null;
+}
+
+function bindComposerTrigger(anchor: Signal<ViewRef | null>) {
+  let current: ViewRef | null = null;
+  cleanup(() => {
+    if (anchor() === current) anchor.set(null);
+  });
+  return (el: ViewRef) => {
+    current = el;
+    anchor.set(el);
+  };
+}
+
+function composerPaneId(pane: 0 | 1 | "btw"): SessionPaneId {
+  return pane === "btw" ? "btw" : pane === 1 ? "secondary" : "primary";
+}
 
 const mentionPlacement = signal<Placement>("top");
 const quickActionsPlacement = signal<Placement>("top");
@@ -1243,13 +1265,11 @@ function closePickers(except?: "model" | "agent" | "actions"): void {
   for (const rt of paneRuntimes.values()) rt.plusOpen.set(false);
 }
 
-const POPOVER_PILL_SURFACE_RADIUS = radii.xl + space.xs;
-
 /** Shared surface of the anchored composer & thread menus: borderless opaque elevated sheet. */
-function overlayPopoverStyle(maxWidth: number, pillSurface = false): ViewStyle {
+function overlayPopoverStyle(maxWidth: number): ViewStyle {
   return {
     ...popoverWidth(maxWidth),
-    borderRadius: pillSurface ? POPOVER_PILL_SURFACE_RADIUS : radii.xl,
+    borderRadius: radii.xl,
     borderCurve: "continuous",
     borderWidth: 0,
     backgroundColor: palette().popoverBg,
@@ -1286,13 +1306,12 @@ function popoverRowStyle(highlighted = false, disabled = false): ViewStyle {
 }
 
 /**
- * Single-line row of a ChatInput popover menu: pill capsule matching the composer toolbar.
+ * Single-line composer menu rows leave room for the icon and shortcut.
  */
-function popoverPillRowStyle(highlighted = false, disabled = false): ViewStyle {
+function singleLinePopoverRowStyle(highlighted = false, disabled = false): ViewStyle {
   return {
     ...popoverRowStyle(highlighted, disabled),
     paddingHorizontal: space.md,
-    borderRadius: radii.pill,
   };
 }
 
@@ -1309,7 +1328,7 @@ function PopoverCheck() {
   return <Icon name="check" size={13} color={palette().accent} />;
 }
 
-/** Pill keycap for keyboard cues inside ChatInput popovers (`↵`, `Tab`, `↑↓`, `Esc`). */
+/** Keycap for keyboard cues inside ChatInput popovers (`↵`, `Tab`, `↑↓`, `Esc`). */
 function PopoverKeycap(props: { label: string; elevated?: boolean }) {
   return (
     <View
@@ -1317,7 +1336,7 @@ function PopoverKeycap(props: { label: string; elevated?: boolean }) {
         minHeight: props.elevated ? 20 : 18,
         minWidth: props.elevated ? 22 : 20,
         paddingHorizontal: space.chip,
-        borderRadius: radii.pill,
+        borderRadius: radii.xs,
         borderCurve: "continuous",
         backgroundColor: props.elevated ? palette().panelRaised : palette().surfaceTertiary,
         boxShadow: props.elevated ? palette().shadowCard : undefined,
@@ -1362,7 +1381,7 @@ function parsePopoverKeyHints(text: string): PopoverKeyHintItem[] {
     });
 }
 
-/** Structured pill-keycap hint strip at the foot of `/` and `@` composer popovers. */
+/** Structured keycap hint strip at the foot of `/` and `@` composer popovers. */
 function PopoverKeyHintBar(props: { text: string }) {
   const items = () => parsePopoverKeyHints(props.text);
   return (
@@ -4431,8 +4450,8 @@ function DesktopWelcome() {
   </View>;
 }
 
-/** Subtle elevated floating circular scroll-to-bottom control with a linear fade. */
-function LatestPill(props: { visible: () => boolean; onPress: () => void; accessibilityLabel?: string }) {
+/** Subtle elevated floating scroll-to-bottom control with a linear fade. */
+function LatestButton(props: { visible: () => boolean; onPress: () => void; accessibilityLabel?: string }) {
   const initialVisible = untracked(props.visible);
   const mounted = signal(initialVisible);
   const progress = createAnimatedValue(initialVisible ? 1 : 0);
@@ -4489,7 +4508,7 @@ function LatestPill(props: { visible: () => boolean; onPress: () => void; access
           height: size(),
           alignItems: "center",
           justifyContent: "center",
-          borderRadius: radii.pill,
+          borderRadius: radii.md,
           borderCurve: "continuous",
           borderWidth: 1,
           borderColor: palette().borderStrong,
@@ -4953,7 +4972,7 @@ const FOLDED_STEP_REVEAL_ROOM = 96;
 /**
  * Single virtualized transcript list shared by Primary, Secondary Split, and BTW panes.
  * Guarantees identical scroll geometry, unified live/settled cells, non-text
- * folding, jump rail, latest pill and notices. Delay the loading placeholder
+ * folding, jump rail, latest button and notices. Delay the loading placeholder
  * only, so a cached session can replace the current one in the same commit.
  */
 function SessionTranscriptList(props: SessionTranscriptListProps) {
@@ -5335,7 +5354,7 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
             />
           </If>
 
-          <LatestPill
+          <LatestButton
             visible={() => stage() === "settled" && !props.scrollController.following()}
             accessibilityLabel={props.latestAccessibilityLabel}
             onPress={props.onJumpLatest}
@@ -5490,7 +5509,6 @@ interface ComposerSlashPane {
   pending: () => unknown;
   handoff?: () => unknown;
   anchor: () => ViewRef | null;
-  modelAnchor: () => ViewRef | null;
   getInputRef: () => ComposerInputHandle | undefined;
   focus: () => void;
   focused: () => boolean;
@@ -5551,7 +5569,7 @@ async function runModelSlashCommand(arg: string, pane: ComposerSlashPane): Promi
   const openPicker = () => {
     modelPickerRequestedSearch.set(query);
     modelPickerTarget.set(pane.isBtw ? { kind: "btw" } : { kind: "session", ...target });
-    modelPickerAnchor.set(pane.modelAnchor() ?? pane.anchor());
+    modelPickerOwner.set(pane.id);
     closePickers("model");
     modelPickerOpen.set(true);
   };
@@ -6160,7 +6178,7 @@ function SlashCommandsUnavailable(props: { placement: Placement; dismiss: () => 
   return (
     <View
       style={[
-        overlayPopoverStyle(340, true),
+        overlayPopoverStyle(340),
         {
           padding: space.md,
           transformOrigin: popoverOrigin(props.placement, "start"),
@@ -6220,7 +6238,7 @@ function SlashCommandRow(props: {
         gap: space.sm + 2,
         height: compactLayout() ? layout.touchTarget : 36,
         paddingHorizontal: space.md,
-        borderRadius: radii.pill,
+        borderRadius: POPOVER_ROW_RADIUS,
         borderCurve: "continuous",
         backgroundColor: props.selected() ? listRowHoverBg() : "transparent",
         cursor: "pointer",
@@ -6243,7 +6261,7 @@ function SlashCommandSurface(props: { placement: Placement; maxHeight?: number; 
   return (
     <View
       style={[
-        overlayPopoverStyle(432, true),
+        overlayPopoverStyle(432),
         {
           width: sheetWidth(),
           maxHeight: props.maxHeight,
@@ -6467,13 +6485,13 @@ function handleMentionKeyNavigation(key: string): void {
   }
 }
 
-/** Unified desktop composer toolbar rhythm: 34 px capsules, 26 px inner targets, and 15 px icon scale. */
-const COMPOSER_CAPSULE_HEIGHT = 34;
+/** Desktop composer toolbar: 34 px groups, 26 px inner targets and 15 px icons. */
+const COMPOSER_GROUP_HEIGHT = 34;
 const COMPOSER_INNER_CONTROL_SIZE = 26;
-const COMPOSER_CONTROL_HEIGHT = COMPOSER_CAPSULE_HEIGHT;
+const COMPOSER_CONTROL_HEIGHT = COMPOSER_GROUP_HEIGHT;
 const COMPOSER_CONTROL_ICON_SIZE = 15;
 
-function ComposerCapsuleDivider(props: { hidden?: () => boolean; testID?: string } = {}) {
+function ComposerGroupDivider(props: { hidden?: () => boolean; testID?: string } = {}) {
   return (
     <View
       testID={props.testID}
@@ -6491,9 +6509,7 @@ function ComposerCapsuleDivider(props: { hidden?: () => boolean; testID?: string
 }
 
 /** Unified Floating 3-Band `ChatInput` dock with paste, file drop, and caret-anchored @ mentions. */
-const permissionPillAnchor = signal<ViewRef | null>(null);
 const permissionModeAlign = signal<"start" | "end">("end");
-const contextRingAnchor = signal<ViewRef | null>(null);
 const contextUsageAlign = signal<"start" | "end">("end");
 const contextPopoverOpen = signal(false);
 
@@ -6539,6 +6555,7 @@ function permissionModeTint(mode: "ask" | "auto" | "full_access", neutral: strin
  * `auto` -> accent shield-check, `full_access` -> warning amber shield-alert.
  */
 function ComposerPermissionShield(props: {
+  anchor: Signal<ViewRef | null>;
   deviceId?: () => string;
   pane: 0 | 1 | "btw";
   sessionId: () => string | null;
@@ -6547,10 +6564,10 @@ function ComposerPermissionShield(props: {
   showLabel?: boolean;
   accessibilityLabel: string;
   warningAccessibilityLabel: string;
-  onPress: (anchor: ViewRef | null) => void;
+  onPress: () => void;
   onHoverChange?: (hovered: boolean) => void;
 }) {
-  let triggerRef: ViewRef | null = null;
+  const bindTrigger = bindComposerTrigger(props.anchor);
   cleanup(() => props.onHoverChange?.(false));
   const mode = () => {
     if (props.pane === "btw" && !sideQuestionChildId()) {
@@ -6573,18 +6590,15 @@ function ComposerPermissionShield(props: {
   return (
     <If when={permissionModeControl() === true && permissionModeSupported(props.sessionId(), props.deviceId?.())}>
       <View
-        ref={el => {
-          triggerRef = el;
-        }}
+        ref={bindTrigger}
         role="button"
         accessibilityLabel={isFullAccess() ? props.warningAccessibilityLabel : props.accessibilityLabel}
         tooltip={
           <TooltipBubble
-            shape="pill"
             text={`${permissionModeLabel(mode())} · ${tr("chat.permissionMode.tooltip")}`}
           />
         }
-        onPress={() => props.onPress(triggerRef)}
+        onPress={props.onPress}
         onMouseEnter={() => props.onHoverChange?.(true)}
         onMouseLeave={() => props.onHoverChange?.(false)}
         style={{
@@ -6596,7 +6610,8 @@ function ComposerPermissionShield(props: {
           paddingHorizontal: props.showLabel ? space.sm : undefined,
           gap: props.showLabel ? space.xs : undefined,
           minHeight: boxSize(),
-          borderRadius: radii.pill,
+          borderRadius: radii.md,
+          borderCurve: "continuous",
           backgroundColor: pickerActive()
             ? props.embedded && !touch() ? palette().panelRaised : palette().surfaceSubtle
             : "transparent",
@@ -6660,7 +6675,7 @@ function PermissionModeSurface(props: { placement: Placement; align: "start" | "
       testID="permission-mode-surface"
       accessibilityLabel={`permission-mode-popover-${props.align}`}
       style={[
-        overlayPopoverStyle(296, true),
+        overlayPopoverStyle(296),
         {
           padding: POPOVER_PADDING,
           gap: POPOVER_ROW_GAP,
@@ -6676,7 +6691,7 @@ function PermissionModeSurface(props: { placement: Placement; align: "start" | "
         <SlidingRowHighlight
           activeRect={() => rowRects.rect(hoveredKey())}
           backgroundColor={listRowHoverBg}
-          radius={radii.pill}
+          radius={POPOVER_ROW_RADIUS}
         />
         <Each of={PERMISSION_MODE_ROWS} key={row => String(row.mode)}>
           {row => {
@@ -6701,7 +6716,7 @@ function PermissionModeSurface(props: { placement: Placement; align: "start" | "
                   }
                   void chooseSessionPermissionMode(row().mode, target ?? undefined);
                 }}
-                style={popoverPillRowStyle()}
+                style={singleLinePopoverRowStyle()}
                 activeStyle={popoverRowActiveStyle()}
                 focusVisibleStyle={focusRingStyle(-1)}
               >
@@ -6800,7 +6815,6 @@ function openContextPopoverFor(options: {
   sessionId: string | null;
   deviceId: string;
   btw: boolean;
-  anchor: ViewRef | null;
   align: "start" | "end";
 }): void {
   const sameTarget =
@@ -6818,7 +6832,6 @@ function openContextPopoverFor(options: {
   contextTargetSessionId.set(options.sessionId);
   contextTargetDeviceId.set(options.deviceId);
   contextTargetIsBtw.set(options.btw);
-  contextRingAnchor.set(options.anchor);
   contextUsageAlign.set(options.align);
   contextPopoverOpen.set(true);
   const target = resolveContextTarget(options.pane, options.sessionId, options.deviceId, options.btw);
@@ -6853,6 +6866,7 @@ const popoverContextUsage = computed(() => {
 
 /** How full the context window is, with details on hover, focus or press. */
 function ContextUsageRing(props: {
+  anchor: Signal<ViewRef | null>;
   pane?: 0 | 1 | "btw";
   sessionId?: () => string | null;
   deviceId?: () => string;
@@ -6861,8 +6875,8 @@ function ContextUsageRing(props: {
   accessibilityLabel?: string;
   onFocusPane?: () => void;
   onHoverChange?: (hovered: boolean) => void;
-} = {}) {
-  let triggerRef: ViewRef | null = null;
+}) {
+  const bindTrigger = bindComposerTrigger(props.anchor);
   let buttonRef: ViewRef | null = null;
   const hovered = signal(false);
   cleanup(() => {
@@ -6878,7 +6892,7 @@ function ContextUsageRing(props: {
   const ringActive = () => contextPopoverOpen() && contextTargetPane() === paneId();
   const expanded = () => Boolean(props.embedded) && (hovered() || ringActive());
   const boxSize = () => props.embedded ? COMPOSER_INNER_CONTROL_SIZE : COMPOSER_CONTROL_HEIGHT;
-  const animatePillMorph = () => {
+  const animateUsageLabel = () => {
     if (!props.embedded || isHeadlessMotionSync() || motionReduced()) return;
     buttonRef?.animateLayout({ type: "spring", ...MOTION_SPRING.control });
   };
@@ -6893,16 +6907,13 @@ function ContextUsageRing(props: {
           if (r <= 0) return 0;
           return Math.min(100, Math.max(8, Math.round(r * 100)));
         };
-        const pillLabel = () => {
+        const usageLabel = () => {
           const max = usage().max;
           return max && max > 0 ? formatContextLengthLabel(max) : formatTokens(usage().used);
         };
         return (
           <View
-            ref={el => {
-              triggerRef = el;
-              if (!props.onFocusPane) contextRingAnchor.set(el);
-            }}
+            ref={bindTrigger}
             style={{ flexShrink: 0 }}
           >
             <View
@@ -6918,23 +6929,22 @@ function ContextUsageRing(props: {
               )}
               onPress={() => {
                 props.onFocusPane?.();
-                animatePillMorph();
+                animateUsageLabel();
                 openContextPopoverFor({
                   pane: paneId(),
                   sessionId: props.sessionId ? props.sessionId() : activeSessionId(),
                   deviceId: props.deviceId ? props.deviceId() : activeSessionDevice(),
                   btw: Boolean(props.btw),
-                  anchor: triggerRef,
                   align: "end",
                 });
               }}
               onMouseEnter={() => {
-                if (!hovered()) animatePillMorph();
+                if (!hovered()) animateUsageLabel();
                 hovered.set(true);
                 props.onHoverChange?.(true);
               }}
               onMouseLeave={() => {
-                if (hovered()) animatePillMorph();
+                if (hovered()) animateUsageLabel();
                 hovered.set(false);
                 props.onHoverChange?.(false);
               }}
@@ -6946,7 +6956,8 @@ function ContextUsageRing(props: {
                 paddingHorizontal: expanded() ? 3 : 0,
                 alignItems: "center",
                 justifyContent: "center",
-                borderRadius: radii.pill,
+                borderRadius: radii.md,
+                borderCurve: "continuous",
                 backgroundColor: props.embedded
                   ? "transparent"
                   : ringActive()
@@ -6998,7 +7009,7 @@ function ContextUsageRing(props: {
                     paddingHorizontal: space.sm,
                     alignItems: "center",
                     justifyContent: "center",
-                    borderRadius: radii.pill,
+                    borderRadius: radii.sm,
                     borderCurve: "continuous",
                     backgroundColor: palette().panelRaised,
                     boxShadow: palette().shadowCard,
@@ -7039,7 +7050,7 @@ function ContextUsageRing(props: {
                       pointerEvents: "none",
                     }}
                   >
-                    {pillLabel()}
+                    {usageLabel()}
                   </Text>
                 </View>
               </If>
@@ -7170,7 +7181,7 @@ function ContextUsageSurface(props: { usage: NonNullable<ReturnType<typeof popov
     <View
       testID="context-usage-surface"
       style={[
-        overlayPopoverStyle(280, true),
+        overlayPopoverStyle(280),
         {
           width: 276,
           padding: space.sm + 4,
@@ -7303,7 +7314,7 @@ function ContextUsageSurface(props: { usage: NonNullable<ReturnType<typeof popov
                     marginHorizontal: -space.sm,
                     paddingHorizontal: space.sm,
                     paddingVertical: space.xs,
-                    borderRadius: radii.pill,
+                    borderRadius: radii.md,
                     borderCurve: "continuous",
                     backgroundColor: focused() ? palette().surfaceSubtle : "transparent",
                     opacity: dimmed() ? 0.45 : 1,
@@ -7424,7 +7435,7 @@ function ContextUsageSurface(props: { usage: NonNullable<ReturnType<typeof popov
             minHeight: compactLayout() ? layout.touchTarget : 32,
             width: "100%",
             paddingHorizontal: space.md,
-            borderRadius: radii.pill,
+            borderRadius: radii.md,
             borderCurve: "continuous",
             backgroundColor: palette().surfaceTertiary,
             flexDirection: "row",
@@ -7488,8 +7499,7 @@ function ContextUsageDetails(props: { usage: NonNullable<ReturnType<typeof popov
 }
 
 /**
- * A 44 pt touch target around a 34 pt round control, for the narrow (phone)
- * composer: the whole square takes the press, the circle is only drawn.
+ * A 34 pt control centered inside a 44 pt touch target on the phone composer.
  */
 function TouchTargetButton(props: {
   icon: IconName;
@@ -7528,7 +7538,8 @@ function TouchTargetButton(props: {
         style={{
           width: 34,
           height: 34,
-          borderRadius: radii.pill,
+          borderRadius: radii.md,
+          borderCurve: "continuous",
           alignItems: "center",
           justifyContent: "center",
           backgroundColor:
@@ -7723,7 +7734,8 @@ function ComposerAttachmentStrip(props: {
                   right: 2,
                   width: 14,
                   height: 14,
-                  borderRadius: radii.pill,
+                  borderRadius: radii.xs,
+                  borderCurve: "continuous",
                   backgroundColor: palette().scrimBg,
                   alignItems: "center",
                   justifyContent: "center",
@@ -7757,7 +7769,7 @@ function ComposerAttachmentStrip(props: {
                   gap: space.xs,
                   paddingLeft: space.chip,
                   paddingRight: space.chip,
-                  borderRadius: radii.pill,
+                  borderRadius: radii.md,
                   borderCurve: "continuous",
                   backgroundColor: palette().surfaceTertiary,
                   flexShrink: 0,
@@ -7791,7 +7803,7 @@ function ComposerAttachmentStrip(props: {
                           minHeight: 22,
                           minWidth: 28,
                           paddingHorizontal: space.chip,
-                          borderRadius: radii.pill,
+                          borderRadius: radii.sm,
                           borderCurve: "continuous",
                           alignItems: "center",
                           justifyContent: "center",
@@ -7827,7 +7839,7 @@ function ComposerAttachmentStrip(props: {
                       style={{
                         width: 22,
                         height: 22,
-                        borderRadius: radii.pill,
+                        borderRadius: radii.sm,
                         borderCurve: "continuous",
                         alignItems: "center",
                         justifyContent: "center",
@@ -7862,7 +7874,8 @@ function ComposerAttachmentStrip(props: {
                     flexShrink: 0,
                     width: 18,
                     height: 18,
-                    borderRadius: radii.pill,
+                    borderRadius: radii.xs,
+                    borderCurve: "continuous",
                     alignItems: "center",
                     justifyContent: "center",
                     cursor: "pointer",
@@ -7963,7 +7976,7 @@ function ComposerSubmitAction(props: {
   const useTouch = () => Boolean(props.compact?.()) || compactLayout();
   const disabled = () => !showStop() && isDisabled();
   const queueMode = () => !showStop() && !disabled() && Boolean(props.willQueue?.());
-  const submitSize = () => props.embedded ? COMPOSER_INNER_CONTROL_SIZE : COMPOSER_CAPSULE_HEIGHT;
+  const submitSize = () => props.embedded ? COMPOSER_INNER_CONTROL_SIZE : COMPOSER_GROUP_HEIGHT;
   const submitIconSize = () => props.embedded ? 14 : COMPOSER_CONTROL_ICON_SIZE;
   const icon = () => showStop() ? "stop" : "arrow-up";
   const label = () => showStop() ? props.stopLabel ?? "Stop" : props.sendLabel ?? "Send";
@@ -7988,13 +8001,13 @@ function ComposerSubmitAction(props: {
         <If
           when={queueMode()}
           else={
-            <IconCircleButton
+            <IconButton
               icon={icon()}
               variant="primary"
-              size={submitSize()}
+              boxSize={submitSize()}
               iconSize={submitIconSize()}
               accessibilityLabel={label()}
-              tooltip={<TooltipBubble shape="pill" text={tr(tooltipKey())} shortcut={showStop() ? props.stopShortcut : undefined} />}
+              tooltip={<TooltipBubble text={tr(tooltipKey())} shortcut={showStop() ? props.stopShortcut : undefined} />}
               disabled={disabled()}
               style={{ borderWidth: 0 }}
               onPress={activate}
@@ -8004,13 +8017,14 @@ function ComposerSubmitAction(props: {
           <View
             role="button"
             accessibilityLabel={label()}
-            tooltip={<TooltipBubble shape="pill" text={tr(tooltipKey())} />}
+            tooltip={<TooltipBubble text={tr(tooltipKey())} />}
             onPress={activate}
             style={{
               width: submitSize(),
               height: submitSize(),
               flexShrink: 0,
-              borderRadius: radii.pill,
+              borderRadius: radii.md,
+              borderCurve: "continuous",
               backgroundColor: palette().accentSoft,
               alignItems: "center",
               justifyContent: "center",
@@ -8043,7 +8057,7 @@ interface SessionComposerProps {
   pane: 0 | 1 | "btw";
   paneId: SessionPaneId;
   slash: ComposerSlash;
-  modelAnchor: Signal<ViewRef | null>;
+  menuAnchors: ComposerAnchors;
   handoff?: typeof primaryComposerDraft.acpHandoff;
   padX?: () => number;
   sessionId: () => string | null;
@@ -8092,14 +8106,14 @@ interface SessionComposerProps {
   plusAnchor?: Signal<ViewRef | null>;
   onTogglePlus?: () => void;
   onPlusAnchorEl?: (el: ViewRef | null) => void;
-  plusItems: (compact: boolean, anchor: () => ViewRef | null, close: () => void) => DropdownMenuItem[];
+  plusItems: (compact: boolean, close: () => void) => DropdownMenuItem[];
   showAgentPicker?: boolean;
   agentHidden?: () => boolean;
   agentLocked?: () => boolean;
   showModelPicker?: boolean;
   showReasoning?: boolean;
   showPermissionShield?: boolean;
-  onOpenPermissionPicker?: (anchor: ViewRef | null) => void;
+  onOpenPermissionPicker?: () => void;
   showContextRing?: boolean;
   promptSuggestion?: () => string;
   onAcceptPromptSuggestion?: () => void;
@@ -8240,7 +8254,7 @@ function SessionComposer(props: SessionComposerProps) {
   };
   const plusMenuItems = () => {
     const collapsed = collapseInline();
-    const items = props.plusItems(collapsed, localPlusAnchor, closePlus);
+    const items = props.plusItems(collapsed, closePlus);
     if (!collapsed || !props.showContextRing) return items;
     const btw = props.pane === "btw";
     const usage = contextUsageFor(props.sessionId(), props.deviceId?.(), btw);
@@ -8258,7 +8272,6 @@ function SessionComposer(props: SessionComposerProps) {
           sessionId: props.sessionId(),
           deviceId: props.deviceId?.() ?? "",
           btw,
-          anchor: localPlusAnchor(),
           align: "start",
         });
       },
@@ -8287,7 +8300,7 @@ function SessionComposer(props: SessionComposerProps) {
     Boolean(props.showContextRing) &&
     !collapseInline() &&
     Boolean(contextUsageFor(props.sessionId(), props.deviceId?.(), props.pane === "btw"));
-  const showEngineCapsule = () => showModelTrigger() || showContextTrigger();
+  const showEngineGroup = () => showModelTrigger() || showContextTrigger();
   const agentOpenHere = () => agentPickerOpen() && (agentPickerTarget()?.pane ?? 0) === props.pane;
   const modelOpenHere = () => {
     if (!modelPickerOpen()) return false;
@@ -8305,15 +8318,15 @@ function SessionComposer(props: SessionComposerProps) {
     (showContextTrigger() && (rightContextHovered() || contextOpenHere()));
   const permissionTrigger = (embedded: boolean) => (
     <If when={Boolean(props.showPermissionShield)}>
-      <ComposerPermissionShield pane={props.pane} sessionId={props.sessionId} deviceId={props.deviceId} compact={isTouch}
+      <ComposerPermissionShield anchor={props.menuAnchors.permission} pane={props.pane} sessionId={props.sessionId} deviceId={props.deviceId} compact={isTouch}
         embedded={embedded} showLabel={false} accessibilityLabel={props.permissionAccessibilityLabel ?? "permission-mode-pill"}
         warningAccessibilityLabel={props.permissionWarningAccessibilityLabel ?? "permission-mode-warning"}
-        onPress={anchor => props.onOpenPermissionPicker?.(anchor)} />
+        onPress={() => props.onOpenPermissionPicker?.()} />
     </If>
   );
   const contextTrigger = (embedded: boolean) => (
     <If when={Boolean(props.showContextRing) && !collapseInline()}>
-      <ContextUsageRing pane={props.pane} sessionId={props.sessionId} deviceId={props.deviceId} btw={props.pane === "btw"}
+      <ContextUsageRing anchor={props.menuAnchors.context} pane={props.pane} sessionId={props.sessionId} deviceId={props.deviceId} btw={props.pane === "btw"}
         embedded={embedded} accessibilityLabel={props.contextAccessibilityLabel} onFocusPane={props.onFocusPane}
         onHoverChange={embedded ? hovered => rightContextHovered.set(hovered) : undefined} />
     </If>
@@ -8436,7 +8449,6 @@ function SessionComposer(props: SessionComposerProps) {
                 <View style={{ height: lineBoxHeight(editorLineHeight()), justifyContent: "center", flexShrink: 0 }}>
                   <IconButton
                     icon="arrow-right"
-                    shape="circle"
                     boxSize={COMPOSER_INNER_CONTROL_SIZE}
                     iconSize={COMPOSER_CONTROL_ICON_SIZE}
                     focusable={false}
@@ -8455,10 +8467,11 @@ function SessionComposer(props: SessionComposerProps) {
                 <View
                   testID="composer-left-capsule"
                   style={{
-                    minHeight: COMPOSER_CAPSULE_HEIGHT,
-                    width: showAgentTrigger() ? undefined : COMPOSER_CAPSULE_HEIGHT,
+                    minHeight: COMPOSER_GROUP_HEIGHT,
+                    width: showAgentTrigger() ? undefined : COMPOSER_GROUP_HEIGHT,
                     paddingHorizontal: showAgentTrigger() ? space.xs : 0,
-                    borderRadius: radii.pill,
+                    borderRadius: radii.md,
+                    borderCurve: "continuous",
                     backgroundColor: "transparent",
                     flexDirection: "row",
                     alignItems: "center",
@@ -8478,14 +8491,15 @@ function SessionComposer(props: SessionComposerProps) {
                       role="button"
                       accessibilityLabel={props.plusAccessibilityLabel}
                       accessibilityState={{ expanded: localPlusOpen() }}
-                      tooltip={<TooltipBubble shape="pill" text={tr("chat.polish.moreControls")} />}
+                      tooltip={<TooltipBubble text={tr("chat.polish.moreControls")} />}
                       onPress={togglePlus}
                       onMouseEnter={() => leftPlusHovered.set(true)}
                       onMouseLeave={() => leftPlusHovered.set(false)}
                       style={{
-                        width: showAgentTrigger() ? COMPOSER_INNER_CONTROL_SIZE : COMPOSER_CAPSULE_HEIGHT,
-                        height: showAgentTrigger() ? COMPOSER_INNER_CONTROL_SIZE : COMPOSER_CAPSULE_HEIGHT,
-                        borderRadius: radii.pill,
+                        width: showAgentTrigger() ? COMPOSER_INNER_CONTROL_SIZE : COMPOSER_GROUP_HEIGHT,
+                        height: showAgentTrigger() ? COMPOSER_INNER_CONTROL_SIZE : COMPOSER_GROUP_HEIGHT,
+                        borderRadius: radii.md,
+                        borderCurve: "continuous",
                         backgroundColor: localPlusOpen() ? palette().panelRaised : "transparent",
                         alignItems: "center",
                         justifyContent: "center",
@@ -8507,8 +8521,9 @@ function SessionComposer(props: SessionComposerProps) {
                     </View>
                   </View>
                   <If when={showAgentTrigger()}>
-                    <ComposerCapsuleDivider testID="composer-left-divider" hidden={hideLeftDivider} />
+                    <ComposerGroupDivider testID="composer-left-divider" hidden={hideLeftDivider} />
                     <AgentPickerTrigger
+                      anchor={props.menuAnchors.agent}
                       pane={props.pane}
                       paneId={props.paneId}
                       compact={collapseInline}
@@ -8553,6 +8568,7 @@ function SessionComposer(props: SessionComposerProps) {
                 </View>
                 <If when={showAgentTrigger()}>
                   <AgentPickerTrigger
+                    anchor={props.menuAnchors.agent}
                     pane={props.pane}
                     paneId={props.paneId}
                     compact={collapseInline}
@@ -8584,13 +8600,14 @@ function SessionComposer(props: SessionComposerProps) {
                 when={isTouch()}
                 else={
                   <>
-                    <If when={showEngineCapsule()}>
+                    <If when={showEngineGroup()}>
                       <View
                         testID="composer-right-capsule"
                         style={{
-                          minHeight: COMPOSER_CAPSULE_HEIGHT,
+                          minHeight: COMPOSER_GROUP_HEIGHT,
                           paddingHorizontal: space.xs,
-                          borderRadius: radii.pill,
+                          borderRadius: radii.md,
+                          borderCurve: "continuous",
                           backgroundColor: "transparent",
                           flexDirection: "row",
                           alignItems: "center",
@@ -8601,9 +8618,9 @@ function SessionComposer(props: SessionComposerProps) {
                         }}
                       >
                         <If when={showModelTrigger()}>
-                          <ModelReasoningCapsule
+                          <ModelPickerTrigger
                             primary={props.pane === 0}
-                            modelAnchor={props.modelAnchor}
+                            anchor={props.menuAnchors.model}
                             compact={collapseInline}
                             embedded
                             sessionId={props.sessionId}
@@ -8617,7 +8634,7 @@ function SessionComposer(props: SessionComposerProps) {
                           />
                         </If>
                         <If when={showModelTrigger() && showContextTrigger()}>
-                          <ComposerCapsuleDivider testID="composer-right-divider" hidden={hideRightDivider} />
+                          <ComposerGroupDivider testID="composer-right-divider" hidden={hideRightDivider} />
                         </If>
                         {contextTrigger(true)}
                       </View>
@@ -8625,10 +8642,11 @@ function SessionComposer(props: SessionComposerProps) {
                     <View
                       testID="composer-action-capsule"
                       style={{
-                        minHeight: COMPOSER_CAPSULE_HEIGHT,
-                        width: showPermissionTrigger() || (acpRunning() && canSend()) ? undefined : COMPOSER_CAPSULE_HEIGHT,
+                        minHeight: COMPOSER_GROUP_HEIGHT,
+                        width: showPermissionTrigger() || (acpRunning() && canSend()) ? undefined : COMPOSER_GROUP_HEIGHT,
                         paddingHorizontal: showPermissionTrigger() ? space.xs : 0,
-                        borderRadius: radii.pill,
+                        borderRadius: radii.md,
+                        borderCurve: "continuous",
                         backgroundColor: "transparent",
                         flexDirection: "row",
                         alignItems: "center",
@@ -8658,9 +8676,9 @@ function SessionComposer(props: SessionComposerProps) {
                 }
               >
                 <If when={showModelTrigger()}>
-                  <ModelReasoningCapsule
+                  <ModelPickerTrigger
                     primary={props.pane === 0}
-                    modelAnchor={props.modelAnchor}
+                    anchor={props.menuAnchors.model}
                     compact={collapseInline}
                     sessionId={props.sessionId}
                     deviceId={props.deviceId}
@@ -8699,7 +8717,6 @@ function SessionComposer(props: SessionComposerProps) {
         items={plusMenuItems()}
         placement="top"
         align="start"
-        itemShape="pill"
         onClose={closePlus}
       />
     </View>
@@ -8784,7 +8801,7 @@ function ComposerOverlays() {
 
       <PopupPresence when={quickActionMenuOpen()}>
         <PopupOverlay
-          anchor={quickActionsAnchor()}
+          anchor={quickActionTarget()?.plusAnchor()}
           placement="top"
           align="start"
           offset={6}
@@ -8799,7 +8816,7 @@ function ComposerOverlays() {
 
       <PopupPresence when={agentPickerOpen() && !isAgentPickerTargetHidden()}>
         <PopupOverlay
-          anchor={agentPickerAnchor()}
+          anchor={composerMenuAnchor(agentPickerTarget()?.paneId ?? "primary", "agent")}
           placement="top"
           align="start"
           offset={6}
@@ -8821,7 +8838,7 @@ function ComposerOverlays() {
 
       <PopupPresence when={permissionModePickerOpen()}>
         <PopupOverlay
-          anchor={permissionPillAnchor()}
+          anchor={composerMenuAnchor(permissionModeTarget()?.btw ? "btw" : permissionModeTarget() ? "secondary" : "primary", "permission")}
           placement="top"
           align={permissionModeAlign()}
           offset={6}
@@ -8844,7 +8861,7 @@ function ComposerOverlays() {
 
       <PopupPresence when={contextPopoverOpen() ? popoverContextUsage() : null}>
         {usage => <PopupOverlay
-          anchor={contextRingAnchor()}
+          anchor={composerMenuAnchor(composerPaneId(contextTargetPane()), "context")}
           placement="top"
           align={contextUsageAlign()}
           offset={6}
@@ -8940,8 +8957,7 @@ function agentPickerUsesAlternateCatalog(target: AgentPickerTarget | null): bool
   return wsId !== activeWorkspaceId() || dev !== activeSessionDevice();
 }
 
-function openAgentPickerFor(target: AgentPickerTarget, anchor: ViewRef | null): void {
-  agentPickerAnchor.set(anchor);
+function openAgentPickerFor(target: AgentPickerTarget): void {
   agentPickerTarget.set(target);
   closePickers("agent");
   if (target.pane !== 0) {
@@ -8959,6 +8975,7 @@ function openAgentPickerFor(target: AgentPickerTarget, anchor: ViewRef | null): 
 }
 
 function AgentPickerTrigger(props: {
+  anchor: Signal<ViewRef | null>;
   pane: 0 | 1 | "btw";
   paneId: SessionPaneId;
   compact: () => boolean;
@@ -8973,7 +8990,7 @@ function AgentPickerTrigger(props: {
   onFocusPane?: () => void;
   onHoverChange?: (hovered: boolean) => void;
 }) {
-  let triggerRef: ViewRef | null = null;
+  const bindTrigger = bindComposerTrigger(props.anchor);
   cleanup(() => props.onHoverChange?.(false));
   const sessionId = props.sessionId ?? activeSessionId;
   const locked = props.locked ?? (() => false);
@@ -8983,10 +9000,7 @@ function AgentPickerTrigger(props: {
   const openHere = () => agentPickerOpen() && (agentPickerTarget()?.pane ?? 0) === props.pane;
   return (
     <View
-      ref={el => {
-        triggerRef = el;
-        if (props.pane === 0) agentPickerAnchor.set(el);
-      }}
+      ref={bindTrigger}
       role="button"
       accessibilityLabel={label}
       onMouseEnter={() => props.onHoverChange?.(true)}
@@ -9008,7 +9022,6 @@ function AgentPickerTrigger(props: {
             hidden: props.hidden,
             locked,
           },
-          triggerRef,
         );
       }}
       style={{
@@ -9018,7 +9031,8 @@ function AgentPickerTrigger(props: {
         maxWidth: props.compact() ? 128 : 160,
         paddingLeft: props.embedded ? space.sm : space.sm + 2,
         paddingRight: space.sm + 2,
-        borderRadius: radii.pill,
+        borderRadius: radii.md,
+        borderCurve: "continuous",
         backgroundColor: openHere()
           ? props.embedded ? palette().panelRaised : palette().surfaceSubtle
           : "transparent",
@@ -9298,10 +9312,10 @@ async function selectReasoningForPickerTarget(modelId: string, presetId: string 
   selectModelForPickerTarget(modelId, { reasoningPreset: presetId, keepOpen: true });
 }
 
-/** Compact Model pill (reasoning & context settings live inside its picker). */
-function ModelReasoningCapsule(props: {
+/** The model picker also hosts reasoning and context settings. */
+function ModelPickerTrigger(props: {
   primary: boolean;
-  modelAnchor?: Signal<ViewRef | null>;
+  anchor: Signal<ViewRef | null>;
   compact: () => boolean;
   embedded?: boolean;
   sessionId?: () => string | null;
@@ -9314,11 +9328,8 @@ function ModelReasoningCapsule(props: {
   onFocusPane?: () => void;
   onHoverChange?: (hovered: boolean) => void;
 }) {
-  let modelTriggerRef: ViewRef | null = null;
-  cleanup(() => {
-    props.onHoverChange?.(false);
-    if (props.modelAnchor?.() === modelTriggerRef) props.modelAnchor?.set(null);
-  });
+  const bindTrigger = bindComposerTrigger(props.anchor);
+  cleanup(() => props.onHoverChange?.(false));
   const acpAgentType = computed(() => {
     if (props.btwMode) return null;
     const sid = props.sessionId ? props.sessionId() : activeSessionId();
@@ -9396,10 +9407,7 @@ function ModelReasoningCapsule(props: {
       }}
     >
       <View
-        ref={el => {
-          modelTriggerRef = el;
-          props.modelAnchor?.set(el);
-        }}
+        ref={bindTrigger}
         role="button"
         accessibilityLabel={props.modelAccessibilityLabel ?? "bot-capsule-trigger"}
         onMouseEnter={() => props.onHoverChange?.(true)}
@@ -9407,7 +9415,7 @@ function ModelReasoningCapsule(props: {
         onPress={() => {
           props.onFocusPane?.();
           modelPickerTarget.set(currentTarget());
-          modelPickerAnchor.set(modelTriggerRef);
+          modelPickerOwner.set(props.btwMode ? "btw" : props.primary ? "primary" : "secondary");
           const next = !modelPickerOpen();
           closePickers(next ? "model" : undefined);
           modelPickerOpen.set(next);
@@ -9432,7 +9440,8 @@ function ModelReasoningCapsule(props: {
           flexShrink: 1,
           maxWidth: props.compact() ? 184 : 340,
           paddingHorizontal: compactLayout() ? space.md : space.sm + 2,
-          borderRadius: radii.pill,
+          borderRadius: radii.md,
+          borderCurve: "continuous",
           flexDirection: "row",
           alignItems: "center",
           gap: space.chip,
@@ -9456,7 +9465,7 @@ function ModelReasoningCapsule(props: {
         focusVisibleStyle={focusRingStyle(-1)}
       >
         <If when={compactLayout()}>
-          <ControlBackground maxHeight={layout.phoneActionHeight} style={{ backgroundColor: palette().surfaceSubtle, borderRadius: radii.pill }} />
+          <ControlBackground maxHeight={layout.phoneActionHeight} style={{ backgroundColor: palette().surfaceSubtle, borderRadius: radii.md, borderCurve: "continuous" }} />
         </If>
         <Text
           style={{
@@ -9582,7 +9591,7 @@ function MentionHitRow(props: {
         flexDirection: "row",
         alignItems: "center",
         gap: space.hair,
-        borderRadius: radii.pill,
+        borderRadius: POPOVER_ROW_RADIUS,
         borderCurve: "continuous",
         backgroundColor: props.selected() ? listRowHoverBg() : "transparent",
         ...paintTransition(MOTION_DURATION.fast),
@@ -9763,7 +9772,7 @@ function MentionPopoverSurface(props: { placement: Placement; maxHeight?: number
         if (!inline() && !filtering()) browseHeight.set(event.bounds.size.height);
       }}
       style={[
-        overlayPopoverStyle(464, true),
+        overlayPopoverStyle(464),
         {
           width: sheetWidth(),
           maxHeight: props.maxHeight,
@@ -9818,7 +9827,7 @@ function MentionPopoverSurface(props: { placement: Placement; maxHeight?: number
                   style={{
                     minHeight: compactLayout() ? layout.touchTarget : 26,
                     paddingHorizontal: space.sm + 1,
-                    borderRadius: radii.pill,
+                    borderRadius: radii.md,
                     borderCurve: "continuous",
                     alignItems: "center",
                     justifyContent: "center",
@@ -9832,7 +9841,7 @@ function MentionPopoverSurface(props: { placement: Placement; maxHeight?: number
                   activeStyle={tactileActiveStyle(0.96)}
                 >
                   <If when={compactLayout() && active()}>
-                    <ControlBackground maxHeight={layout.phoneTabHeight} style={{ backgroundColor: palette().surfaceTertiary, borderRadius: radii.md }} />
+                    <ControlBackground maxHeight={layout.phoneTabHeight} style={{ backgroundColor: palette().surfaceTertiary, borderRadius: radii.md, borderCurve: "continuous" }} />
                   </If>
                   <Text
                     style={{
@@ -9864,7 +9873,7 @@ function MentionPopoverSurface(props: { placement: Placement; maxHeight?: number
                     accessibilityLabel={tr(row().label)} onPress={() => selectMentionSourceRow(row().id)}
                     accessibilityState={{ selected: selected() }}
                     style={{
-                      ...popoverPillRowStyle(selected()),
+                      ...singleLinePopoverRowStyle(selected()),
                       gap: space.sm,
                     }}
                     hoverStyle={popoverRowHoverStyle()}
@@ -9988,7 +9997,7 @@ function MentionPopoverSurface(props: { placement: Placement; maxHeight?: number
               flexShrink: 0,
               minHeight: 24,
               paddingHorizontal: space.sm + 1,
-              borderRadius: radii.pill,
+              borderRadius: radii.sm,
               borderCurve: "continuous",
               backgroundColor: palette().accentSoft,
               alignItems: "center",
@@ -10140,7 +10149,7 @@ function QuickActionsSurface(props: { placement: Placement }) {
   return (
     <View
       style={[
-        overlayPopoverStyle(320, true),
+        overlayPopoverStyle(320),
         {
           gap: space.sm,
           padding: space.md,
@@ -10166,7 +10175,7 @@ function QuickActionsSurface(props: { placement: Placement }) {
               label={action().label}
               variant="secondary"
               size="xs"
-              pill={true}
+              pill={false}
               style={compactLayout() ? { minHeight: layout.touchTarget } : undefined}
               onPress={() => void runQuickAction(action().id, target())}
             />
@@ -10236,7 +10245,7 @@ function AgentRow(props: {
         else void chooseAgentMode(props.choice.id);
       }}
       style={{
-        ...popoverPillRowStyle(false, rowDimmed()),
+        ...singleLinePopoverRowStyle(false, rowDimmed()),
         cursor: rowDisabled() ? (current() ? "default" : "not-allowed") : "pointer",
       }}
       hoverStyle={props.slidingHighlight || rowDisabled() ? undefined : popoverRowHoverStyle()}
@@ -10289,7 +10298,7 @@ function AgentSubmenuTriggerRow(props: {
       onMouseLeave={props.onMouseLeave}
       onLayout={event => props.onRowLayout(event.bounds.origin.y, event.bounds.size.height)}
       onPress={props.onPress}
-      style={popoverPillRowStyle()}
+      style={singleLinePopoverRowStyle()}
       activeStyle={popoverRowActiveStyle()}
       focusVisibleStyle={focusRingStyle(-1)}
     >
@@ -10347,7 +10356,7 @@ function AgentSubmenuContent(props: {
             <SlidingRowHighlight
               activeRect={() => props.locked() ? null : rowRects.rect(hoveredKey())}
               backgroundColor={listRowHoverBg}
-              radius={radii.pill}
+              radius={POPOVER_ROW_RADIUS}
             />
             <Each of={choices()} key={choice => choice.id}>
               {choice => (
@@ -10402,7 +10411,7 @@ function AgentSubmenuContent(props: {
             closePickers();
             openDeviceSettings("external-agents", props.settingsDeviceId());
           }}
-          style={popoverPillRowStyle()}
+          style={singleLinePopoverRowStyle()}
           hoverStyle={popoverRowHoverStyle()}
           activeStyle={popoverRowActiveStyle()}
           focusVisibleStyle={focusRingStyle(-1)}
@@ -10439,7 +10448,7 @@ function AgentSubmenuSurface(props: {
       onMouseEnter={props.onMouseEnter}
       onMouseLeave={props.onMouseLeave}
       style={[
-        overlayPopoverStyle(296, true),
+        overlayPopoverStyle(296),
         {
           minWidth: 196,
           gap: POPOVER_ROW_GAP,
@@ -10686,7 +10695,7 @@ function AgentPickerSurface(props: { placement: Placement }) {
     <View
       testID="agent-picker-popover"
       style={[
-        overlayPopoverStyle(280, true),
+        overlayPopoverStyle(280),
         {
           minWidth: 176,
           gap: POPOVER_ROW_GAP,
@@ -10716,7 +10725,7 @@ function AgentPickerSurface(props: { placement: Placement }) {
                     return rowRects.rect(key);
                   }}
                   backgroundColor={listRowHoverBg}
-                  radius={radii.pill}
+                  radius={POPOVER_ROW_RADIUS}
                 />
                 <If when={hasProfiles()}>
                   <Each of={profiles()} key={choice => choice.id}>
@@ -10792,7 +10801,7 @@ function AgentPickerSurface(props: { placement: Placement }) {
               role="button"
               accessibilityLabel="agent-submenu-back"
               onPress={() => mobileSubmenu.set(null)}
-              style={popoverPillRowStyle()}
+              style={singleLinePopoverRowStyle()}
               hoverStyle={popoverRowHoverStyle()}
               activeStyle={popoverRowActiveStyle()}
               focusVisibleStyle={focusRingStyle(-1)}
@@ -10920,7 +10929,6 @@ const MODEL_PICKER_COMPACT_MIN_WIDTH = 288;
 const MODEL_PICKER_MAX_WIDTH = 348;
 const MODEL_PICKER_COMPACT_MAX_WIDTH = 360;
 const MODEL_PICKER_INSET = space.chip;
-const MODEL_PICKER_ROW_RADIUS = concentricRadius(radii.xl, MODEL_PICKER_INSET);
 const MODEL_PICKER_ROW_PAD_X = 10;
 
 /** Strips noisy `.local` Bonjour suffixes from Fleet device headings while keeping full names searchable. */
@@ -11070,7 +11078,7 @@ function ModelPickerOverlay() {
   });
   return (
     <PopupOverlay
-      anchor={modelPickerAnchor()}
+      anchor={composerMenuAnchor(modelPickerOwner(), "model")}
       placement="top"
       align="start"
       offset={6}
@@ -11547,13 +11555,13 @@ function ModelPickerSurface(props: {
                 accessibilityLabel="model-picker-provider-filter"
                 accessibilityState={{ expanded: props.filterOpen, disabled: savingModel() }}
                 disabled={savingModel()}
-                tooltip={resolveTooltip(tr("sessions.modelFilterProvider"))}
+                tooltip={resolveTooltip(`${tr("sessions.modelFilterProvider")} · ${selected().label}`)}
                 onPress={() => props.onFilterOpen(!props.filterOpen)}
                 style={{
                   minHeight: 24,
                   maxWidth: 112,
                   paddingHorizontal: space.sm + 1,
-                  borderRadius: radii.pill,
+                  borderRadius: radii.sm,
                   borderCurve: "continuous",
                   backgroundColor: palette().accentSoft,
                   flexDirection: "row",
@@ -11571,6 +11579,8 @@ function ModelPickerSurface(props: {
                     fontSize: textSize(11),
                     lineHeight: textLineHeight(11, 1.3),
                     fontWeight: uiFontWeight("500"),
+                    minWidth: 0,
+                    flexShrink: 1,
                     numberOfLines: 1,
                     textOverflow: "ellipsis",
                   }}
@@ -11606,7 +11616,7 @@ function ModelPickerSurface(props: {
             style={{
               minHeight: 24,
               paddingHorizontal: space.sm + 2,
-              borderRadius: radii.pill,
+              borderRadius: radii.sm,
               borderCurve: "continuous",
               backgroundColor: !activeProvider() ? palette().segmentedThumbBg : "transparent",
               boxShadow: !activeProvider() ? palette().shadowCard : undefined,
@@ -11640,8 +11650,9 @@ function ModelPickerSurface(props: {
                   onPress={() => selectProvider(item().id)}
                   style={{
                     minHeight: 24,
+                    maxWidth: "100%",
                     paddingHorizontal: space.sm + 2,
-                    borderRadius: radii.pill,
+                    borderRadius: radii.sm,
                     borderCurve: "continuous",
                     backgroundColor: selected() ? palette().segmentedThumbBg : "transparent",
                     boxShadow: selected() ? palette().shadowCard : undefined,
@@ -11653,8 +11664,11 @@ function ModelPickerSurface(props: {
                   hoverStyle={selected() ? undefined : { backgroundColor: listRowHoverBg() }}
                   focusVisibleStyle={focusRingStyle(-1)}
                 >
-                  <Text
-                    style={{
+                  <OverflowText
+                    behavior="fade"
+                    overflowStyle="ellipsis"
+                    style={{ maxWidth: "100%" }}
+                    textStyle={{
                       color: selected() ? palette().text : palette().textMuted,
                       fontSize: textSize(12),
                       lineHeight: textLineHeight(12, 1.3),
@@ -11662,7 +11676,7 @@ function ModelPickerSurface(props: {
                     }}
                   >
                     {item().label}
-                  </Text>
+                  </OverflowText>
                 </View>
               );
             }}
@@ -11713,7 +11727,7 @@ function ModelPickerSurface(props: {
             justifyContent: "space-between",
             paddingHorizontal: space.md,
             minHeight: compactLayout() ? layout.touchTarget : 32,
-            borderRadius: radii.pill,
+            borderRadius: radii.md,
             borderCurve: "continuous",
             cursor: "pointer",
             userSelect: "none",
@@ -11771,7 +11785,7 @@ function ModelPickerSurface(props: {
               onMouseEnter={cancelModelConfigHoverLeave}
               onMouseLeave={scheduleModelConfigHoverLeave}
               style={[
-                overlayPopoverStyle(260, true),
+                overlayPopoverStyle(260),
                 {
                   width: 260,
                   padding: space.md,
@@ -12032,7 +12046,7 @@ function ModelPickerRow(props: {
         gap: space.hair,
         paddingHorizontal: MODEL_PICKER_ROW_PAD_X,
         paddingVertical: compactLayout() ? 10 : space.sm,
-        borderRadius: MODEL_PICKER_ROW_RADIUS,
+        borderRadius: POPOVER_ROW_RADIUS,
         borderCurve: "continuous",
         backgroundColor: props.highlighted || inspected()
           ? listRowHoverBg()
@@ -12074,7 +12088,8 @@ function ModelPickerRow(props: {
                 fontWeight: uiFontWeight("500"),
                 paddingHorizontal: space.chip + 1,
                 paddingVertical: 1,
-                borderRadius: radii.pill,
+                borderRadius: radii.xs,
+                borderCurve: "continuous",
                 backgroundColor: palette().surfaceSubtle,
               }}
             >
@@ -12157,8 +12172,6 @@ function ModelParamRail(props: {
   });
   const activeFrame = () => (!wrap() && props.value ? frames()[props.value] : undefined);
   const segHeight = () => Math.max(props.compact ? 30 : 26, lineBoxHeight(textLineHeight(12, 1.3)));
-  const trackRadius = () => (wrap() ? radii.md : radii.pill);
-  const segRadius = () => (wrap() ? radii.sm : radii.pill);
 
   return (
     <View
@@ -12170,7 +12183,7 @@ function ModelParamRail(props: {
         alignItems: "center",
         padding: 3,
         gap: wrap() ? 2 : 0,
-        borderRadius: trackRadius(),
+        borderRadius: radii.md,
         borderCurve: "continuous",
         backgroundColor: palette().segmentedTrackBg,
         opacity: props.disabled ? 0.55 : 1,
@@ -12187,7 +12200,7 @@ function ModelParamRail(props: {
               top: 3,
               width: frame().width,
               height: segHeight(),
-              borderRadius: segRadius(),
+              borderRadius: radii.sm,
               borderCurve: "continuous",
               backgroundColor: palette().segmentedThumbBg,
               boxShadow: palette().shadowCard,
@@ -12224,7 +12237,7 @@ function ModelParamRail(props: {
                 minWidth: wrap() ? 48 : 0,
                 height: segHeight(),
                 paddingHorizontal: 2,
-                borderRadius: segRadius(),
+                borderRadius: radii.sm,
                 borderCurve: "continuous",
                 alignItems: "center",
                 justifyContent: "center",
@@ -12476,7 +12489,8 @@ function ModelConfigPanelContent(props: {
             style={{
               minHeight: props.compact ? 36 : 32,
               paddingHorizontal: space.md,
-              borderRadius: radii.pill,
+              borderRadius: radii.md,
+              borderCurve: "continuous",
               backgroundColor: palette().segmentedTrackBg,
               justifyContent: "center",
             }}
@@ -12498,7 +12512,8 @@ function ModelConfigPanelContent(props: {
             style={{
               minHeight: props.compact ? 36 : 32,
               paddingHorizontal: space.md,
-              borderRadius: radii.pill,
+              borderRadius: radii.md,
+              borderCurve: "continuous",
               backgroundColor: palette().segmentedTrackBg,
               justifyContent: "center",
             }}
@@ -12597,7 +12612,8 @@ function ModelConfigPanelContent(props: {
               style={{
                 paddingHorizontal: space.chip,
                 paddingVertical: 1,
-                borderRadius: radii.pill,
+                borderRadius: radii.sm,
+                borderCurve: "continuous",
                 cursor: saving() ? "not-allowed" : "pointer",
                 userSelect: "none",
                 ...paintTransition(MOTION_DURATION.fast),
@@ -12644,7 +12660,7 @@ function ModelConfigPanelContent(props: {
                 height: Math.max(props.compact ? 36 : 32, lineBoxHeight(textLineHeight(12, 1.3)) + space.hair),
                 paddingLeft: space.md,
                 paddingRight: 3,
-                borderRadius: radii.pill,
+                borderRadius: radii.md,
                 borderCurve: "continuous",
                 borderWidth: 1,
                 borderColor: palette().borderFocus,
@@ -13023,7 +13039,8 @@ function SessionQueuedPanel(props: { model: SessionPaneModel; runtime: SessionPa
                   style={{
                     paddingHorizontal: space.sm,
                     paddingVertical: space.xs,
-                    borderRadius: radii.pill,
+                    borderRadius: radii.sm,
+                    borderCurve: "continuous",
                     cursor: "pointer",
                     userSelect: "none",
                     ...paintTransition(MOTION_DURATION.fast),
@@ -13431,7 +13448,7 @@ interface SessionPaneModel {
   stageQueuedEdit?: (entry: ReturnType<typeof queueForSession>[number], runtime: SessionPaneRuntime) => void;
   onFocusPane: () => void;
   selectSession: (id: string, deviceId?: string, workspaceId?: string | null) => void;
-  onOpenPermissionPicker: (anchor: ViewRef | null) => void;
+  onOpenPermissionPicker: () => void;
   mountEffects: (runtime: SessionPaneRuntime) => void;
   buildHeaderActions?: (runtime: SessionPaneRuntime) => JSX.Element | null;
   buildBanners: (runtime: SessionPaneRuntime, compact: boolean) => JSX.Element | null;
@@ -13948,7 +13965,7 @@ function createRegularSessionPaneModel(slot: RegularSessionSlot): SessionPaneMod
     },
     onFocusPane,
     selectSession: slot.selectSession,
-    onOpenPermissionPicker: anchor => {
+    onOpenPermissionPicker: () => {
       const id = slot.sessionId();
       if (!id) return;
       onFocusPane();
@@ -13963,7 +13980,6 @@ function createRegularSessionPaneModel(slot: RegularSessionSlot): SessionPaneMod
               turnId: slot.runningTurnId(),
             },
       );
-      permissionPillAnchor.set(anchor);
       permissionModeAlign.set("end");
       const next = !permissionModePickerOpen();
       closePickers();
@@ -14917,7 +14933,7 @@ function createBtwSessionPaneModel(compact: boolean): SessionPaneModel {
       if (compactLayout()) selectSession(id, dev, ws ?? undefined);
       else selectSecondarySession(id, dev, ws);
     },
-    onOpenPermissionPicker: anchor => {
+    onOpenPermissionPicker: () => {
       const parent = currentSideQuestionParent();
       if (!parent) return;
       activateBtw();
@@ -14929,7 +14945,6 @@ function createBtwSessionPaneModel(compact: boolean): SessionPaneModel {
         turnId: current()?.turnId ?? null,
         btw: true,
       });
-      permissionPillAnchor.set(anchor);
       permissionModeAlign.set("end");
       const next = !permissionModePickerOpen();
       closePickers();
@@ -15679,7 +15694,7 @@ function SessionPaneComposer(props: {
     runtime.plusOpen.set(next);
   };
 
-  const buildPlusItems = (isCollapsed: boolean, anchor: () => ViewRef | null, close: () => void): DropdownMenuItem[] => {
+  const buildPlusItems = (isCollapsed: boolean, close: () => void): DropdownMenuItem[] => {
     const fromPlus = (action: () => void) => () => {
       close();
       action();
@@ -15735,7 +15750,6 @@ function SessionPaneComposer(props: {
         accessibilityLabel: model.ids.plusActionsLabel,
         onSelect: fromPlus(() => {
           quickActionTarget.set(runtime);
-          quickActionsAnchor.set(anchor());
           closePickers("actions");
           quickActionMenuOpen.set(true);
         }),
@@ -15769,7 +15783,6 @@ function SessionPaneComposer(props: {
               hidden: model.agentHidden,
               locked: model.agentLocked,
             },
-            anchor(),
           );
         }),
       });
@@ -15782,7 +15795,7 @@ function SessionPaneComposer(props: {
       pane={model.composerPane}
       paneId={model.id}
       slash={runtime.slash}
-      modelAnchor={runtime.modelAnchor}
+      menuAnchors={runtime.menuAnchors}
       handoff={model.handoff}
       padX={() => runtime.projection.padX(compact)}
       sessionId={model.contextSessionId}
@@ -15899,7 +15912,8 @@ function SessionPaneComposer(props: {
                         gap: space.chip,
                         paddingHorizontal: space.sm,
                         paddingVertical: space.xs,
-                        borderRadius: radii.pill,
+                        borderRadius: radii.sm,
+                        borderCurve: "continuous",
                         backgroundColor: palette().surfaceTertiary,
                         cursor: "pointer",
                       }}
@@ -15920,7 +15934,8 @@ function SessionPaneComposer(props: {
                       paddingLeft: space.sm,
                       paddingRight: space.xs,
                       paddingVertical: space.hair,
-                      borderRadius: radii.pill,
+                      borderRadius: radii.sm,
+                      borderCurve: "continuous",
                       backgroundColor: palette().surfaceTertiary,
                     }}
                   >
@@ -15932,7 +15947,7 @@ function SessionPaneComposer(props: {
                       icon="close"
                       size="xs"
                       accessibilityLabel="miniapp-chat-detach"
-                      tooltip={<TooltipBubble shape="pill" text={tr("spaces.chat.detach", { name: claim().title || claim().appName })} />}
+                      tooltip={<TooltipBubble text={tr("spaces.chat.detach", { name: claim().title || claim().appName })} />}
                       onPress={() => detachMiniAppChat()}
                     />
                   </View>
@@ -16031,7 +16046,6 @@ function SessionPane(props: {
   let pendingTransferKey: string | null = null;
 
   const cardAnchor = signal<ViewRef | null>(null);
-  const modelAnchor = signal<ViewRef | null>(null);
   const plusAnchor = signal<ViewRef | null>(null);
   const plusOpen = signal(false);
   const caretBounds = signal<Bounds | null>(null);
@@ -16079,7 +16093,12 @@ function SessionPane(props: {
     setInputRef: ref => { inputRef = ref; },
     focusInput: () => inputRef?.focus(),
     cardAnchor,
-    modelAnchor,
+    menuAnchors: {
+      model: signal<ViewRef | null>(null),
+      agent: signal<ViewRef | null>(null),
+      permission: signal<ViewRef | null>(null),
+      context: signal<ViewRef | null>(null),
+    },
     plusAnchor,
     plusOpen,
     caretBounds,
@@ -16157,7 +16176,6 @@ function SessionPane(props: {
     pending: model.pendingTurnState,
     handoff: model.handoff ? () => model.handoff!() : undefined,
     anchor: cardAnchor,
-    modelAnchor: () => modelAnchor() ?? plusAnchor(),
     getInputRef: () => inputRef,
     focus: () => inputRef?.focus(),
     focused,
@@ -16532,7 +16550,7 @@ function SessionWorkspace(props: SessionsSceneProps) {
                 width: 24,
                 height: 24,
                 zIndex: 3,
-                borderRadius: radii.pill,
+                borderRadius: radii.sm,
                 borderCurve: "continuous",
                 borderWidth: 1,
                 borderColor: palette().borderSubtle,

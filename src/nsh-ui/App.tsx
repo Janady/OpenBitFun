@@ -132,7 +132,7 @@ import {
   collapsedWorkspaces,
   deleteSessionRow,
   deviceContext,
-  drawerOpen,
+  drawerOpen as dockedSidebarOpen,
   goBackScene,
   goForwardScene,
   initAppLocale,
@@ -149,6 +149,7 @@ import {
   openInAuxPane,
   openPathWorkspace,
   openRecentWorkspace,
+  openSessionList,
   flushShellLayout,
   persistShellLayout,
   recentWorkspaces,
@@ -157,6 +158,7 @@ import {
   sessionGrouping,
   sessionHasMore,
   sessionTotal,
+  sessionTreeRequest,
   splitPaneOpen,
   setAuxOwnerPane,
   setAuxPaneHeight,
@@ -169,7 +171,7 @@ import {
   swapAuxPanes,
   toggleAuxDockBottom,
   toggleAuxPane,
-  toggleDrawer,
+  toggleDrawer as toggleDockedSidebar,
   workspaces,
   workspacesLoaded,
   type AuxPaneSide,
@@ -1825,11 +1827,15 @@ function WindowControls() {
  * browsers, and phones.
  */
 async function pickAndOpenWorkspaceFolder(): Promise<void> {
+  const deviceId = deviceContext();
   try {
     await pickDirectoryForDevice({
+      deviceId,
       title: tr("shell.pickFolderTitle"),
       onSelect: selected => {
-        void openPathWorkspace(selected);
+        void openPathWorkspace(selected, deviceId).catch(error => {
+          pushToast(tr("shell.openFolderFailed", { error: errorText(error) }), "error");
+        });
       },
     });
   } catch (error) {
@@ -2317,7 +2323,7 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
         testID={!compactShell() && auxPaneOpen() && activeScene() === "sessions" ? "session-tools-toggle" : undefined}
         accessibilityLabel="aux-close"
         tooltip={compactShell() ? undefined : <TooltipBubble text={tr("nav.closeAuxPane")} shortcut={shortcutLabelFor("panel.toggleRight")} />}
-        style={compactShell() ? { width: layout.touchTarget, height: layout.touchTarget, borderRadius: radii.pill } : undefined}
+        style={compactShell() ? { width: layout.touchTarget, height: layout.touchTarget } : undefined}
         onPress={toggleAuxPane}
       />
     </View>
@@ -2841,9 +2847,24 @@ const desktopWorkbench = computed(() => nativeWindow() && trackableWorkbench());
 const showWorkbenchTabStrip = computed(() =>
   desktopWorkbench() || (!compactShell() && activeScene() !== "settings" && workbenchTabCount() >= 2),
 );
-/** 720–959: the sidebar is an overlay drawer instead of docking. */
-const overlayNav = computed(() => !compactShell() && shellWidth() > 0 && shellWidth() < layout.mediumDockMinWidth);
-const sidebarDocked = computed(() => drawerOpen() && !compactShell() && !overlayNav());
+/** Phones have a Sessions page or history drawer. Tablets have a temporary sidebar. */
+const sidebarPresentation = computed(() => {
+  if (compactShell()) return superAgentUi() ? "history" : "list";
+  return shellWidth() > 0 && shellWidth() < layout.mediumDockMinWidth ? "overlay" : "docked";
+});
+// Only the docked sidebar is persisted. A phone or tablet drawer is temporary,
+// including any dismiss callback delivered after the window has already widened.
+const overlayDrawerOpen = signal(false);
+const sidebarDocked = computed(() => sidebarPresentation() === "docked" && dockedSidebarOpen());
+const drawerOpen = computed(() => sidebarDocked() || overlayDrawerOpen());
+
+function toggleDrawer(): void {
+  switch (sidebarPresentation()) {
+    case "list": openSessionList(); break;
+    case "docked": toggleDockedSidebar(); break;
+    default: overlayDrawerOpen.update(open => !open);
+  }
+}
 
 const nativeWindowsCanvas = computed(() => nativeWindow() && windowPlatform() === "windows");
 const nativeMacCanvas = computed(() => nativeWindow() && windowPlatform() === "macos" && !compactShell());
@@ -3207,7 +3228,7 @@ function PhoneTopBar() {
               variant="quiet"
               accessibilityLabel="phone-back"
               onPress={handleBack}
-              style={{ width: layout.touchTarget, height: layout.touchTarget, borderRadius: radii.pill }}
+              style={{ width: layout.touchTarget, height: layout.touchTarget }}
             />
           }
         >
@@ -3218,8 +3239,8 @@ function PhoneTopBar() {
               variant="quiet"
               accessibilityLabel="phone-history"
               tooltip={tr("nav.openHistory")}
-              onPress={() => drawerOpen.set(true)}
-              style={{ width: layout.touchTarget, height: layout.touchTarget, borderRadius: radii.pill }}
+              onPress={() => overlayDrawerOpen.set(true)}
+              style={{ width: layout.touchTarget, height: layout.touchTarget }}
             />
           </If>
         </If>
@@ -3237,7 +3258,7 @@ function PhoneTopBar() {
               accessibilityLabel="phone-search"
               tooltip={tr("nav.search")}
               onPress={() => openGlobalSearch("", { trigger: "pointer" })}
-              style={{ width: layout.touchTarget, height: layout.touchTarget, borderRadius: radii.pill }}
+              style={{ width: layout.touchTarget, height: layout.touchTarget }}
             />
           </If>
           <If when={isTab()}>
@@ -3254,7 +3275,7 @@ function PhoneTopBar() {
                 flexShrink: 0,
                 alignItems: "center",
                 justifyContent: "center",
-                borderRadius: radii.pill,
+                borderRadius: radii.md, borderCurve: "continuous",
                 backgroundColor: "transparent",
                 cursor: "pointer",
                 userSelect: "none",
@@ -3295,7 +3316,7 @@ function NavigationDrawer(props: {
   dismissLabel: string;
   children: JSX.Element;
 }) {
-  const close = () => drawerOpen.set(false);
+  const close = () => overlayDrawerOpen.set(false);
   const sheet = createSheetMotion({ open: props.open, edge: () => "left", extent: props.width, onDismiss: close });
   effect(() => (props.open() ? registerEscapeDismiss(close) : undefined));
   return <If when={sheet.present()}>
@@ -3343,7 +3364,7 @@ function CompactDrawer(props: { open: () => boolean }) {
           accessibilityLabel="phone-drawer-search"
           tooltip={tr("nav.search")}
           onPress={() => {
-            drawerOpen.set(false);
+            overlayDrawerOpen.set(false);
             openGlobalSearch("", { trigger: "pointer" });
           }}
           style={{ width: layout.touchTarget, height: layout.touchTarget }}
@@ -3355,7 +3376,7 @@ function CompactDrawer(props: { open: () => boolean }) {
           accessibilityLabel="phone-new-conversation"
           tooltip={tr("sa.newConversation")}
           onPress={() => {
-            drawerOpen.set(false);
+            overlayDrawerOpen.set(false);
             startNewConversation();
           }}
           style={{ width: layout.touchTarget, height: layout.touchTarget }}
@@ -3363,7 +3384,7 @@ function CompactDrawer(props: { open: () => boolean }) {
       </View>
       <Scroll wheelLineHeight={desktopWheelLineHeight()} smoothWheel style={{ flex: 1, minHeight: 0 }} contentStyle={{ paddingHorizontal: space.sm, paddingBottom: space.lg }}>
         <If when={showCloudHistory()}>
-          <ConversationHistory onOpen={() => drawerOpen.set(false)} />
+          <ConversationHistory onOpen={() => overlayDrawerOpen.set(false)} />
         </If>
       </Scroll>
   </NavigationDrawer>;
@@ -3373,7 +3394,7 @@ function OverlaySidebarDrawer(props: { open: () => boolean }) {
   return <NavigationDrawer open={props.open} width={() => layout.navDrawerWidth} label={tr("tree.workspaces")}
     panelLabel="overlay-sidebar" dismissLabel="overlay-sidebar-scrim">
     <If when={!hasWindowsTitleBar()}><NavBar /></If>
-    <NavPanel onNavigate={() => drawerOpen.set(false)} />
+    <NavPanel onNavigate={() => overlayDrawerOpen.set(false)} />
   </NavigationDrawer>;
 }
 
@@ -3935,13 +3956,12 @@ function StudioApp() {
     }
   });
 
-  // Entering a compact layout folds the sidebar away; picking a scene there closes it again.
-  let wasOverlay = false;
+  // Start each drawer presentation closed without touching the desktop preference.
   effect(() => {
-    const overlay = compactShell() || overlayNav();
-    if (overlay && !wasOverlay) untracked(() => drawerOpen.set(false));
-    wasOverlay = overlay;
+    sidebarPresentation();
+    overlayDrawerOpen.set(false);
   });
+  let lastSessionTreeRequest = untracked(sessionTreeRequest);
   let lastScene = activeScene();
   let lastGroup = sceneGroupKey();
   let swapDir: -1 | 0 | 1 = 0;
@@ -3989,8 +4009,15 @@ function StudioApp() {
     const scene = activeScene();
     activeSessionId();
     activeConversationId();
+    const request = sessionTreeRequest();
+    const revealTree = request !== lastSessionTreeRequest && scene === "sessions";
+    lastSessionTreeRequest = request;
     if (scene !== lastScene) untracked(() => dismissAllTooltips());
-    if (untracked(() => compactShell() || overlayNav())) untracked(() => drawerOpen.set(false));
+    // Ordinary navigation closes the drawer. A simultaneous request for the
+    // session list instead reveals it, even when coming from another scene.
+    const presentation = untracked(sidebarPresentation);
+    overlayDrawerOpen.set(revealTree && presentation === "overlay");
+    if (revealTree && presentation === "docked") dockedSidebarOpen.set(true);
     if (scene !== lastScene && scene !== "sessions" && untracked(() => compactShell() && auxPaneOpen())) {
       untracked(() => auxPaneOpen.set(false));
     }
@@ -4058,7 +4085,7 @@ function StudioApp() {
                   navDragWidth = (navDragWidth ?? navWidth()) + delta;
                   if (navDragWidth < NAV_COLLAPSE_WIDTH) {
                     navDragWidth = null;
-                    drawerOpen.set(false);
+                    dockedSidebarOpen.set(false);
                     return;
                   }
                   setNavWidth(navDragWidth);
@@ -4209,13 +4236,13 @@ function StudioApp() {
           so native WebViews stay visible in docked, full-width, and sheet inspectors alike. */}
       <If when={!controllerPort()}><WhiteboardRenderer /></If>
       <BrowserPageLayer
-        overlayOccluded={Boolean((overlayNav() && drawerOpen()) || (compactShell() && drawerOpen() && superAgentUi()))}
+        overlayOccluded={overlayDrawerOpen()}
       />
       <If when={whiteboardWarmed() || (auxPaneOpen() && auxPaneTab() === "whiteboard")}>
         <WhiteboardLayer active={() => auxPaneOpen() && auxPaneTab() === "whiteboard"} />
       </If>
-      <CompactDrawer open={() => compactShell() && drawerOpen() && superAgentUi()} />
-      <OverlaySidebarDrawer open={() => overlayNav() && drawerOpen()} />
+      <CompactDrawer open={() => sidebarPresentation() === "history" && overlayDrawerOpen()} />
+      <OverlaySidebarDrawer open={() => sidebarPresentation() === "overlay" && overlayDrawerOpen()} />
       <If when={showCaptionDivider()}>
         <View
           testID="window-caption-divider"
