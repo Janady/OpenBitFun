@@ -369,6 +369,20 @@ any of them can be the entry, there is no home device, and the user never picks 
     the agent device needs an update. The bundled DSH profile advertises `_meta.openbitfunWorkspaceV1`
     and accepts only the OpenBitFun loopback endpoint. In these sessions DSH exposes the session
     device's tools and disables its local tools and presets.
+  - **Agent compatibility.** The same HTTP or stdio path serves agents that accept ACP's
+    `mcpServers`. Antigravity versions with lazy discovery get an eager loading hint for the
+    workspace server. The provider removes the proxy's display-only `toolSummary` argument.
+    Antigravity's single-choice questions go to the session's question mailbox even when ordinary
+    tools are auto-approved. A cancelled or expired question grants no permission.
+  - **Pi.** The pinned `pi-acp` adapter ignores `mcpServers`. For the built-in launch the peer
+    advertises `workspaceExtension` and starts Pi with only the session's tools. An ephemeral
+    launcher and extension live on the agent device. The user’s Pi configuration stays unchanged.
+    Each new or loaded session requires both a live, authenticated loopback stream from the Pi
+    child and a successful ACP setup response. Loss of the current child closes the link even if
+    its parent adapter is still alive. Settings flag versions below the adapter's RPC minimum.
+  - **Session options.** Native `configOptions` take precedence. A legacy `modes` list fills
+    a missing mode selector and uses `session/set_mode` only on a local connection or a peer
+    advertising `supportsSetMode`. Late observations cannot overwrite a confirmed selection.
   - **Project access.** The session host offers project listing, search,
     reads, edits and commands through its existing tool pipeline. It resolves the workspace, checks
     permissions and owns execution. The agent device cannot supply another root or change the session.

@@ -4091,8 +4091,11 @@ function AcpSection() {
                       testID={`acp-stop-${client().id}`} disabled={Boolean(acpBusy())}
                       onPress={() => void stopAcpClient(client().id)} />
                   </If>
-                  <If when={acpProbes()[client().id]?.cliInstallable && !acpProbes()[client().id]?.tool?.installed}>
-                    <Button label={acpBusy() === client().id ? tr("common.installing") : tr("settings.acp.installCli")}
+                  <If when={acpProbes()[client().id]?.cliInstallable &&
+                    (acpProbes()[client().id]?.updateRequired || !acpProbes()[client().id]?.tool?.installed)}>
+                    <Button label={acpProbes()[client().id]?.updateRequired
+                      ? tr(acpBusy() === client().id ? "common.updating" : "settings.acp.updateCli")
+                      : tr(acpBusy() === client().id ? "common.installing" : "settings.acp.installCli")}
                       variant="outline" size="sm" pill={false}
                       testID={`acp-install-${client().id}`} disabled={Boolean(acpBusy())}
                       onPress={() => void installAcpClient(client().id)} />

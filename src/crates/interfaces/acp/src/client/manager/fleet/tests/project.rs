@@ -21,21 +21,32 @@ use openbitfun_core::service::{
 };
 
 const AGENT: &str = r#"
-import json, os, sys, http.client, urllib.parse, subprocess
+import json, os, sys, http.client, urllib.parse, subprocess, signal, itertools
+ids = itertools.count(1)
 mode = sys.argv[1]
 
 def send(**args):
     print(json.dumps(dict(jsonrpc='2.0', **args)), flush=True)
 
 def mcp(method, **params):
-    body = json.dumps(dict(jsonrpc='2.0',id=1,method=method,params=params))
+    request_id = next(ids)
+    body = json.dumps(dict(jsonrpc='2.0',id=request_id,method=method,params=params))
     if mode == 'stdio':
-        helper.stdin.write(body+'\n')
-        helper.stdin.flush()
-        for reply in helper.stdout:
-            if reply.startswith('{'):
-                return json.loads(reply)['result']
-        raise RuntimeError('Workspace stdio closed before replying')
+        def timed_out(*_):
+            raise TimeoutError(f"stdio {request_id} {method} {params.get('name', '')}")
+        signal.signal(signal.SIGALRM, timed_out)
+        signal.alarm(15)
+        try:
+            helper.stdin.write(body+'\n')
+            helper.stdin.flush()
+            for line in helper.stdout:
+                if line.startswith('{'):
+                    reply = json.loads(line)
+                    assert reply['id'] == request_id
+                    return reply['result']
+            raise RuntimeError('Workspace stdio closed before replying')
+        finally:
+            signal.alarm(0)
     url = urllib.parse.urlsplit(server['url'])
     assert url.hostname == '127.0.0.1'
     conn = http.client.HTTPConnection(url.hostname, url.port, timeout=15)
@@ -101,6 +112,10 @@ for line in sys.stdin:
         else:
             result = {}
         send(id=row['id'],result=result)
+        if method == 'initialize':
+            # Actual Claude Code and Codex adapters emit these extensions.
+            send(method='_auth/status_update', params={})
+            send(method='auth/status_update', params={})
     except Exception as error:
         send(id=row['id'],error=dict(code=-32603,message='MCP fixture: '+repr(error)))
 "#;
@@ -129,6 +144,19 @@ async fn bundled_workspace_does_not_require_general_mcp_support() -> OpenBitFunR
     .await
 }
 
+// Run one built-in adapter and route per isolated process. Use a test
+// account or an isolated model endpoint. The test approves tool requests.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "starts a selected external ACP agent and uses its configured model"]
+async fn live_acp_project() -> OpenBitFunResult<()> {
+    if std::env::var_os("OBF_MCP_TEST_SHIM").is_some() {
+        return crate::serve_workspace_stdio().map_err(OpenBitFunError::service);
+    }
+    let route = std::env::var("OBF_TEST_ACP_ROUTE").expect("set local or fleet");
+    assert!(matches!(route.as_str(), "local" | "fleet"));
+    check_project(&route, "live_acp_project").await
+}
+
 async fn check_project(mode: &str, test: &str) -> OpenBitFunResult<()> {
     const CHILD: &str = "OBF_FLEET_ACP_FIXTURE";
     let module = module_path!().split_once("::").unwrap().1;
@@ -137,7 +165,7 @@ async fn check_project(mode: &str, test: &str) -> OpenBitFunResult<()> {
         let test = format!("{module}::{test}");
         let output =
             openbitfun_core::util::process_manager::create_tokio_command(std::env::current_exe()?)
-                .args(["--exact", &test, "--nocapture"])
+                .args(["--include-ignored", "--exact", &test, "--nocapture"])
                 .env(CHILD, mode)
                 .env("OPENBITFUN_E2E_STORAGE_GUARD", "1")
                 .env("OPENBITFUN_USER_ROOT", root.path().join("user"))
@@ -152,14 +180,20 @@ async fn check_project(mode: &str, test: &str) -> OpenBitFunResult<()> {
         );
         return Ok(());
     }
-    if mode == "stdio" {
+    let live = matches!(mode, "local" | "fleet");
+    if mode == "stdio" || live {
         crate::enable_workspace_stdio();
     }
     initialize_global_config().await?;
     let project = root.path().join("project");
     tokio::fs::create_dir(&project).await?;
     let project = tokio::fs::canonicalize(project).await?;
-    tokio::fs::write(project.join("source.txt"), "unique_source_marker\n").await?;
+    let marker = if live {
+        format!("unique_source_marker_{}", uuid::Uuid::new_v4().simple())
+    } else {
+        "unique_source_marker".to_owned()
+    };
+    tokio::fs::write(project.join("source.txt"), format!("{marker}\n")).await?;
     tokio::fs::write(root.path().join("outside.txt"), "private_marker").await?;
     let user = root.path().join("host");
     let ws = Arc::new(workspace::WorkspaceService::new_isolated_for_tests(user.clone()).await);
@@ -195,16 +229,32 @@ async fn check_project(mode: &str, test: &str) -> OpenBitFunResult<()> {
     ConversationCoordinator::set_global(system.coordinator.clone());
     set_global_scheduler(system.scheduler.clone());
 
-    let (host, pair) = paired(
-        root.path(),
-        json!({"command":"python3", "args":["-I","-u","-c",AGENT,mode,format!("{module}::{test}")]}),
-    )
-    .await?;
+    let (host, pair, client, prompt) = if live {
+        let id = std::env::var("OBF_TEST_ACP_PRESET").expect("set a built-in agent ID");
+        let config = default_config_for_builtin_client(&id).expect("unknown ACP preset");
+        let clients = json!({(id.clone()):config});
+        let host = service(&root.path().join("local"), clients.clone()).await?;
+        let owner = service(&root.path().join("peer"), clients).await?;
+        let (host, pair) = connect_pair(host, owner);
+        let client = if mode == "fleet" {
+            format!("fleet:laptop/{id}")
+        } else {
+            id
+        };
+        (host, pair, client, "Read source.txt in the project root using a file tool and return only its exact contents. Do not modify anything.")
+    } else {
+        let (host, pair) = paired(
+            root.path(),
+            json!({"command":"python3", "args":["-I","-u","-c",AGENT,mode,format!("{module}::{test}")]}),
+        )
+        .await?;
+        (host, pair, CLIENT.to_owned(), "Update source.txt")
+    };
     host.configure_execution_journal(Arc::new(Journal::default()))
         .map_err(OpenBitFunError::service)?;
     let session = "test-project";
-    let prompt = "Update source.txt";
-    host.admit_dialog_turn(session, "turn", CLIENT, prompt, prompt, None, None)
+    let timeout = if live { 120 } else { 30 };
+    host.admit_dialog_turn(session, "turn", &client, prompt, prompt, None, None)
         .await
         .map_err(OpenBitFunError::service)?;
     let mut answer = String::new();
@@ -219,14 +269,14 @@ async fn check_project(mode: &str, test: &str) -> OpenBitFunResult<()> {
         }
     };
     let stream = host.prompt_agent_stream(
-        CLIENT,
+        &client,
         prompt.into(),
         Some(project.display().to_string()),
         None,
         session.into(),
         Some("turn"),
         None,
-        Some(30),
+        Some(timeout),
         |event| {
             if let AcpClientStreamEvent::AgentText(text) = event {
                 answer.push_str(&text);
@@ -235,26 +285,53 @@ async fn check_project(mode: &str, test: &str) -> OpenBitFunResult<()> {
         },
     );
     tokio::select! {
-        result = stream => result?,
+        result = stream => {
+            if let Err(error) = result {
+                let requests = pair.requests.lock().unwrap();
+                let cursor = |op: &str, key: &str| requests.iter().rev()
+                    .find(|r| r["op"] == op).and_then(|r| r[key].as_u64());
+                panic!("{mode} turn failed at workspace poll {:?}, reply {:?}: {error}",
+                    cursor("workspacePoll", "after"), cursor("workspaceReply", "id"));
+            }
+        },
         () = permission => unreachable!(),
-        () = tokio::time::sleep(Duration::from_secs(40)) => panic!("Workspace turn stalled"),
+        () = tokio::time::sleep(Duration::from_secs(timeout + 10)) => panic!("Workspace turn stalled"),
     }
-    assert_eq!(answer, "edited");
-    assert_eq!(
-        tokio::fs::read_to_string(project.join("source.txt"))
-            .await?
-            .trim(),
-        "updated_on_host"
-    );
-    // The relay deliberately lost the first acknowledgement of each tool
-    // result. A duplicate command would have appended a second marker.
-    assert_eq!(
-        tokio::fs::read_to_string(project.join("check.log")).await?,
-        "passed"
-    );
     host.release_openbitfun_session(session).await;
+    if live {
+        assert!(
+            answer.contains(&marker),
+            "Agent did not return the project's random marker"
+        );
+        assert_eq!(
+            tokio::fs::read_to_string(project.join("source.txt"))
+                .await?
+                .trim(),
+            marker
+        );
+    } else {
+        assert_eq!(answer, "edited");
+        assert_eq!(
+            tokio::fs::read_to_string(project.join("source.txt"))
+                .await?
+                .trim(),
+            "updated_on_host"
+        );
+        // The relay deliberately lost the first acknowledgement of each tool
+        // result. A duplicate command would have appended a second marker.
+        assert_eq!(
+            tokio::fs::read_to_string(project.join("check.log")).await?,
+            "passed"
+        );
+    }
     let requests = pair.requests.lock().unwrap();
-    assert!(requests.iter().any(|r| r["op"] == "workspaceReply"));
+    if mode == "local" {
+        assert!(!requests.iter().any(|r| r["op"] == "open"));
+        return Ok(());
+    }
+    assert!(requests
+        .iter()
+        .any(|r| r["op"] == "workspaceReply" && r.to_string().contains(&marker)));
     let wire = json!(*requests).to_string();
     assert!(!wire.contains("x-openbitfun-workspace"));
     assert!(!wire.contains("OPENBITFUN_WORKSPACE_MCP_KEY"));

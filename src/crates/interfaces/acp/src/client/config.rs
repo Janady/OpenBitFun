@@ -86,6 +86,9 @@ pub struct AcpClientRequirementProbe {
     pub preset_name: Option<String>,
     #[serde(default)]
     pub cli_installable: bool,
+    /// Minimum supported CLI version, present only for a known outdated tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_required: Option<String>,
     pub id: String,
     pub tool: AcpRequirementProbeItem,
     #[serde(default)]

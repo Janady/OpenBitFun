@@ -1,6 +1,8 @@
 mod delegation;
 mod fleet;
 pub use fleet::{FleetAcpDevice, FleetAcpPeers};
+mod interaction;
+mod modes;
 mod replay;
 mod steering;
 use std::collections::HashMap;
@@ -20,8 +22,8 @@ use agent_client_protocol::schema::{
     PermissionOption, PermissionOptionKind, ProtocolVersion, RequestPermissionOutcome,
     RequestPermissionRequest, RequestPermissionResponse, ResumeSessionRequest,
     ResumeSessionResponse, SelectedPermissionOutcome, SessionConfigOption,
-    SessionConfigOptionValue, SessionModelState, SetSessionConfigOptionRequest,
-    SetSessionModelRequest, StopReason,
+    SessionConfigOptionValue, SessionModeState, SessionModelState, SetSessionConfigOptionRequest,
+    SetSessionModeRequest, SetSessionModelRequest, StopReason,
 };
 use agent_client_protocol::{
     ActiveSession, Agent, ByteStreams, Client, ConnectionTo, Error, SessionMessage,
@@ -63,12 +65,12 @@ use super::requirements::{
     acp_requirement_spec, apply_command_environment, apply_fallback_proxy_environment,
     detect_os_proxy_env, has_explicit_proxy_env, install_npm_cli_package,
     install_remote_npm_cli_package, predownload_npm_adapter, probe_executable, probe_npm_adapter,
-    probe_remote_executable, probe_remote_npx_adapter, proxy_env_from_config,
+    probe_remote_executable, probe_remote_npx_adapter, proxy_env_from_config, required_tool_update,
     resolve_configured_command, ResolvedProxyEnv,
 };
 use super::session_options::{
-    model_config_id, session_options_from_state, AcpAvailableCommand, AcpSessionContextUsage,
-    AcpSessionOptions,
+    legacy_mode_option, model_config_id, session_options_from_state, AcpAvailableCommand,
+    AcpSessionContextUsage, AcpSessionOptions,
 };
 use super::session_persistence::AcpSessionPersistence;
 pub use super::session_persistence::CreateAcpFlowSessionRecordResponse;
@@ -213,6 +215,7 @@ impl Drop for AcpPendingPermissionGuard {
 }
 
 struct AcpClientConnection {
+    antigravity_questions: AtomicBool,
     supports_steering: AtomicBool,
     detached_after_stop: AtomicBool,
     id: String,
@@ -231,6 +234,7 @@ struct AcpRemoteSession {
     delegation: Option<delegation::Binding>,
     metadata: watch::Sender<Option<AcpSessionOptions>>,
     active: Option<ActiveSession<'static, Agent>>,
+    modes: Option<SessionModeState>,
     models: Option<SessionModelState>,
     legacy_model_selected: bool,
     config_options: Vec<SessionConfigOption>,
@@ -290,6 +294,7 @@ impl AcpRemoteSession {
             delegation: None,
             active: None,
             stop_requested: watch::channel(()).0,
+            modes: None,
             models: None,
             legacy_model_selected: false,
             config_options: Vec::new(),
@@ -357,6 +362,10 @@ impl AcpRemoteSession {
             self.context_usage.as_ref(),
             self.legacy_model_selected,
         );
+        options.config_options.extend(legacy_mode_option(
+            self.modes.as_ref(),
+            &self.config_options,
+        ));
         options.supports_agent_handoff = true;
         options.available_commands = Some(self.available_commands.clone());
         options.agent_disconnected = self.active.is_none();
@@ -849,12 +858,20 @@ impl AcpClientService {
                 Some(adapter) => Some(probe_npm_adapter(adapter.package, adapter.bin).await),
                 None => None,
             };
+            let update_required = required_tool_update(&id, configs.get(&id), &tool, false);
             let runnable = tool.installed
+                && update_required.is_none()
                 && adapter
                     .as_ref()
                     .map(|adapter| adapter.installed)
                     .unwrap_or(true);
             let mut notes = Vec::new();
+            if let Some(minimum) = &update_required {
+                notes.push(format!(
+                    "{} {minimum} or newer is required",
+                    spec.tool_command
+                ));
+            }
             if !tool.installed {
                 notes.push(format!("{} is not available on PATH", spec.tool_command));
             }
@@ -879,6 +896,7 @@ impl AcpClientService {
             probes.push(AcpClientRequirementProbe {
                 preset_name: builtin_acp_client_preset(&id).map(|preset| preset.name.to_owned()),
                 cli_installable: spec.install_package.is_some(),
+                update_required,
                 id,
                 tool,
                 adapter,
@@ -1104,12 +1122,20 @@ impl AcpClientService {
                 ),
                 None => None,
             };
+            let update_required = required_tool_update(&id, config.as_ref(), &tool, true);
             let runnable = tool.installed
+                && update_required.is_none()
                 && adapter
                     .as_ref()
                     .map(|adapter| adapter.installed)
                     .unwrap_or(true);
             let mut notes = Vec::new();
+            if let Some(minimum) = &update_required {
+                notes.push(format!(
+                    "{} {minimum} or newer is required",
+                    spec.tool_command
+                ));
+            }
             if !tool.installed {
                 notes.push(format!(
                     "{} is not available on remote PATH",
@@ -1134,6 +1160,7 @@ impl AcpClientService {
             probes.push(AcpClientRequirementProbe {
                 preset_name: builtin_acp_client_preset(&id).map(|preset| preset.name.to_owned()),
                 cli_installable: spec.install_package.is_some(),
+                update_required,
                 id,
                 tool,
                 adapter,
@@ -1320,6 +1347,7 @@ impl AcpClientService {
 
         let service_for_task = service.clone();
         let connect_task = tokio::spawn(async move {
+            let initialized_client = connection_for_task.clone();
             let result = Client
                 .builder()
                 .name("openbitfun-acp-client")
@@ -1354,6 +1382,10 @@ impl AcpClientService {
                             env!("CARGO_PKG_VERSION"),
                         ));
                     let initialize_response = cx.send_request(init).block_task().await?;
+                    initialized_client.antigravity_questions.store(
+                        interaction::is_antigravity(&initialize_response),
+                        Ordering::Release,
+                    );
                     let steering = initialize_response
                         .meta
                         .as_ref()
@@ -1990,7 +2022,9 @@ impl AcpClientService {
             &mut session,
         )
         .await?;
-        session.publish_metadata();
+        // A queued option update can replace a legacy picker with a native one.
+        drain_pending_session_metadata_updates(&mut session, false).await?;
+        let snapshot = session.publish_metadata();
         let active = session
             .active
             .as_ref()
@@ -1998,27 +2032,33 @@ impl AcpClientService {
         let remote_session_id = active.session_id().to_string();
         let connection = active.connection();
 
-        if !session
+        if session
             .config_options
             .iter()
-            .any(|option| option.id.to_string() == request.config_id)
+            .any(|option| option.id.0.as_ref() == request.config_id)
         {
-            return Err(OpenBitFunError::NotFound(format!(
-                "ACP session config option not found: {}",
-                request.config_id
-            )));
+            let response = connection
+                .send_request(SetSessionConfigOptionRequest::new(
+                    remote_session_id,
+                    request.config_id,
+                    request.value.into_protocol_value(),
+                ))
+                .block_task()
+                .await
+                .map_err(protocol_error)?;
+            session.set_config_options(response.config_options);
+        } else {
+            let mode = modes::legacy_selection(&snapshot, &request.config_id, request.value)?;
+            connection
+                .send_request(SetSessionModeRequest::new(remote_session_id, mode.clone()))
+                .block_task()
+                .await
+                .map_err(protocol_error)?;
+            // set_mode returns an empty acknowledgement. A notification queued
+            // with it can supply a more recent mode or a new native picker.
+            session.update_current_mode(&mode);
+            drain_pending_session_metadata_updates(&mut session, false).await?;
         }
-
-        let response = connection
-            .send_request(SetSessionConfigOptionRequest::new(
-                remote_session_id,
-                request.config_id,
-                request.value.into_protocol_value(),
-            ))
-            .block_task()
-            .await
-            .map_err(protocol_error)?;
-        session.set_config_options(response.config_options);
         let options = session.publish_metadata();
         if let Some(path) = session_storage_path.as_deref() {
             self.session_persistence
@@ -2378,6 +2418,7 @@ impl AcpClientService {
                             matches!(
                                 e,
                                 AcpClientStreamEvent::ConfigOptionsUpdated(_)
+                                    | AcpClientStreamEvent::CurrentModeUpdated(_)
                                     | AcpClientStreamEvent::AvailableCommandsUpdated(_)
                             )
                         }) {
@@ -2985,6 +3026,14 @@ impl AcpClientService {
         last_resume_error: Option<String>,
         require_restore: bool,
     ) -> OpenBitFunResult<()> {
+        // Older fleet relays reject set_mode, even when their underlying
+        // agent advertises modes. Keep their native config path available.
+        let modes = match &client.launch {
+            StartClientConfig::Fleet(target) if target.supports_set_mode.get() != Some(&true) => {
+                None
+            }
+            _ => response.modes.clone(),
+        };
         let models = response.models.clone();
         let config_options = response.config_options.clone();
         let active = match existing {
@@ -3046,6 +3095,8 @@ impl AcpClientService {
             );
             session.active = Some(active);
         }
+        session.modes = modes;
+        session.set_config_options(Vec::new());
         update_session_from_events(session, &metadata);
         session.models = models;
         if let Some(options) = config_options {
@@ -3136,7 +3187,18 @@ impl AcpClientService {
                 }
             }
         }
-        let permission_mode = self.permission_mode_for_session(&key);
+        // Antigravity sends single-choice questions through request_permission
+        // with every answer marked allow_once. Never apply a tool approval to one.
+        let question = request.tool_call.tool_call_id.0.starts_with("interaction_")
+            && self
+                .clients
+                .get(connection_id)
+                .is_some_and(|client| client.antigravity_questions.load(Ordering::Acquire));
+        let permission_mode = if question {
+            AcpClientPermissionMode::Ask
+        } else {
+            self.permission_mode_for_session(&key)
+        };
         match permission_mode {
             AcpClientPermissionMode::AllowOnce => {
                 return Ok(select_permission_by_kind(
@@ -3177,6 +3239,19 @@ impl AcpClientService {
             service: self.clone(),
             permission_id: permission_id.clone(),
         };
+        if question {
+            // A direct, non-interactive ACP invocation has no admitted turn.
+            let (Some(ctx), Some(turn)) = (context.as_ref(), dialog_turn_id.as_deref()) else {
+                return Ok(permission_response(None));
+            };
+            // Reuse ACP's disconnect and cancellation path. Dropping the
+            // question future also retires its replayable mailbox entry.
+            return Ok(tokio::select! {
+                biased;
+                _ = rx => permission_response(None),
+                answer = self.ask_interaction(ctx, turn, &permission_id, &request) => answer,
+            });
+        }
         let agent_id = context
             .as_ref()
             .map(|ctx| format!("acp:{}", ctx.client_id))
@@ -3654,6 +3729,7 @@ fn current_unix_timestamp_ms() -> u64 {
 impl AcpClientConnection {
     fn new(id: String, client_id: String, launch: impl Into<StartClientConfig>) -> Self {
         Self {
+            antigravity_questions: AtomicBool::new(false),
             supports_steering: AtomicBool::new(false),
             detached_after_stop: AtomicBool::new(false),
             id,
@@ -4202,6 +4278,7 @@ fn update_session_from_events(session: &mut AcpRemoteSession, events: &[AcpClien
             AcpClientStreamEvent::ContextUsageUpdated(_)
                 | AcpClientStreamEvent::AvailableCommandsUpdated(_)
                 | AcpClientStreamEvent::ConfigOptionsUpdated(_)
+                | AcpClientStreamEvent::CurrentModeUpdated(_)
         )
     }) {
         session.publish_metadata();
@@ -4234,14 +4311,16 @@ fn update_session_available_commands(
 }
 
 fn update_session_config_options(session: &mut AcpRemoteSession, events: &[AcpClientStreamEvent]) {
-    let Some(options) = events.iter().rev().find_map(|event| match event {
-        AcpClientStreamEvent::ConfigOptionsUpdated(options) => Some(options.clone()),
-        _ => None,
-    }) else {
-        return;
-    };
-
-    session.set_config_options(options);
+    // Replay can contain both a complete config snapshot and a mode delta.
+    for event in events {
+        match event {
+            AcpClientStreamEvent::ConfigOptionsUpdated(options) => {
+                session.set_config_options(options.clone())
+            }
+            AcpClientStreamEvent::CurrentModeUpdated(mode) => session.update_current_mode(mode),
+            _ => {}
+        }
+    }
 }
 
 pub(super) fn protocol_error(error: impl std::fmt::Display) -> OpenBitFunError {

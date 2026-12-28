@@ -3,13 +3,16 @@
 
 mod stdio;
 
-use super::WorkspaceCall;
+use super::{integration::Integration, WorkspaceCall};
 use agent_client_protocol::schema::{HttpHeader, McpServer, McpServerHttp};
 use axum::{
     extract::{DefaultBodyLimit, FromRequest, Request, State},
     http::StatusCode,
-    response::{IntoResponse, Response},
-    routing::post,
+    response::{
+        sse::{Event, KeepAlive, Sse},
+        IntoResponse, Response,
+    },
+    routing::{get, post},
     Json, Router,
 };
 use serde_json::{json, Value};
@@ -21,19 +24,26 @@ use std::{
 use tokio::sync::{oneshot, Notify};
 use tokio_util::sync::CancellationToken;
 
-const NAME: &str = "openbitfun_workspace";
+pub(super) const NAME: &str = "openbitfun_workspace";
 const HEADER: &str = "x-openbitfun-workspace";
 const MAX_PENDING: usize = 16;
 const MAX_REQUEST: usize = 1024 * 1024;
 const CLOSED: &str = "Workspace tool connection closed.";
 
 pub(super) struct Endpoint {
-    bound: tokio::sync::OnceCell<(bool, Value)>,
+    bound: tokio::sync::OnceCell<Binding>,
     state: Arc<Server>,
+}
+
+struct Binding {
+    stdio: bool,
+    port: u16,
+    config: Value,
 }
 
 // Transport tasks hold this state, never the Endpoint that owns their lifetime.
 struct Server {
+    integration: Arc<Integration>,
     key: String,
     queue: Mutex<Queue>,
     ready: Notify,
@@ -132,8 +142,14 @@ impl Server {
 }
 
 impl Endpoint {
+    #[cfg(test)]
     pub(super) fn new() -> Arc<Self> {
+        Self::with_integration(Default::default())
+    }
+
+    pub(super) fn with_integration(integration: Integration) -> Arc<Self> {
         let state = Arc::new(Server {
+            integration: Arc::new(integration),
             key: uuid::Uuid::new_v4().to_string(),
             queue: Mutex::default(),
             ready: Notify::new(),
@@ -145,27 +161,38 @@ impl Endpoint {
         })
     }
 
+    pub(super) fn integration(&self) -> &Arc<Integration> {
+        &self.state.integration
+    }
+
+    pub(super) async fn extension_credentials(&self) -> Result<(u16, &str), String> {
+        Ok((self.bind(false).await?.port, &self.state.key))
+    }
+
+    pub(super) async fn server(&self, stdio: bool) -> Result<&Value, String> {
+        Ok(&self.bind(stdio).await?.config)
+    }
+
     // Negotiate first, then bind just one transport for this child. Session
     // load/resume and retries must use the same endpoint and credentials.
-    pub(super) async fn server(&self, stdio: bool) -> Result<&Value, String> {
+    async fn bind(&self, stdio: bool) -> Result<&Binding, String> {
         if self.state.stop.is_cancelled() {
             return Err(CLOSED.into());
         }
-        let (selected, config) = self
+        let bound = self
             .bound
             .get_or_try_init(|| async {
                 let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
                     .await
                     .map_err(|error| format!("Cannot start workspace MCP server: {error}"))?;
+                let address = listener.local_addr().map_err(|e| e.to_string())?;
                 let config = if stdio {
                     stdio::start(listener, self.state.clone())?
                 } else {
-                    let url = format!(
-                        "http://{}/mcp",
-                        listener.local_addr().map_err(|e| e.to_string())?
-                    );
+                    let url = format!("http://{address}/mcp");
                     let app = Router::new()
                         .route("/mcp", post(handle))
+                        .route("/pi/session", get(pi_session))
                         .layer(DefaultBodyLimit::max(MAX_REQUEST))
                         .with_state(self.state.clone());
                     let shutdown = self.state.stop.clone();
@@ -182,13 +209,17 @@ impl Endpoint {
                             .headers(vec![HttpHeader::new(HEADER, &self.state.key)])
                     ))
                 };
-                Ok::<_, String>((stdio, config))
+                Ok::<_, String>(Binding {
+                    stdio,
+                    port: address.port(),
+                    config,
+                })
             })
             .await?;
-        if *selected != stdio {
+        if bound.stdio != stdio {
             return Err("The workspace transport changed during this session.".into());
         }
-        Ok(config)
+        Ok(bound)
     }
 
     pub(super) fn set_turn(&self, turn: Option<String>) {
@@ -253,11 +284,37 @@ impl Drop for Endpoint {
     }
 }
 
-async fn handle(State(state): State<Arc<Server>>, request: Request) -> Response {
+fn authenticated(state: &Server, request: &Request) -> bool {
     let headers = request.headers();
-    if headers.contains_key("origin")
-        || headers.get(HEADER).map(|v| v.as_bytes()) != Some(state.key.as_bytes())
-    {
+    !headers.contains_key("origin")
+        && headers.get(HEADER).map(|v| v.as_bytes()) == Some(state.key.as_bytes())
+}
+
+// One stream per Pi RPC child. Keep the guard until the client disconnects
+// or the owner shuts down, including while the model is silent.
+async fn pi_session(State(state): State<Arc<Server>>, request: Request) -> Response {
+    use futures::{stream, StreamExt};
+    if !authenticated(&state, &request) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(guard) = state.integration.extension_ready() else {
+        return StatusCode::CONFLICT.into_response();
+    };
+    let ready = Ok::<_, std::convert::Infallible>(Event::default().data("ready"));
+    let end = async move {
+        let _guard = guard;
+        state.stop.cancelled().await;
+    };
+    let events = stream::iter([ready])
+        .chain(stream::pending())
+        .take_until(end);
+    Sse::new(events)
+        .keep_alive(KeepAlive::default())
+        .into_response()
+}
+
+async fn handle(State(state): State<Arc<Server>>, request: Request) -> Response {
+    if !authenticated(&state, &request) {
         return StatusCode::FORBIDDEN.into_response();
     }
     // A delayed request body must not inherit a subsequent turn's authority.

@@ -2,6 +2,7 @@
 //! The requesting runtime remains the ACP client, including permission handling.
 
 use super::endpoint::Endpoint;
+use super::integration::Integration;
 use super::*;
 use futures::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use std::sync::atomic::AtomicU64;
@@ -138,7 +139,11 @@ impl Owner {
                 output.read(after).await
             }
             Request::WorkspacePoll { token, after } => {
-                let call = self.pipe(&token)?.endpoint.poll(after).await?;
+                let pipe = self.pipe(&token)?;
+                let mut call = pipe.endpoint.poll(after).await?;
+                if let Some(call) = &mut call {
+                    pipe.endpoint.integration().normalize(call);
+                }
                 serde_json::to_value(call).map_err(|e| e.to_string())
             }
             Request::WorkspaceReply { token, id, result } => {
@@ -163,7 +168,7 @@ impl Owner {
             return Err("A local ACP agent id is required on this device.".into());
         }
         let revision = self.revision.load(Ordering::SeqCst);
-        let config = service
+        let mut config = service
             .load_configs()
             .await
             .map_err(|error| error.to_string())?
@@ -174,7 +179,13 @@ impl Owner {
         let token = uuid::Uuid::new_v4().to_string();
         let permission_mode = config.permission_mode;
         let readonly = config.readonly;
-        let endpoint = Endpoint::new();
+        let endpoint = Endpoint::with_integration(Integration::for_client(&client_id, &config));
+        let extension = if endpoint.integration().uses_extension() {
+            Some(pi::configure(&self.root, &endpoint, &mut config).await?)
+        } else {
+            None
+        };
+        let uses_extension = extension.is_some();
         let (streams, mut child, _) = service
             .start_local_transport(&client_id, &client_id, &config, Some(&cwd))
             .await
@@ -190,7 +201,10 @@ impl Owner {
                 readonly,
                 endpoint: endpoint.clone(),
                 writes,
-                output: Mutex::new(Output::new(streams.incoming)),
+                output: Mutex::new(Output::new(
+                    streams.incoming,
+                    endpoint.integration().clone(),
+                )),
                 stop,
             }),
         );
@@ -206,15 +220,21 @@ impl Owner {
             tokio::select! {
                 biased;
                 _ = &mut expired => terminate_child_process_tree(&client_id, child).await,
+                _ = endpoint.integration().extension_lost() => {
+                    endpoint.close();
+                    terminate_child_process_tree(&client_id, child).await;
+                }
                 _ = &mut writer => {
                     terminate_child_process_tree(&client_id, child).await;
                 }
                 _ = child.wait() => {
+                    endpoint.set_turn(None);
                     drop(writer);
                     let _ = tokio::time::timeout(LEASE, expired).await;
                 }
             }
             endpoint.close();
+            drop(extension);
             if let Some(pipes) = pipes.upgrade() {
                 pipes.remove(&key);
             }
@@ -230,6 +250,8 @@ impl Owner {
             permission_mode,
             readonly,
             workspace_stdio: crate::workspace_stdio::executable().is_some(),
+            workspace_extension: Some(uses_extension),
+            supports_set_mode: true,
         })
         .map_err(|error| error.to_string())
     }
@@ -298,7 +320,7 @@ async fn workspace(root: &Path, key: &str) -> Result<String, String> {
 // Only the endpoint generated here may be attached to the agent.
 // Never let a caller supply a local launch command or choose a path on this device.
 async fn encode_frame(
-    mut frame: Value,
+    frame: &mut Value,
     cwd: &str,
     endpoint: &Endpoint,
     stdio: bool,
@@ -319,8 +341,13 @@ async fn encode_frame(
                     .as_object_mut()
                     .ok_or("Missing ACP session parameters.")?;
                 params.insert("cwd".into(), json!(cwd));
-                let server = endpoint.server(stdio).await?;
-                params.insert("mcpServers".into(), Value::Array(vec![server.clone()]));
+                let servers = if endpoint.integration().uses_extension() {
+                    Vec::new()
+                } else {
+                    vec![endpoint.server(stdio).await?.clone()]
+                };
+                params.insert("mcpServers".into(), Value::Array(servers));
+                endpoint.integration().prepare_session(frame);
             }
             Some(
                 "initialize"
@@ -328,6 +355,7 @@ async fn encode_frame(
                 | "session/cancel"
                 | "session/close"
                 | "session/set_model"
+                | "session/set_mode"
                 | "session/set_config_option"
                 | "_session/steering",
             ) => {}
@@ -356,7 +384,7 @@ async fn write_frames(
 ) {
     let mut seq = 0;
     let mut previous = Vec::new();
-    while let Some(write) = writes.recv().await {
+    while let Some(mut write) = writes.recv().await {
         let turn = match write.frame["method"].as_str() {
             Some("session/prompt") => Some(write.turn),
             Some(
@@ -365,7 +393,7 @@ async fn write_frames(
             ) => Some(None),
             _ => None,
         };
-        let bytes = match encode_frame(write.frame, cwd, endpoint, write.stdio).await {
+        let bytes = match encode_frame(&mut write.frame, cwd, endpoint, write.stdio).await {
             Ok(bytes) => bytes,
             Err(error) => {
                 let _ = write.reply.send(Err(error));
@@ -373,6 +401,13 @@ async fn write_frames(
             }
         };
         if write.seq == seq + 1 {
+            if let Err(error) = endpoint.integration().before_write(
+                write.frame["method"].as_str().unwrap_or_default(),
+                &write.frame["id"],
+            ) {
+                let _ = write.reply.send(Err(error));
+                continue;
+            }
             if let Some(turn) = turn {
                 endpoint.set_turn(turn);
             }
@@ -395,6 +430,7 @@ async fn write_frames(
 // No unbounded output queue. The child pipe supplies backpressure and only the
 // last unacknowledged batch plus a partial line survive a poll or reconnect.
 struct Output {
+    integration: Arc<Integration>,
     input: BufReader<AcpIncomingStream>,
     pending: Vec<u8>,
     batch: Batch,
@@ -402,8 +438,9 @@ struct Output {
 }
 
 impl Output {
-    fn new(input: AcpIncomingStream) -> Self {
+    fn new(input: AcpIncomingStream, integration: Arc<Integration>) -> Self {
         Self {
+            integration,
             input: BufReader::new(input),
             pending: Vec::new(),
             failure: None,
@@ -457,10 +494,11 @@ impl Output {
                 return Err("Incomplete or oversized ACP output frame.".into());
             }
             size += self.pending.len();
-            let frame = serde_json::from_slice(&self.pending)
+            let mut frame = serde_json::from_slice(&self.pending)
                 .map_err(|error| format!("Invalid ACP output: {error}"))?;
             self.pending.clear();
             self.pending.shrink_to(BATCH_BYTES);
+            self.integration.on_response(&mut frame);
             batch.frames.push(frame);
             batch.seq += 1;
         }

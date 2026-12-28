@@ -83,7 +83,12 @@ pub(super) async fn load(
                         .params
                         .pointer("/update/sessionUpdate")
                         .and_then(|v| v.as_str()),
-                    Some("available_commands_update" | "config_option_update" | "usage_update")
+                    Some(
+                        "available_commands_update"
+                            | "config_option_update"
+                            | "current_mode_update"
+                            | "usage_update"
+                    )
                 ) {
                     continue;
                 }
@@ -158,6 +163,7 @@ impl History {
         if matches!(
             event,
             AcpClientStreamEvent::ConfigOptionsUpdated(_)
+                | AcpClientStreamEvent::CurrentModeUpdated(_)
                 | AcpClientStreamEvent::AvailableCommandsUpdated(_)
                 | AcpClientStreamEvent::ContextUsageUpdated(_)
         ) {

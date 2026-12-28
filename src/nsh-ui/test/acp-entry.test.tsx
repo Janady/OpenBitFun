@@ -191,6 +191,59 @@ function fleetAcpHost(backend: Backend, sessions: Record<string, unknown>[]) {
   });
 }
 
+test("ACP settings surface the required CLI version without changing preset add or legacy installs", async () => {
+  const backend = createBackend({
+    acpClients: [
+      { id: "custom", name: "Custom", status: "failed", enabled: true },
+      { id: "missing", name: "Missing", enabled: true },
+      { id: "legacy", name: "Older host", enabled: true },
+    ],
+    acpProbes: [
+      { id: "pi", presetName: "Pi", tool: { name: "pi", installed: true, version: "0.80.10" },
+        updateRequired: "0.81.0", runnable: false, cliInstallable: true },
+      { id: "custom", tool: { name: "custom-cli", installed: true }, updateRequired: "3.1", runnable: false },
+      { id: "missing", tool: { name: "required-cli", installed: false }, cliInstallable: true, runnable: false },
+      { id: "legacy", tool: { name: "pi", installed: true, version: "0.80.10" }, cliInstallable: true, runnable: true },
+    ],
+  });
+  const app = await open(APP, { ...DESKTOP, host: { handlers: backend.handlers } });
+  await app.press("Settings");
+  await app.press("nav-settings-page-external-agents");
+  await app.waitFor("text:Requires custom-cli 3.1 or later");
+  await app.waitFor("text:Requires pi 0.81.0 or later");
+  expect(app.enabled("id:acp-add-preset-pi")).toBe(true);
+  expect(app.shows("id:acp-install-pi")).toBe(false);
+  expect(app.shows("id:acp-install-custom")).toBe(false);
+  expect(app.shows("id:acp-install-legacy")).toBe(false);
+  expect(app.shows("id:acp-install-missing >> text:Install CLI")).toBe(true);
+});
+
+test("updating an installed ACP CLI runs and rechecks on the selected device", async () => {
+  const backend = createBackend({ acpClients: [{ id: "pi", name: "Pi", status: "failed", enabled: true }] });
+  Object.assign(backend.handlers, wrapInvoke(backend, {
+    probe_acp_client_requirements: req => [{
+      id: "pi", tool: { name: "pi", installed: true }, cliInstallable: true,
+      ...(req.forceRefresh && backend.acpInstalls.length ? { runnable: true } : { updateRequired: "0.81.0", runnable: false }),
+    }],
+  }));
+  const host = fleetAcpHost(backend, []);
+  const app = await open("./fixtures/settingsApp.tsx", { ...DESKTOP, host: { handlers: host.handlers } });
+  await app.press("settings-scope-chip");
+  await app.press("settings-scope-device-worker");
+  await app.press("nav-settings-page-external-agents");
+  await app.waitFor("text:Requires pi 0.81.0 or later");
+  await app.waitFor("id:acp-install-pi >> text:Update");
+  await app.press("id:acp-install-pi");
+  await app.waitFor("id:acp-install-pi", { state: "gone" });
+  expect(backend.acpInstalls).toEqual(["pi"]);
+  expect(host.fleetCalls.find(call => call.command === "install_acp_client_cli")).toMatchObject({
+    target: "worker", args: { request: { clientId: "pi" } },
+  });
+  expect(host.fleetCalls.some(call => call.command === "probe_acp_client_requirements"
+    && call.target === "worker" && (call.args.request as { forceRefresh?: boolean }).forceRefresh)).toBe(true);
+  expect(app.shows("text:Requires pi 0.81.0 or later")).toBe(false);
+});
+
 test("the owner refreshes its ACP choices and receives the full peer identity for binding and model settings", async () => {
   const agentModes: Record<string, unknown>[] = [...ACP_MODES];
   const backend = createBackend({

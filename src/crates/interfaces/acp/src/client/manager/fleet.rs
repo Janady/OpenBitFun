@@ -10,8 +10,11 @@ use openbitfun_core::agentic::session_policy::{SessionModeSource, ACP_MODE_PREFI
 use serde_json::Value;
 use std::sync::OnceLock;
 
+mod antigravity;
 mod endpoint;
+mod integration;
 mod owner;
+mod pi;
 mod workspace;
 pub(super) use owner::Owner;
 use workspace::Workspace;
@@ -101,6 +104,11 @@ struct Opened {
     readonly: bool,
     #[serde(default)]
     workspace_stdio: bool,
+    /// Older providers did not check whether their Pi adapter exposed tools.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workspace_extension: Option<bool>,
+    #[serde(default)]
+    supports_set_mode: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -237,6 +245,8 @@ impl AcpClientService {
             client_id: client_id.to_owned(),
             permission_mode: OnceLock::new(),
             supports_stdio: OnceLock::new(),
+            workspace_extension: OnceLock::new(),
+            supports_set_mode: OnceLock::new(),
             workspace: Arc::default(),
         }))
     }
@@ -248,6 +258,8 @@ pub(super) struct Target {
     client_id: String,
     pub(super) permission_mode: OnceLock<AcpClientPermissionMode>,
     supports_stdio: OnceLock<bool>,
+    workspace_extension: OnceLock<bool>,
+    pub(super) supports_set_mode: OnceLock<bool>,
     workspace: Arc<Workspace>,
 }
 
@@ -269,7 +281,13 @@ impl Target {
         http: bool,
         bundled_workspace: bool,
     ) -> OpenBitFunResult<()> {
-        let stdio = !http && !bundled_workspace;
+        let extension = self.workspace_extension.get();
+        if self.client_id == "pi" && extension.is_none() && !http && !bundled_workspace {
+            return Err(OpenBitFunError::service(
+                "fleet_acp_workspace_unsupported: Update OpenBitFun on the Pi device to enable workspace tools.",
+            ));
+        }
+        let stdio = !http && !bundled_workspace && extension != Some(&true);
         if stdio && self.supports_stdio.get() != Some(&true) {
             return Err(OpenBitFunError::service(
                 crate::workspace_stdio::UNAVAILABLE,
@@ -303,6 +321,10 @@ impl Target {
         let opened: Opened = serde_json::from_value(answer)?;
         let _ = self.permission_mode.set(opened.permission_mode);
         let _ = self.supports_stdio.set(opened.workspace_stdio);
+        if let Some(uses_extension) = opened.workspace_extension {
+            let _ = self.workspace_extension.set(uses_extension);
+        }
+        let _ = self.supports_set_mode.set(opened.supports_set_mode);
         Ok(agent_client_protocol::DynConnectTo::new(Link {
             peers: self.peers.clone(),
             device_id: self.device_id.clone(),
@@ -371,6 +393,17 @@ impl Link {
             let mut seq = 0;
             while let Some(message) = rx.next().await {
                 let frame = serde_json::to_value(message?).map_err(Error::into_internal_error)?;
+                // The SDK emits an uncorrelated method-not-found error for
+                // unknown agent notifications (e.g. auth/status_update).
+                // Notifications take no response. Suppress this on the client
+                // before assigning a sequence, including for older providers.
+                if frame.get("id").is_none()
+                    && frame.get("method").is_none()
+                    && frame.get("result").is_none()
+                    && frame["error"]["code"] == -32601
+                {
+                    continue;
+                }
                 seq += 1;
                 let turn = match frame["method"].as_str() {
                     Some("session/prompt") => self.workspace.current_id(),

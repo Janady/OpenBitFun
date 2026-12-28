@@ -10,16 +10,25 @@ fn legacy_http_messages_need_no_stdio_fields() {
         permission_mode: Default::default(),
         readonly: false,
         workspace_stdio: true,
+        workspace_extension: Some(true),
+        supports_set_mode: true,
     });
     assert_eq!(
         opened.as_object_mut().unwrap().remove("workspaceStdio"),
         Some(json!(true))
     );
-    assert!(
-        !serde_json::from_value::<Opened>(opened)
-            .unwrap()
-            .workspace_stdio
+    assert_eq!(
+        opened.as_object_mut().unwrap().remove("supportsSetMode"),
+        Some(json!(true))
     );
+    assert_eq!(
+        opened.as_object_mut().unwrap().remove("workspaceExtension"),
+        Some(json!(true))
+    );
+    let legacy_opened = serde_json::from_value::<Opened>(opened).unwrap();
+    assert!(legacy_opened.workspace_extension.is_none());
+    assert!(!legacy_opened.workspace_stdio);
+    assert!(!legacy_opened.supports_set_mode);
     let legacy = json!({
         "op":"write", "token":"link", "seq":1,
         "frame":{"jsonrpc":"2.0","id":1,"method":"session/new","params":{}}
@@ -127,6 +136,13 @@ async fn paired(root: &Path, demo: Value) -> OpenBitFunResult<(Arc<AcpClientServ
         }),
     )
     .await?;
+    Ok(connect_pair(service_host, owner))
+}
+
+fn connect_pair(
+    service_host: Arc<AcpClientService>,
+    owner: Arc<AcpClientService>,
+) -> (Arc<AcpClientService>, Arc<Pair>) {
     let pair = Arc::new(Pair {
         owner,
         online: AtomicBool::new(true),
@@ -135,7 +151,7 @@ async fn paired(root: &Path, demo: Value) -> OpenBitFunResult<(Arc<AcpClientServ
         waiting: Default::default(),
     });
     service_host.set_fleet_peers(pair.clone());
-    Ok((service_host, pair))
+    (service_host, pair)
 }
 
 #[tokio::test]
@@ -224,8 +240,9 @@ while IFS= read -r line; do
         *'"method":"session/new"'*)
             case "$line" in *'"cwd":"'"$PWD"'"'*) ;; *) exit 22;; esac
             case "$line" in *'"name":"openbitfun_workspace"'*) ;; *) exit 25;; esac
-            result='{"sessionId":"remote","models":{"currentModelId":"a","availableModels":[{"modelId":"a","name":"A"},{"modelId":"b","name":"B"}]}}' ;;
+            result='{"sessionId":"remote","models":{"currentModelId":"a","availableModels":[{"modelId":"a","name":"A"},{"modelId":"b","name":"B"}]},"modes":{"currentModeId":"ask","availableModes":[{"id":"ask","name":"Ask"},{"id":"plan","name":"Plan"}]}}' ;;
         *'"method":"session/set_model"'*'"modelId":"b"'*) model=b; result='{}' ;;
+        *'"method":"session/set_mode"'*'"modeId":"plan"'*) mode=plan; result='{}' ;;
         *'"method":"session/prompt"'*'"text":"wait"'*) prompt_id=$id; continue ;;
         *'"method":"session/cancel"'*) id=$prompt_id; result='{"stopReason":"cancelled"}' ;;
         *'"method":"session/prompt"'*)
@@ -234,6 +251,7 @@ while IFS= read -r line; do
             continue ;;
         *'"optionId":"no"'*)
             [ "$model" = b ] || exit 23
+            [ "$mode" = plan ] || exit 26
             id=$prompt_id
             printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"remote","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"remote model B"}}}}'
             result='{"stopReason":"end_turn"}' ;;
@@ -280,6 +298,27 @@ done
             None,
         )
         .await?;
+    assert_eq!(options.current_model_id.as_deref(), Some("b"));
+    let mode = &options.config_options[0];
+    assert_eq!(mode.category.as_deref(), Some("mode"));
+    let options = host
+        .set_session_config_option(
+            SetAcpSessionConfigOptionRequest {
+                client_id: CLIENT.into(),
+                session_id: session.into(),
+                workspace_id: None,
+                workspace_path: cwd.clone(),
+                remote_connection_id: None,
+                remote_ssh_host: None,
+                config_id: mode.id.clone(),
+                value: AcpSessionConfigValue::Select {
+                    value: "plan".into(),
+                },
+            },
+            None,
+        )
+        .await?;
+    assert_eq!(json!(options.config_options[0])["currentValue"], "plan");
     assert_eq!(options.current_model_id.as_deref(), Some("b"));
     let text = host
         .prompt_agent(
@@ -377,3 +416,16 @@ done
 
 #[cfg(unix)]
 mod project;
+
+#[tokio::test]
+async fn legacy_pi_device_cannot_silently_accept_an_unwired_stdio_server() -> OpenBitFunResult<()> {
+    let root = tempfile::tempdir()?;
+    let (host, _pair) = paired(root.path(), json!({"command":"test"})).await?;
+    let target = host.fleet_target("fleet:laptop/pi")?.unwrap();
+    target.supports_stdio.set(true).unwrap();
+    assert!(target.select_transport(false, false).is_err());
+    target.workspace_extension.set(true).unwrap();
+    target.select_transport(false, false)?;
+    assert!(!target.workspace.stdio.load(Ordering::Acquire));
+    Ok(())
+}

@@ -10,6 +10,8 @@ const CODEX_ACP_ARGS: &[&str] = &["--yes", "@agentclientprotocol/codex-acp@lates
 const LEGACY_CODEX_ACP_ARGS: &[&str] = &["--yes", "@zed-industries/codex-acp@latest"];
 
 const PI_ACP_PACKAGE: &str = "pi-acp@0.0.35";
+/// pi-acp 0.0.35 requires the get_available_thinking_levels RPC at session setup.
+pub(super) const PI_MIN_VERSION: &str = "0.81.0";
 const LEGACY_GEMINI_ARGS: &[&str] = &["--acp"];
 
 pub(crate) struct BuiltinAcpClientPreset {
@@ -28,6 +30,20 @@ pub(crate) struct BuiltinAcpClientPreset {
     /// before launching it. `None` — every preset but dsh — means the CLI is
     /// self-contained and the command runs as-is.
     pub(crate) bundled_profile: Option<&'static str>,
+}
+
+pub(super) fn executable_name(command: &str) -> &str {
+    let name = command.rsplit(['/', '\\']).next().unwrap_or_default();
+    [".exe", ".cmd", ".bat"]
+        .into_iter()
+        .find_map(|suffix| name.strip_suffix(suffix))
+        .unwrap_or(name)
+}
+
+impl BuiltinAcpClientPreset {
+    pub(super) fn matches_launch(&self, config: &AcpClientConfig) -> bool {
+        executable_name(&config.command) == self.command && config.args == self.args
+    }
 }
 
 /// The profile directory OpenBitFun materializes for DeepSeek Harness. See

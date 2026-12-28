@@ -49,6 +49,75 @@ async fn loopback_requires_its_own_header_and_rejects_origins() {
 }
 
 #[tokio::test]
+async fn only_the_authenticated_pi_extension_can_confirm_a_pending_setup() {
+    let config = crate::client::builtin_clients::default_config_for_builtin_client("pi").unwrap();
+    let endpoint = Endpoint::with_integration(Integration::for_client("pi", &config));
+    let other = Endpoint::new();
+    let state = State(endpoint.state.clone());
+    let connect = |target: &Endpoint| {
+        Request::builder()
+            .uri("/pi/session")
+            .header(HEADER, &target.state.key)
+            .body(Body::empty())
+            .unwrap()
+    };
+    assert_eq!(
+        pi_session(State(other.state.clone()), connect(&other))
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    let pi = endpoint.integration();
+    pi.before_write("session/new", &json!(2)).unwrap();
+    assert_eq!(
+        pi_session(state.clone(), connect(&other)).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    let first = pi_session(state.clone(), connect(&endpoint)).await;
+    assert_eq!(first.status(), StatusCode::OK);
+    pi.on_response(&mut json!({"id":2,"result":{"sessionId":"s"}}));
+    pi.before_write("session/prompt", &json!(3)).unwrap();
+    assert_eq!(
+        pi_session(state, connect(&endpoint)).await.status(),
+        StatusCode::CONFLICT
+    );
+
+    // A real HTTP disconnect releases the correct child, including when
+    // the old stream closes after a new session has already been loaded.
+    let (port, key) = endpoint.extension_credentials().await.unwrap();
+    pi.before_write("session/load", &json!(4)).unwrap();
+    let mut socket = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    socket
+        .write_all(
+            format!(
+                "GET /pi/session HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{HEADER}: {key}\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    let mut bytes = Vec::new();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !String::from_utf8_lossy(&bytes).contains("data: ready\n\n") {
+            assert_ne!(socket.read_buf(&mut bytes).await.unwrap(), 0);
+            assert!(bytes.len() < 4096);
+        }
+    })
+    .await
+    .unwrap();
+    pi.on_response(&mut json!({"id":4,"result":{}}));
+    drop(first);
+    pi.before_write("session/prompt", &json!(5)).unwrap();
+    drop(socket);
+    tokio::time::timeout(Duration::from_secs(3), pi.extension_lost())
+        .await
+        .unwrap();
+    assert!(pi.before_write("session/prompt", &json!(6)).is_err());
+}
+
+#[tokio::test]
 async fn advertised_http_server_passes_mcp_results_through() {
     let endpoint = Endpoint::new();
     let server = endpoint.server(false).await.unwrap();

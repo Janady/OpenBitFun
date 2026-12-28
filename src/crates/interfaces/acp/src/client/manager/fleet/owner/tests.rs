@@ -11,7 +11,7 @@ async fn rewrites_session_roots_and_rejects_external_mcp_servers() {
     for method in ["session/new", "session/load", "session/resume"] {
         let mut request = frame(method);
         request["params"] = json!({"cwd":"/controller/project", "sessionId":"s", "mcpServers":[]});
-        let encoded = encode_frame(request.clone(), "/owner/work", &endpoint, false)
+        let encoded = encode_frame(&mut request.clone(), "/owner/work", &endpoint, false)
             .await
             .unwrap();
         let sent: Value = serde_json::from_slice(&encoded).unwrap();
@@ -19,28 +19,52 @@ async fn rewrites_session_roots_and_rejects_external_mcp_servers() {
         assert_eq!(sent["params"]["mcpServers"], json!([server]));
         assert_eq!(sent["params"]["sessionId"], "s");
         request["params"]["mcpServers"] = json!([{"name":"controller","command":"example"}]);
-        assert!(encode_frame(request, "/owner/work", &endpoint, false)
+        assert!(encode_frame(&mut request, "/owner/work", &endpoint, false)
             .await
             .is_err());
     }
-    assert!(
-        encode_frame(frame("terminal/create"), "/owner/work", &endpoint, false)
-            .await
-            .is_err()
-    );
-    assert!(
-        encode_frame(frame("_session/steering"), "/owner/work", &endpoint, false)
-            .await
-            .is_ok()
-    );
+    assert!(encode_frame(
+        &mut frame("terminal/create"),
+        "/owner/work",
+        &endpoint,
+        false
+    )
+    .await
+    .is_err());
+    assert!(encode_frame(
+        &mut frame("_session/steering"),
+        "/owner/work",
+        &endpoint,
+        false
+    )
+    .await
+    .is_ok());
     for response in [
         json!({"jsonrpc":"2.0","id":2,"result":{"outcome":{"outcome":"cancelled"}}}),
         json!({"jsonrpc":"2.0","id":3,"error":{"code":-32601,"message":"unknown"}}),
     ] {
-        let bytes = encode_frame(response.clone(), "/owner/work", &endpoint, false)
+        let bytes = encode_frame(&mut response.clone(), "/owner/work", &endpoint, false)
             .await
             .unwrap();
         assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), response);
+    }
+}
+
+#[tokio::test]
+async fn pi_gets_a_provider_directory_without_a_duplicate_mcp_server() {
+    let config = default_config_for_builtin_client("pi").unwrap();
+    let endpoint = Endpoint::with_integration(Integration::for_client("pi", &config));
+    for method in ["session/new", "session/load", "session/resume"] {
+        let mut request = frame(method);
+        request["params"] = json!({"cwd":"/controller/project", "sessionId":"s", "mcpServers":[]});
+        let encoded = encode_frame(&mut request, "/owner/work", &endpoint, true)
+            .await
+            .unwrap();
+        let sent: Value = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(
+            sent["params"],
+            json!({"cwd":"/owner/work", "sessionId":"s", "mcpServers":[]})
+        );
     }
 }
 
@@ -108,7 +132,7 @@ async fn writes_are_ordered_and_retries_do_not_repeat_a_prompt() {
     assert!(send(2, "session/cancel").await.is_ok());
     drop(tx);
     input.await.unwrap();
-    let mut output = Output::new(Box::pin(stdout.compat()));
+    let mut output = Output::new(Box::pin(stdout.compat()), Default::default());
     let batch = output.read(0).await.unwrap();
     assert_eq!(
         batch,
@@ -127,7 +151,7 @@ async fn writes_are_ordered_and_retries_do_not_repeat_a_prompt() {
 async fn incomplete_output_survives_a_poll_timeout() {
     use tokio::io::AsyncWriteExt;
     let (mut agent, reader) = tokio::io::duplex(1024);
-    let mut output = Output::new(Box::pin(reader.compat()));
+    let mut output = Output::new(Box::pin(reader.compat()), Default::default());
     agent.write_all(b"{\"id\":").await.unwrap();
     assert_eq!(
         output.read(0).await.unwrap(),
@@ -170,7 +194,10 @@ async fn configuration_revocation_closes_only_the_affected_agents() {
                 readonly: false,
                 endpoint: endpoint.clone(),
                 writes,
-                output: Mutex::new(Output::new(Box::pin(futures::io::empty()))),
+                output: Mutex::new(Output::new(
+                    Box::pin(futures::io::empty()),
+                    Default::default(),
+                )),
                 stop,
             }),
         );
@@ -207,7 +234,10 @@ async fn configuration_revocation_closes_only_the_affected_agents() {
 #[tokio::test]
 async fn final_reply_precedes_terminal_errors_even_on_retry() {
     let bytes = b"{\"id\":3}\nbroken\n";
-    let mut output = Output::new(Box::pin(futures::io::Cursor::new(bytes)));
+    let mut output = Output::new(
+        Box::pin(futures::io::Cursor::new(bytes)),
+        Default::default(),
+    );
     let first = output.read(0).await.unwrap();
     assert_eq!(first["frames"], json!([{"id":3}]));
     assert_eq!(output.read(0).await.unwrap(), first);

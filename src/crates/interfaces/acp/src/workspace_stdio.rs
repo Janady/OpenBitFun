@@ -51,8 +51,8 @@ fn valid_key(key: &str) -> bool {
 fn forward(
     port: u16,
     key: &str,
-    mut input: impl Read + Send + 'static,
-    mut output: impl Write,
+    input: impl Read + Send + 'static,
+    output: impl Write,
 ) -> io::Result<()> {
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let mut incoming = TcpStream::connect_timeout(&address, TIMEOUT)?;
@@ -74,17 +74,48 @@ fn forward(
     std::thread::Builder::new()
         .name("workspace-mcp-input".into())
         .spawn(move || {
-            let _ = io::copy(&mut input, &mut outgoing);
+            let _ = relay(input, &mut outgoing);
             let _ = outgoing.shutdown(Shutdown::Write);
         })?;
-    let result = io::copy(&mut incoming, &mut output).and_then(|_| output.flush());
+    let result = relay(&mut incoming, output);
     let _ = incoming.shutdown(Shutdown::Both);
     result
+}
+
+// Both sides are long-lived streams. Deliver partial chunks immediately,
+// including to buffered destinations, before blocking on the next read.
+fn relay(mut input: impl Read, mut output: impl Write) -> io::Result<()> {
+    let mut buffer = [0; 8192];
+    loop {
+        match input.read(&mut buffer) {
+            Ok(0) => return Ok(()),
+            Ok(n) => {
+                output.write_all(&buffer[..n])?;
+                output.flush()?;
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forwards_each_partial_chunk_before_reading_more() {
+        let mut bytes = Vec::new();
+        let mut writer = io::BufWriter::new(&mut bytes);
+        // Read::chain supplies two chunks split inside a UTF-8 character.
+        relay(
+            b"abc\xe7".as_slice().chain(b"\x8c\xab\n".as_slice()),
+            &mut writer,
+        )
+        .unwrap();
+        assert!(writer.buffer().is_empty());
+        assert_eq!(writer.get_ref().as_slice(), "abc猫\n".as_bytes());
+    }
 
     #[test]
     fn credentials_are_exact_and_never_read_from_arguments() {

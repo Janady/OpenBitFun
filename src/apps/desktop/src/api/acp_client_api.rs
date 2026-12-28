@@ -744,7 +744,8 @@ pub(crate) async fn dispatch_acp_dialog_turn(
                                     )
                                 })?;
                         }
-                        AcpClientStreamEvent::ConfigOptionsUpdated(_) => {
+                        AcpClientStreamEvent::ConfigOptionsUpdated(_)
+                        | AcpClientStreamEvent::CurrentModeUpdated(_) => {
                             app_handle
                                 .emit(
                                     "agentic://acp-session-options-changed",

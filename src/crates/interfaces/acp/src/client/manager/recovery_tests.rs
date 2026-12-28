@@ -15,6 +15,7 @@ use openbitfun_core::service::session::{SessionStorageLayout, TurnStatus};
 use openbitfun_core::service::{config::ConfigManagerSettings, session::SessionMetadata};
 
 mod handoff;
+mod legacy_modes;
 
 const CHAT: &str = "acp_chat";
 
