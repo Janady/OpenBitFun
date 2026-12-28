@@ -28,6 +28,12 @@ the harness's own `dsh-settings-file`, `dsh-credentials-local`, and
 `dsh-agent-default-model` services, so switching models in dsh switches them in
 OpenBitFun too. OpenBitFun writes no DeepSeek credentials of its own.
 
+The bundled profile enables thinking and leaves reasoning effort to dsh.
+With dsh 0.1.0-rc.6 the default is `high`. The `llm-deepseek` section of
+`$DSH_HOME/settings.yaml` can override it. Use `reasoningEffort: max` only
+on endpoints that accept it. If you disable thinking, remove any explicit
+`high` or `max` setting.
+
 A session also opens with a model picker of its own: the bridge publishes every
 model your dsh providers advertise as the `model` session config option,
 grouped by provider, starting on the default above. Picking one applies from
