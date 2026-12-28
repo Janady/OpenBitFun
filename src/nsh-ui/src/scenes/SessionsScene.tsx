@@ -16235,7 +16235,7 @@ function SessionPane(props: {
   });
 
   const padX = () => projection.padX(compact);
-  const column = createSessionColumn(padX);
+  const column = createSessionColumn(padX, () => !compact && projection.railTurnRows().length >= 2);
   const travel = createPaneTravel(column.width, () => {
     const inset = props.controlInsets?.();
     return { left: Number(inset?.paddingLeft ?? 0), right: Number(inset?.paddingRight ?? 0) };
