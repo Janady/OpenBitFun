@@ -14,6 +14,7 @@
 </p>
 
 <p>
+  <a href="https://github.com/openBitFun/OpenBitFun/stargazers"><img src="https://img.shields.io/github/stars/openBitFun/OpenBitFun?style=flat-square&logo=github&logoColor=white&label=Stars&labelColor=273244&color=F59E0B" alt="GitHub Stars" /></a>
   <a href="https://github.com/openBitFun/OpenBitFun/releases"><img src="https://img.shields.io/github/v/release/openBitFun/OpenBitFun?include_prereleases&style=flat-square&logo=github&logoColor=white&label=Release&labelColor=273244&color=0EA5E9" alt="Release" /></a>
   <a href="https://openbitfun.com/"><img src="https://img.shields.io/badge/Website-openbitfun.com-8B5CF6?style=flat-square&labelColor=273244" alt="Website" /></a>
   <a href="./docs/architecture/nsh-frontend.md"><img src="https://img.shields.io/badge/Rust-NSH%20Native-F97316?style=flat-square&logo=rust&logoColor=white&labelColor=273244" alt="Rust & NSH Native" /></a>
@@ -34,6 +35,10 @@
   <a href="https://docs.openbitfun.com/"><b>Docs</b></a> &nbsp;·&nbsp;
   <a href="#join-the-community"><b>Community</b></a> &nbsp;·&nbsp;
   <a href="./CONTRIBUTING.md"><b>Contribute</b></a>
+</p>
+
+<p>
+  <sub>Enjoying OpenBitFun? Give us a <a href="https://github.com/openBitFun/OpenBitFun"><b>⭐ Star on GitHub</b></a> to help more developers discover the project.</sub>
 </p>
 
 </div>
@@ -216,6 +221,14 @@ In **DeepSWE v1.1**: **GLM-5.3-Flash** reached **64.6%** pass rate (42.9 min P50
 </table>
 
 ## Star History
+
+If OpenBitFun helps your workflow, please consider giving it a ⭐ Star — it helps more developers discover the project and supports ongoing open-source development.
+
+<p>
+  <a href="https://github.com/openBitFun/OpenBitFun">
+    <img src="https://img.shields.io/github/stars/openBitFun/OpenBitFun?style=for-the-badge&logo=github&logoColor=white&label=Star%20OpenBitFun&labelColor=273244&color=F59E0B" alt="Star OpenBitFun on GitHub" />
+  </a>
+</p>
 
 <a href="https://www.star-history.com/?repos=openBitFun%2FOpenBitFun&amp;type=date&amp;legend=top-left">
   <picture>
