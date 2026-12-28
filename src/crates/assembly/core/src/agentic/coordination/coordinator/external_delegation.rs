@@ -5,6 +5,8 @@ use crate::agentic::execution::FinishReason;
 use crate::agentic::tools::framework::ToolUseContext;
 use std::collections::HashSet;
 
+mod workspace;
+
 #[async_trait::async_trait]
 pub trait ExternalSubagentExecutor: Send + Sync + std::fmt::Debug {
     async fn execute(

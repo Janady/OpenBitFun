@@ -1,6 +1,7 @@
 //! The device that owns the agent also owns its executable, environment and cwd.
 //! The requesting runtime remains the ACP client, including permission handling.
 
+use super::endpoint::Endpoint;
 use super::*;
 use futures::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use std::sync::atomic::AtomicU64;
@@ -22,6 +23,8 @@ pub(in crate::client::manager) struct Owner {
 struct Pipe {
     client_id: String,
     permission_mode: AcpClientPermissionMode,
+    readonly: bool,
+    endpoint: Arc<Endpoint>,
     writes: mpsc::Sender<Write>,
     output: Mutex<Output>,
     stop: watch::Sender<bool>,
@@ -30,6 +33,7 @@ struct Pipe {
 struct Write {
     seq: u64,
     frame: Value,
+    turn: Option<String>,
     reply: oneshot::Sender<Result<(), String>>,
 }
 
@@ -60,7 +64,9 @@ impl Owner {
     ) {
         self.retain(|pipe| {
             configs.get(&pipe.client_id).is_some_and(|config| {
-                config.enabled && config.permission_mode == pipe.permission_mode
+                config.enabled
+                    && config.permission_mode == pipe.permission_mode
+                    && config.readonly == pipe.readonly
             })
         });
     }
@@ -70,6 +76,7 @@ impl Owner {
         self.pipes.retain(|_, pipe| {
             let keep = keep(pipe);
             if !keep {
+                pipe.endpoint.close();
                 pipe.stop.send_replace(true);
             }
             keep
@@ -78,6 +85,7 @@ impl Owner {
 
     fn close(&self, token: &str) {
         if let Some((_, pipe)) = self.pipes.remove(token) {
+            pipe.endpoint.close();
             pipe.stop.send_replace(true);
         }
     }
@@ -99,11 +107,21 @@ impl Owner {
                 client_id,
                 workspace_key,
             } => self.open(service, client_id, workspace_key).await,
-            Request::Write { token, seq, frame } => {
+            Request::Write {
+                token,
+                seq,
+                frame,
+                turn,
+            } => {
                 let pipe = self.pipe(&token)?;
                 let (reply, accepted) = oneshot::channel();
                 pipe.writes
-                    .send(Write { seq, frame, reply })
+                    .send(Write {
+                        seq,
+                        frame,
+                        turn,
+                        reply,
+                    })
                     .await
                     .map_err(|_| CLOSED)?;
                 accepted.await.map_err(|_| CLOSED)??;
@@ -115,6 +133,14 @@ impl Owner {
                 pipe.stop.send_modify(|_| {});
                 let mut output = pipe.output.lock().await;
                 output.read(after).await
+            }
+            Request::WorkspacePoll { token, after } => {
+                let call = self.pipe(&token)?.endpoint.poll(after).await?;
+                serde_json::to_value(call).map_err(|e| e.to_string())
+            }
+            Request::WorkspaceReply { token, id, result } => {
+                self.pipe(&token)?.endpoint.reply(id, result).await?;
+                Ok(json!({}))
             }
             Request::Close { token } => {
                 self.close(&token);
@@ -144,6 +170,8 @@ impl Owner {
         let cwd = workspace(&self.root, &workspace_key).await?;
         let token = uuid::Uuid::new_v4().to_string();
         let permission_mode = config.permission_mode;
+        let readonly = config.readonly;
+        let endpoint = Endpoint::bind().await?;
         let (streams, mut child, _) = service
             .start_local_transport(&client_id, &client_id, &config, Some(&cwd))
             .await
@@ -156,6 +184,8 @@ impl Owner {
             Arc::new(Pipe {
                 client_id: client_id.clone(),
                 permission_mode,
+                readonly,
+                endpoint: endpoint.clone(),
                 writes,
                 output: Mutex::new(Output::new(streams.incoming)),
                 stop,
@@ -169,7 +199,7 @@ impl Owner {
             // Keep stdin alive until termination so closing the pipe cannot
             // race process-group cleanup. On natural exit, drop the writer
             // immediately and leave the last stdout batch available for retry.
-            let mut writer = Box::pin(write_frames(streams.outgoing, pending, &cwd));
+            let mut writer = Box::pin(write_frames(streams.outgoing, pending, &cwd, &endpoint));
             tokio::select! {
                 biased;
                 _ = &mut expired => terminate_child_process_tree(&client_id, child).await,
@@ -181,6 +211,7 @@ impl Owner {
                     let _ = tokio::time::timeout(LEASE, expired).await;
                 }
             }
+            endpoint.close();
             if let Some(pipes) = pipes.upgrade() {
                 pipes.remove(&key);
             }
@@ -194,6 +225,7 @@ impl Owner {
         serde_json::to_value(Opened {
             token,
             permission_mode,
+            readonly,
         })
         .map_err(|error| error.to_string())
     }
@@ -259,9 +291,9 @@ async fn workspace(root: &Path, key: &str) -> Result<String, String> {
         .map_err(|_| "Invalid ACP workspace path.".into())
 }
 
-// ACP does not provide a relay for the requesting runtime's loopback MCP servers.
+// Only the endpoint generated here may be attached to the agent.
 // Never let a caller supply a local launch command or choose a path on this device.
-fn encode_frame(mut frame: Value, cwd: &str) -> Result<Vec<u8>, String> {
+fn encode_frame(mut frame: Value, cwd: &str, server: &Value) -> Result<Vec<u8>, String> {
     if frame["jsonrpc"] != "2.0" {
         return Err("Invalid ACP JSON-RPC frame.".into());
     }
@@ -278,6 +310,7 @@ fn encode_frame(mut frame: Value, cwd: &str) -> Result<Vec<u8>, String> {
                     .as_object_mut()
                     .ok_or("Missing ACP session parameters.")?;
                 params.insert("cwd".into(), json!(cwd));
+                params.insert("mcpServers".into(), Value::Array(vec![server.clone()]));
             }
             Some(
                 "initialize"
@@ -305,11 +338,25 @@ fn encode_frame(mut frame: Value, cwd: &str) -> Result<Vec<u8>, String> {
 
 // This task owns stdin across RPC cancellation. A lost write receipt can be
 // retried without sending a partial or duplicate prompt to the child.
-async fn write_frames(mut stdin: AcpOutgoingStream, mut writes: mpsc::Receiver<Write>, cwd: &str) {
+async fn write_frames(
+    mut stdin: AcpOutgoingStream,
+    mut writes: mpsc::Receiver<Write>,
+    cwd: &str,
+    endpoint: &Endpoint,
+) {
     let mut seq = 0;
     let mut previous = Vec::new();
+    let server = endpoint.server();
     while let Some(write) = writes.recv().await {
-        let bytes = match encode_frame(write.frame, cwd) {
+        let turn = match write.frame["method"].as_str() {
+            Some("session/prompt") => Some(write.turn),
+            Some(
+                "session/cancel" | "session/close" | "session/new" | "session/load"
+                | "session/resume",
+            ) => Some(None),
+            _ => None,
+        };
+        let bytes = match encode_frame(write.frame, cwd, &server) {
             Ok(bytes) => bytes,
             Err(error) => {
                 let _ = write.reply.send(Err(error));
@@ -317,6 +364,9 @@ async fn write_frames(mut stdin: AcpOutgoingStream, mut writes: mpsc::Receiver<W
             }
         };
         if write.seq == seq + 1 {
+            if let Some(turn) = turn {
+                endpoint.set_turn(turn);
+            }
             if let Err(error) = stdin.write_all(&bytes).await {
                 let _ = write.reply.send(Err(format!("ACP input closed: {error}")));
                 return;

@@ -65,7 +65,11 @@ impl FleetAcpPeers for Pair {
             let result = self.owner.handle_fleet_acp(args).await?;
             // Lose the first initialize receipt in each direction. The
             // handshake must still complete with the original process.
-            if first && (request["seq"] == 1 || request["after"] == 0) {
+            if first
+                && (request["seq"] == 1
+                    || (request["op"] == "read" && request["after"] == 0)
+                    || request["op"] == "workspaceReply")
+            {
                 return Err("Test link lost a reply".into());
             }
             if request.pointer("/frame/params/prompt/0/text") == Some(&json!("wait")) {
@@ -189,9 +193,10 @@ async fn peer_agent_streams_with_its_own_model_cwd_and_permission_policy() -> Op
 while IFS= read -r line; do
     id=$(printf '%s' "$line" | sed -E 's/.*"id":([^,}]+).*/\1/')
     case "$line" in
-        *'"method":"initialize"'*) result='{"protocolVersion":1,"agentCapabilities":{}}' ;;
+        *'"method":"initialize"'*) result='{"protocolVersion":1,"agentCapabilities":{"mcpCapabilities":{"http":true}}}' ;;
         *'"method":"session/new"'*)
             case "$line" in *'"cwd":"'"$PWD"'"'*) ;; *) exit 22;; esac
+            case "$line" in *'"name":"openbitfun_workspace"'*) ;; *) exit 25;; esac
             result='{"sessionId":"remote","models":{"currentModelId":"a","availableModels":[{"modelId":"a","name":"A"},{"modelId":"b","name":"B"}]}}' ;;
         *'"method":"session/set_model"'*'"modelId":"b"'*) model=b; result='{}' ;;
         *'"method":"session/prompt"'*'"text":"wait"'*) prompt_id=$id; continue ;;
@@ -289,6 +294,60 @@ done
     assert!(!json!(*calls).to_string().contains("/session-host/private"));
     assert_eq!(calls.iter().filter(|c| c["op"] == "open").count(), 1);
     assert_eq!(calls.iter().filter(|c| c["seq"] == 1).count(), 2);
-    assert_eq!(calls.iter().filter(|c| c["after"] == 0).count(), 2);
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c["op"] == "read" && c["after"] == 0)
+            .count(),
+        2
+    );
     Ok(())
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn agent_without_workspace_transport_does_not_start_an_empty_session() -> OpenBitFunResult<()>
+{
+    let temp = tempfile::tempdir()?;
+    let script = r#"
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -E 's/.*"id":([^,}]+).*/\1/')
+    printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{}}}\n' "$id"
+done
+"#;
+    let (host, peer) = paired(
+        temp.path(),
+        json!({"command":"/bin/sh","args":["-c",script]}),
+    )
+    .await?;
+    let error = host
+        .get_session_options(
+            CLIENT,
+            Some(temp.path().display().to_string()),
+            None,
+            None,
+            "incompatible".into(),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("fleet_acp_workspace_unsupported"),
+        "{error}"
+    );
+    assert!(!peer
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|r| r["frame"]["method"] == "session/new"));
+    tokio::time::timeout(Duration::from_secs(3), peer.close.notified())
+        .await
+        .expect("An unsupported agent should be released without closing the conversation");
+    assert_eq!(peer.owner.fleet_owner.active_count("demo"), 0);
+    Ok(())
+}
+
+#[cfg(unix)]
+mod project;

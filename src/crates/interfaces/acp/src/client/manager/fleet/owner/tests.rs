@@ -6,23 +6,26 @@ fn frame(method: &str) -> Value {
 
 #[test]
 fn rewrites_session_roots_and_rejects_external_mcp_servers() {
+    let server =
+        json!({"type":"http","name":"openbitfun_workspace","url":"http://127.0.0.1:1234/mcp"});
     for method in ["session/new", "session/load", "session/resume"] {
         let mut request = frame(method);
         request["params"] = json!({"cwd":"/controller/project", "sessionId":"s", "mcpServers":[]});
-        let encoded = encode_frame(request.clone(), "/owner/work").unwrap();
+        let encoded = encode_frame(request.clone(), "/owner/work", &server).unwrap();
         let sent: Value = serde_json::from_slice(&encoded).unwrap();
         assert_eq!(sent["params"]["cwd"], "/owner/work");
+        assert_eq!(sent["params"]["mcpServers"], json!([server]));
         assert_eq!(sent["params"]["sessionId"], "s");
         request["params"]["mcpServers"] = json!([{"name":"controller","command":"example"}]);
-        assert!(encode_frame(request, "/owner/work").is_err());
+        assert!(encode_frame(request, "/owner/work", &server).is_err());
     }
-    assert!(encode_frame(frame("terminal/create"), "/owner/work").is_err());
-    assert!(encode_frame(frame("_session/steering"), "/owner/work").is_ok());
+    assert!(encode_frame(frame("terminal/create"), "/owner/work", &server).is_err());
+    assert!(encode_frame(frame("_session/steering"), "/owner/work", &server).is_ok());
     for response in [
         json!({"jsonrpc":"2.0","id":2,"result":{"outcome":{"outcome":"cancelled"}}}),
         json!({"jsonrpc":"2.0","id":3,"error":{"code":-32601,"message":"unknown"}}),
     ] {
-        let bytes = encode_frame(response.clone(), "/owner/work").unwrap();
+        let bytes = encode_frame(response.clone(), "/owner/work", &server).unwrap();
         assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), response);
     }
 }
@@ -63,7 +66,10 @@ async fn scratch_workspace_is_stable_and_cannot_escape_the_owner_root() {
 async fn writes_are_ordered_and_retries_do_not_repeat_a_prompt() {
     let (tx, rx) = mpsc::channel(1);
     let (stdin, stdout) = tokio::io::duplex(1024);
-    let input = tokio::spawn(write_frames(Box::pin(stdin.compat_write()), rx, "/work"));
+    let endpoint = Endpoint::bind().await.unwrap();
+    let input = tokio::spawn(async move {
+        write_frames(Box::pin(stdin.compat_write()), rx, "/work", &endpoint).await
+    });
     let send = |seq, method| {
         let tx = tx.clone();
         async move {
@@ -71,6 +77,7 @@ async fn writes_are_ordered_and_retries_do_not_repeat_a_prompt() {
             tx.send(Write {
                 seq,
                 frame: frame(method),
+                turn: None,
                 reply,
             })
             .await
@@ -133,8 +140,9 @@ async fn reading_renews_the_lease_and_idle_pipes_expire() {
     tokio::time::timeout(LEASE, task).await.unwrap().unwrap();
 }
 
-#[test]
-fn configuration_revocation_closes_only_the_affected_agents() {
+#[tokio::test]
+async fn configuration_revocation_closes_only_the_affected_agents() {
+    let endpoint = Endpoint::bind().await.unwrap();
     let owner = Owner::new(PathBuf::new());
     let add = |client: &str| {
         let (stop, signal) = watch::channel(false);
@@ -144,6 +152,8 @@ fn configuration_revocation_closes_only_the_affected_agents() {
             Arc::new(Pipe {
                 client_id: client.into(),
                 permission_mode: AcpClientPermissionMode::Ask,
+                readonly: false,
+                endpoint: endpoint.clone(),
                 writes,
                 output: Mutex::new(Output::new(Box::pin(futures::io::empty()))),
                 stop,
@@ -155,6 +165,7 @@ fn configuration_revocation_closes_only_the_affected_agents() {
     let (removed, input) = add("removed");
     let (disabled, _disabled_input) = add("disabled");
     let (changed, _changed_input) = add("changed");
+    let (restricted, _restricted_input) = add("restricted");
     assert_eq!(owner.active_count("unchanged"), 1);
     assert_eq!(owner.active_count("removed"), 1);
     drop(input);
@@ -162,11 +173,12 @@ fn configuration_revocation_closes_only_the_affected_agents() {
     let configs = serde_json::from_value(json!({
         "unchanged": {"command": "agent"},
         "disabled": {"command": "agent", "enabled": false},
+        "restricted": {"command": "agent", "readonly": true},
         "changed": {"command": "agent", "permissionMode": "reject_once"}
     }))
     .unwrap();
     owner.retain_enabled(&configs);
-    for signal in [removed, disabled, changed] {
+    for signal in [removed, disabled, changed, restricted] {
         assert!(*signal.borrow());
     }
     assert!(!*unchanged.borrow());

@@ -1413,6 +1413,17 @@ impl AcpClientService {
                 return Err(startup_timeout_error(client_id, "initialize"));
             }
         };
+        if matches!(connection.launch, StartClientConfig::Fleet(_))
+            && !agent_capabilities.mcp_capabilities.http
+        {
+            // Stop the peer immediately, including when the trigger was only
+            // opening model settings and no turn will ever be submitted.
+            connect_task.abort();
+            self.stop_connection_instance(&connection).await;
+            return Err(OpenBitFunError::service(
+                "fleet_acp_workspace_unsupported: This agent cannot use the current project because it does not support HTTP MCP."
+            ));
+        }
         let mut status = connection.status.write().await;
         if *status != AcpClientStatus::Starting {
             drop(status);
@@ -2302,20 +2313,18 @@ impl AcpClientService {
                 delegation_origin,
             )
             .await?;
+            let workspace = fleet::activate(&resolved, &openbitfun_session_id, admitted_turn)?;
             let Some(mut prompt) = self.executions.submit_prompt(
                 &openbitfun_session_id,
                 admitted_turn,
                 |message_id, handoff| {
-                    AcpPrompt::start(
-                        active,
-                        delegation::wire_prompt(
-                            &_turn,
-                            handoff.map(str::to_owned).unwrap_or(prompt),
-                        ),
-                        message_id,
-                        deadline,
-                        stop_requested,
-                    )
+                    let input = handoff.map(str::to_owned).unwrap_or(prompt);
+                    let input = if workspace.is_some() && !is_slash_command {
+                        format!("{}{input}", fleet::GUIDANCE)
+                    } else {
+                        delegation::wire_prompt(&_turn, input)
+                    };
+                    AcpPrompt::start(active, input, message_id, deadline, stop_requested)
                 },
             ) else {
                 return on_event(AcpClientStreamEvent::Cancelled);
@@ -2615,6 +2624,15 @@ impl AcpClientService {
         remote_connection_id: Option<&str>,
         openbitfun_session_id: &str,
     ) -> OpenBitFunResult<(Arc<AcpClientConnection>, PathBuf, String)> {
+        if client_id.starts_with(fleet::PREFIX)
+            && !workspace_path
+                .as_deref()
+                .is_some_and(|path| Path::new(path).is_absolute())
+        {
+            return Err(OpenBitFunError::validation(
+                "Fleet ACP requires a local project on the session device.",
+            ));
+        }
         let connection_id = session_client_connection_id(client_id, openbitfun_session_id);
         self.start_client_connection(
             &connection_id,

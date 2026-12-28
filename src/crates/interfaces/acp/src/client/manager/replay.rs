@@ -95,6 +95,7 @@ pub(super) async fn load(
                 let text = text.as_deref().map(|input| {
                     input
                         .strip_prefix(super::delegation::GUIDANCE)
+                        .or_else(|| input.strip_prefix(super::fleet::GUIDANCE))
                         .unwrap_or(input)
                 });
                 history.user_chunk(session_id, &client.client_id, id, text);

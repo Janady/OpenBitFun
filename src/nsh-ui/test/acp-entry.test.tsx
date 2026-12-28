@@ -5,6 +5,8 @@ import { createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSessi
 const DESKTOP = { width: 1280, height: 820, platform: "macos" as const };
 const APP = "../App.tsx";
 
+const WORKSPACE_UNSUPPORTED = "fleet_acp_workspace_unsupported: This agent cannot use the current project because it does not support HTTP MCP.";
+
 const FLEET_ACP = {
   id: "acp:fleet:worker/claude-code",
   name: "Claude Code · Studio",
@@ -212,7 +214,7 @@ test("the owner refreshes its ACP choices and receives the full peer identity fo
   await app.hover("label:agent-submenu-external");
   await app.waitFor("label:agent-option-" + FLEET_ACP.id + " >> text:" + FLEET_ACP.name);
   expect(app.shows("label:agent-option-acp:claude-code")).toBe(true);
-  const hint = "text:Remote agents run tools in a separate folder on the named device. They can’t work directly in this workspace.";
+  const hint = "text:Remote agents access this project via MCP with permissions set by the session host. Their built-in tools run on the remote device.";
   expect(app.shows(hint)).toBe(true);
   await app.press("label:agent-option-" + FLEET_ACP.id);
   await app.waitFor("label:agent-picker >> text:" + FLEET_ACP.name);
@@ -232,6 +234,49 @@ test("the owner refreshes its ACP choices and receives the full peer identity fo
   }
   expect(host.fleetCalls.find(call => call.command === "update_session_mode")?.target).toBe("owner");
   expect(host.pageHostCalls).toHaveLength(0);
+});
+
+test("a remote ACP without HTTP MCP reports the project access error when the user connects", async () => {
+  const backend = createBackend({
+    agentModes: [...ACP_MODES, FLEET_ACP],
+    sessions: [{ sessionId: "peer", workspaceId: "workspace-1", sessionName: "Peer agent",
+      agentType: FLEET_ACP.id, messageCount: 0, lastActiveAt: Date.now() }],
+  });
+  const invoke = backend.handlers["openbitfun.invoke"]!;
+  backend.handlers["openbitfun.invoke"] = args => {
+    const { action, request } = args as { action: string; request?: { observeOnly?: boolean } };
+    if (action !== "get_acp_session_options") return invoke(args);
+    if (request?.observeOnly === false) {
+      return { ok: false, error: "Service error: " + WORKSPACE_UNSUPPORTED };
+    }
+    return { ok: true, value: { agentDisconnected: true, availableModels: [], configOptions: [] } };
+  };
+  const host = fleetAcpHost(backend, [
+    { ...fleetSessionRow("owner", "workspace-1", "peer", "Peer agent"), agentType: FLEET_ACP.id, messageCount: 0 },
+  ]);
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, platform: "web", host: { handlers: host.handlers } });
+  await app.press("id:sidebar-session-peer");
+  await app.waitFor("label:agent-picker >> text:" + FLEET_ACP.name);
+  await app.press("bot-capsule-trigger");
+  await app.press("acp-options-connect");
+  await app.waitFor("text:This agent can’t access the current project because it doesn’t support HTTP MCP. Choose another agent.");
+  expect(app.shows("id:acp-options-popover")).toBe(true);
+  expect(app.shows("label:agent-picker >> text:" + FLEET_ACP.name)).toBe(true);
+  expect(backend.sessionModeWrites).toHaveLength(0);
+});
+
+test("the fleet ACP workspace refusal is localized by code even inside host error wrappers", () => {
+  const previous = currentLocale();
+  try {
+    currentLocale.set("zh-CN");
+    expect(localizeHostError(WORKSPACE_UNSUPPORTED)).toBe("该智能体不支持 HTTP MCP，无法访问当前项目。请选择其他智能体。");
+    currentLocale.set("zh-TW");
+    const wrapped = "Service error: ACP protocol error: Internal error: " + JSON.stringify({ details: WORKSPACE_UNSUPPORTED });
+    expect(localizeHostError(new Error(wrapped))).toBe("此智能體不支援 HTTP MCP，無法存取目前的專案。請選擇其他智能體。");
+    expect(localizeHostError("fleet_acp_workspace_unsupported_extra: test")).toBe("fleet_acp_workspace_unsupported_extra: test");
+  } finally {
+    currentLocale.set(previous);
+  }
 });
 
 test("historical ACP session shows sidebar badge, degraded resume banner, and ACP slash commands without spawning", async () => {

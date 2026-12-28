@@ -1,6 +1,8 @@
 //! The session host owns the ACP protocol, transcript and permission mailbox.
 //! Only the configured agent process runs on a second, same-account device.
-//! No executable, environment, MCP endpoint or session-host cwd crosses Link.
+//! Workspace tools execute back on the session host. The peer creates its
+//! own loopback MCP endpoint. Neither endpoint credentials nor the session
+//! host's launch directory are needed to start the agent.
 use super::*;
 use agent_client_protocol::{Channel, ConnectTo};
 use futures::{stream, StreamExt};
@@ -8,8 +10,12 @@ use openbitfun_core::agentic::session_policy::{SessionModeSource, ACP_MODE_PREFI
 use serde_json::Value;
 use std::sync::OnceLock;
 
+mod endpoint;
 mod owner;
+mod workspace;
 pub(super) use owner::Owner;
+use workspace::Workspace;
+pub(super) use workspace::{activate, GUIDANCE};
 
 pub(super) const PREFIX: &str = "fleet:";
 const CALL_TIMEOUT: Duration = Duration::from_secs(20);
@@ -50,14 +56,33 @@ enum Request {
         token: String,
         seq: u64,
         frame: Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn: Option<String>,
     },
     Read {
         token: String,
         after: u64,
     },
+    WorkspacePoll {
+        token: String,
+        after: u64,
+    },
+    WorkspaceReply {
+        token: String,
+        id: u64,
+        result: Value,
+    },
     Close {
         token: String,
     },
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+struct WorkspaceCall {
+    id: u64,
+    turn: Option<String>,
+    method: String,
+    params: Value,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -71,6 +96,7 @@ struct AgentInfo {
 struct Opened {
     token: String,
     permission_mode: AcpClientPermissionMode,
+    readonly: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -206,6 +232,7 @@ impl AcpClientService {
             device_id: device.id,
             client_id: client_id.to_owned(),
             permission_mode: OnceLock::new(),
+            workspace: Arc::default(),
         }))
     }
 }
@@ -215,6 +242,7 @@ pub(super) struct Target {
     device_id: String,
     client_id: String,
     pub(super) permission_mode: OnceLock<AcpClientPermissionMode>,
+    workspace: Arc<Workspace>,
 }
 
 // A restored session reuses its directory, even if a different frontend drives
@@ -255,6 +283,8 @@ impl Target {
             peers: self.peers.clone(),
             device_id: self.device_id.clone(),
             token: opened.token,
+            readonly: opened.readonly,
+            workspace: self.workspace.clone(),
         }))
     }
 }
@@ -263,10 +293,13 @@ struct Link {
     peers: Arc<dyn FleetAcpPeers>,
     device_id: String,
     token: String,
+    readonly: bool,
+    workspace: Arc<Workspace>,
 }
 
 impl Drop for Link {
     fn drop(&mut self) {
+        self.workspace.cancel();
         // The owner's lease also reaps the process if the link went away.
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             let (peers, device, token) = (
@@ -286,7 +319,7 @@ impl Drop for Link {
 }
 
 impl Link {
-    /// Only sequenced writes and cursor reads can be retried after a lost reply.
+    /// Only sequenced writes, cursor reads and acknowledged tool replies are retried.
     async fn exchange(&self, request: Request) -> Result<Value, Error> {
         let args = json!({"request": request});
         for attempt in 0..=1 {
@@ -315,10 +348,19 @@ impl Link {
             while let Some(message) = rx.next().await {
                 let frame = serde_json::to_value(message?).map_err(Error::into_internal_error)?;
                 seq += 1;
+                let turn = match frame["method"].as_str() {
+                    Some("session/prompt") => self.workspace.current_id(),
+                    Some("session/cancel" | "session/close") => {
+                        self.workspace.cancel();
+                        None
+                    }
+                    _ => None,
+                };
                 self.exchange(Request::Write {
                     token: self.token.clone(),
                     seq,
                     frame,
+                    turn,
                 })
                 .await?;
             }
@@ -350,8 +392,13 @@ impl Link {
                 }
             }
         };
-        // A pending read must never delay permission replies or cancellation.
-        tokio::select! { result = write => result, result = read => result }
+        // Tool execution may wait for user approval. It must never block
+        // notifications, cancellation, or renewal of the peer process lease.
+        tokio::select! {
+            result = write => result,
+            result = read => result,
+            result = self.serve_workspace() => result,
+        }
     }
 }
 

@@ -359,10 +359,20 @@ any of them can be the entry, there is no home device, and the user never picks 
   verb accepts only account-device connections. Catalog replies contain client IDs and names. A selection
   binds `acp:fleet:<deviceId>/<clientId>` to the session or its next ACP handoff. The session host owns
   the transcript, model selection, cancellation and permission mailbox. The peer launches its configured
-  agent with its own credentials and a persistent, separate working directory for that session. This
-  directory provides neither a sandbox nor a copy of the project. SSH sessions retain their SSH agent
-  catalog. Sequenced writes and cursor reads allow a lost response to be retried without resending the
-  prompt to the agent. A closed or expired link stops the agent and never selects a local substitute.
+  agent with its own credentials in a separate working directory. SSH sessions retain their SSH catalog.
+  - **Project access.** The peer attaches a per-process loopback HTTP MCP server named
+    `openbitfun_workspace` to ACP new, load and resume. Agents without HTTP MCP support receive an
+    explicit unsupported error before session creation. The session host offers project listing, search,
+    reads, edits and commands through its existing tool pipeline. It resolves the workspace, checks
+    permissions and owns execution. The agent device cannot supply another root or change the session.
+    Each admitted prompt has a fresh reference that expires at the end of that turn. Read-only agents
+    receive only read tools. The project is accessed on demand without copying a checkout. A third-party
+    agent's built-in shell and filesystem still run on the agent device, so the prompt directs it to
+    use the workspace tools and the picker explains the distinction. The process directory is not a sandbox.
+  - **Delivery.** A separate poll carries tool calls while agent updates, cancellation and permission
+    responses continue. Sequenced writes, cursor reads and acknowledged tool results let a lost
+    response be retried without repeating a prompt, edit or command. A closed or expired link stops
+    the agent and never selects a local substitute.
 - **Events: per-origin cursors** (`fleet/mux.rs`). A client that sends `fleet: {protocol: 1, cursor: {[deviceId]:
   {instanceId, seq}}}` on its hello gets one stream of frames `{seq, event, payload, origin, originInstance}`,
   where `seq` is the origin's own and the payload is unchanged. Order holds within an origin only. The entry keeps
