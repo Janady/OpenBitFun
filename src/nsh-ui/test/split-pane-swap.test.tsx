@@ -130,6 +130,25 @@ async function openFleetSplit() {
   return { app, host, emit, turnsBySession };
 }
 
+test("single-turn session handles stay clear of both split divider targets", async () => {
+  const { app } = await openFleetSplit();
+  await app.setViewport(1925, DESKTOP.height);
+  const innerLeft = "id:primary-session-pane-width-right";
+  const innerRight = "id:secondary-session-pane-width-left";
+  await app.waitFor(innerLeft);
+  await app.waitFor(innerRight);
+  const leftTarget = app.layout("id:split-divider-proximity-left")!;
+  const rightTarget = app.layout("id:split-divider-proximity-right")!;
+  const leftHandle = app.layout(innerLeft)!;
+  const rightHandle = app.layout(innerRight)!;
+  expect(leftHandle.x + leftHandle.width).toBeLessThanOrEqual(leftTarget.x);
+  expect(rightHandle.x).toBeGreaterThanOrEqual(rightTarget.x + rightTarget.width);
+  await app.drag(innerLeft, { x: -30 });
+  await app.waitUntil(() => app.layout(innerRight)!.x === rightHandle.x + 30);
+  await app.hover("id:split-divider-proximity-left");
+  await app.waitFor("split-divider-swap");
+});
+
 test("typing and Escape target only the active peer session while both panes are running", async () => {
   const { app, host, emit } = await openFleetSplit();
   await emit("dev-a", "agentic://dialog-turn-started", { sessionId: "s-a1", turnId: "turn-a2" });

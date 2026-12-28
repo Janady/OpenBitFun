@@ -13,17 +13,19 @@ export const SessionColumnWidth = context<() => number>(contentWidth);
 export const PaneBodyOffset = context<AnimatedNode | number>(0);
 
 const HANDLE_WIDTH = space.md;
-const HANDLE_OFFSET = space.xs + HANDLE_WIDTH / 2;
+const HANDLE_GAP = space.xs;
+const HANDLE_OFFSET = HANDLE_GAP + HANDLE_WIDTH / 2;
 
-export function createSessionColumn(padX: () => number, hasRail: () => boolean) {
+export function createSessionColumn(padX: () => number, edgeInset: () => number) {
   const pane = signal(0);
   const draft = signal<number | null>(null);
   const max = computed(() => {
-    const available = Math.max(0, Math.floor(pane() - 2 * padX()));
-    // The normal gutter fits the handle. Beside the jump rail, reserve its
-    // outward offset only while the column can still be resized.
-    if (available <= MIN_CONTENT_WIDTH || !hasRail()) return available;
-    return Math.max(MIN_CONTENT_WIDTH, available - 2 * HANDLE_OFFSET);
+    const padding = padX();
+    const available = Math.max(0, Math.floor(pane() - 2 * padding));
+    // Keep the column centred and give the space back when the handles disappear.
+    if (available <= MIN_CONTENT_WIDTH) return available;
+    const gutter = Math.max(padding, edgeInset() + HANDLE_WIDTH + HANDLE_GAP);
+    return Math.max(MIN_CONTENT_WIDTH, Math.floor(pane() - 2 * gutter));
   });
   const width = computed(() => compactLayout() || !max() ? contentWidth() : Math.min(draft() ?? contentWidth(), max()));
   return { pane, draft, width, max };
