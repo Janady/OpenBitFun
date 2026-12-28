@@ -21,6 +21,7 @@ pub(crate) enum ExternalAcpClient {
     Opencode,
     ClaudeCode,
     Codex,
+    Grok,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -36,6 +37,7 @@ impl ExternalAcpClient {
             Self::Opencode => "opencode",
             Self::ClaudeCode => "claude-code",
             Self::Codex => "codex",
+            Self::Grok => "grok",
         }
     }
 
@@ -44,6 +46,7 @@ impl ExternalAcpClient {
             Self::Opencode => "opencode",
             Self::ClaudeCode => "Claude Code",
             Self::Codex => "Codex",
+            Self::Grok => "Grok Build",
         }
     }
 
@@ -58,6 +61,7 @@ impl ExternalAcpClient {
                 "npx",
                 vec!["--yes", "@agentclientprotocol/codex-acp@latest"],
             ),
+            Self::Grok => ("grok", vec!["agent", "stdio"]),
         };
         AcpClientConfig {
             name: Some(self.display_name().to_string()),
@@ -244,6 +248,7 @@ pub(crate) async fn list_external_clients() -> Result<()> {
         ExternalAcpClient::Opencode,
         ExternalAcpClient::ClaudeCode,
         ExternalAcpClient::Codex,
+        ExternalAcpClient::Grok,
     ] {
         if let Some(info) = configured.get(client.id()) {
             print_client_info(info);
@@ -258,7 +263,10 @@ pub(crate) async fn list_external_clients() -> Result<()> {
     }
 
     for info in configured.values() {
-        if !matches!(info.id.as_str(), "opencode" | "claude-code" | "codex") {
+        if !matches!(
+            info.id.as_str(),
+            "opencode" | "claude-code" | "codex" | "grok"
+        ) {
             print_client_info(info);
         }
     }

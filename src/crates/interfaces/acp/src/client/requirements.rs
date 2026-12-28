@@ -1038,11 +1038,19 @@ fn push_split_paths(paths: &mut Vec<PathBuf>, seen: &mut HashSet<OsString>, valu
 }
 
 fn push_user_bin_paths(paths: &mut Vec<PathBuf>, seen: &mut HashSet<OsString>) {
-    let Some(home) = env::var_os("HOME") else {
+    let Some(home) = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE")) else {
         return;
     };
-    let home = PathBuf::from(home);
+    push_user_bin_paths_for_home(&PathBuf::from(home), paths, seen);
+}
+
+fn push_user_bin_paths_for_home(
+    home: &Path,
+    paths: &mut Vec<PathBuf>,
+    seen: &mut HashSet<OsString>,
+) {
     push_existing_search_path(paths, seen, home.join(".local/bin"));
+    push_existing_search_path(paths, seen, home.join(".grok/bin"));
     push_existing_search_path(paths, seen, home.join(".cargo/bin"));
     push_existing_search_path(paths, seen, home.join(".npm-global/bin"));
 }
@@ -1211,6 +1219,20 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&test_dir);
         assert_eq!(found, Some(executable));
+    }
+
+    #[test]
+    fn user_bin_paths_include_grok_bin_directory() {
+        let home = env::temp_dir().join(format!("openbitfun-acp-home-{}", uuid::Uuid::new_v4()));
+        let grok_bin = home.join(".grok/bin");
+        std::fs::create_dir_all(&grok_bin).expect("grok bin dir should be created");
+
+        let mut paths = Vec::new();
+        let mut seen = HashSet::new();
+        push_user_bin_paths_for_home(&home, &mut paths, &mut seen);
+
+        let _ = std::fs::remove_dir_all(&home);
+        assert!(paths.contains(&grok_bin));
     }
 
     #[test]

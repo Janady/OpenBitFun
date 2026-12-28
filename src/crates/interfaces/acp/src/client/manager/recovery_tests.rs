@@ -2329,7 +2329,7 @@ async fn adding_presets_preserves_custom_entries_and_registers_antigravity() -> 
     service
         .save_json_config(r#"{"claude-code":{"command":"pinned","enabled":false,"future":42}}"#)
         .await?;
-    for id in ["claude-code", "antigravity", "antigravity"] {
+    for id in ["claude-code", "antigravity", "antigravity", "grok"] {
         service.add_client_preset(id).await?;
     }
     let doc: serde_json::Value = serde_json::from_str(&service.load_json_config().await?)?;
@@ -2339,6 +2339,9 @@ async fn adding_presets_preserves_custom_entries_and_registers_antigravity() -> 
     );
     assert_eq!(doc["acpClients"]["antigravity"]["command"], json!("agy"));
     assert_eq!(doc["acpClients"]["antigravity"]["args"], json!(["acp"]));
+    assert_eq!(doc["acpClients"]["grok"]["name"], json!("Grok Build"));
+    assert_eq!(doc["acpClients"]["grok"]["command"], json!("grok"));
+    assert_eq!(doc["acpClients"]["grok"]["args"], json!(["agent", "stdio"]));
     assert!(service.add_client_preset("unknown").await.is_err());
     Ok(())
 }

@@ -96,6 +96,17 @@ const BUILTIN_ACP_CLIENT_PRESETS: &[BuiltinAcpClientPreset] = &[
         bundled_profile: None,
     },
     BuiltinAcpClientPreset {
+        id: "grok",
+        name: "Grok Build",
+        command: "grok",
+        args: &["agent", "stdio"],
+        tool_command: "grok",
+        install_package: Some("@xai-official/grok"),
+        adapter_package: None,
+        adapter_bin: None,
+        bundled_profile: None,
+    },
+    BuiltinAcpClientPreset {
         id: "codex",
         name: "Codex",
         command: "npx",
@@ -246,6 +257,25 @@ mod tests {
         assert!(preset.adapter_package.is_none());
         assert!(!builtin_client_ids().any(|id| id == "gemini"));
         assert!(default_config_for_builtin_client("gemini").is_none());
+    }
+
+    #[test]
+    fn grok_preset_uses_the_native_acp_stdio_command() {
+        let preset = builtin_acp_client_preset("grok").expect("Grok Build preset");
+        assert_eq!(preset.name, "Grok Build");
+        assert_eq!(preset.command, "grok");
+        assert_eq!(preset.args, &["agent", "stdio"]);
+        assert_eq!(preset.tool_command, "grok");
+        assert_eq!(preset.install_package, Some("@xai-official/grok"));
+        assert!(preset.adapter_package.is_none());
+        assert!(preset.adapter_bin.is_none());
+        assert!(preset.bundled_profile.is_none());
+
+        let config = default_config_for_builtin_client("grok").expect("Grok Build config");
+        assert_eq!(config.name.as_deref(), Some("Grok Build"));
+        assert_eq!(config.command, "grok");
+        assert_eq!(config.args, vec!["agent", "stdio"]);
+        assert!(config.enabled);
     }
 
     #[test]
