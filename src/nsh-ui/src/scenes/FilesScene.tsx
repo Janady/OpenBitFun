@@ -1372,7 +1372,8 @@ function SearchResults(props: { compact?: boolean; short?: boolean; onOpenDetail
                     gap: space.xs,
                     minHeight: compactLayout() ? WORKBENCH_TOUCH_MIN : 28,
                     paddingHorizontal: space.sm,
-                    borderRadius: radii.xs,
+                    borderRadius: radii.md,
+                    borderCurve: "continuous",
                     cursor: "pointer",
                     userSelect: "none",
                     ...paintTransition(MOTION_DURATION.fast),
@@ -2173,10 +2174,11 @@ function OpenFileTabChip(props: {
   onContext: (path: string, pos: Point) => void;
 }) {
   const hovered = signal(false);
+  const focusWithin = signal(false);
   const chipRef = signal<ViewRef | null>(null);
   const active = () => openFile()?.path === props.path;
   const dirty = () => isDirtyPath(props.path);
-  const showClose = () => compactLayout() || Boolean(props.compact) || hovered() || active();
+  const showClose = () => compactLayout() || Boolean(props.compact) || hovered() || focusWithin() || active();
   const tabContextTrigger = createContextMenuTrigger(pos => props.onContext(props.path, pos));
 
   effect(() => {
@@ -2193,6 +2195,8 @@ function OpenFileTabChip(props: {
   return (
     <View
       ref={el => chipRef.set(el)}
+      onFocusIn={() => focusWithin.set(true)}
+      onFocusOut={() => focusWithin.set(false)}
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
       onMouseUp={onMiddleClick(() => requestCloseTab(props.path))}
@@ -2284,7 +2288,6 @@ function OpenFileTabChip(props: {
           size="xs"
           boxSize={compactLayout() ? layout.touchTarget : 20}
           iconSize={11}
-          shape="circle"
           tooltip={compactLayout() ? undefined : tr("files.closeTab")}
           accessibilityLabel={`close-file-tab-${basename(props.path)}`}
           onPress={() => requestCloseTab(props.path)}

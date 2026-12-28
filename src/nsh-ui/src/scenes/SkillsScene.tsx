@@ -1,10 +1,10 @@
 import { ResourceList, ResourceRow } from "../ui/ResourceList";
 import { TabGroup } from "../ui/TabGroup";
 import { cleanup, computed, effect, lifecycle, List, openUrl, Scroll, signal, Text, untracked, View } from "nsh";
-import { backendConnection, fleetActive, listenEvent } from "../bridge";
+import { backendConnection, listenEvent } from "../bridge";
 import { RECORDS_APPLIED_EVENT } from "../accountRecordsStore";
 import { revealPath } from "../fileStore";
-import { fleetDeviceById } from "../fleetStore";
+import { deviceSubtitle } from "../shared/deviceScope";
 import { formatCount, formatPlural } from "../format";
 import { localizeHostError, tr } from "../i18n";
 import { dirnameOfPath, isRemoteWorkspace, resolveWorkspaceMarkdownLink } from "../shared/workspaceUtils";
@@ -238,20 +238,11 @@ function FolderInstallModal() {
     Boolean(folderPathInput().trim()) &&
     folderValidation()?.valid === true;
 
-  const folderModalSubtitle = (): string | undefined => {
-    if (!fleetActive()) return undefined;
-    const dev = fleetDeviceById(deviceContext());
-    if (dev && !dev.isClientDevice && dev.name) {
-      return tr("ssh.deviceWorkspaceSubtitle", { device: dev.name });
-    }
-    return undefined;
-  };
-
   return (
     <ModalDialog
       open={installDrawerOpen()}
       title={tr("skills.installModalTitle")}
-      subtitle={folderModalSubtitle()}
+      subtitle={deviceSubtitle(deviceContext())}
       size="md"
       accessibilityLabel="skills-folder-install-dialog"
       onClose={() => installDrawerOpen.set(false)}
@@ -293,7 +284,10 @@ function FolderInstallModal() {
           {reason => <InlineBanner tone="warning" message={reason()} />}
         </If>
 
-        <LibraryModalField label={tr("skills.folderSource")}>
+        <LibraryModalField
+          label={tr("skills.folderSource")}
+          hint={!folderInstallUnsupportedReason() && !folderValidation() ? tr("skills.folderSourceHint") : undefined}
+        >
           <InputBox
             size="md"
             variant="soft"

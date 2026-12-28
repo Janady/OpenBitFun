@@ -4,7 +4,7 @@ import type { SessionSummary } from "../api";
 import { revealPath } from "../fileStore";
 import { bindShortcutById } from "../shortcutsStore";
 import { isRemoteWorkspace, resolveWorkspaceMarkdownLink } from "../shared/workspaceUtils";
-import { activeWorkspace, navigateScene } from "../state";
+import { activeWorkspace, assistantSetupRequest, navigateScene } from "../state";
 import {
   ASSISTANT_EMOJI_PRESETS,
   PERSONA_FILES,
@@ -1121,7 +1121,7 @@ function PersonaStudioPane(props: { artwork: ArtworkFlight }) {
                 <View style={{ flexDirection: "row", alignItems: "center", minWidth: 0, gap: space.sm }}>
                   <AssistantNameEditor assistant={assistant()} />
                   <If when={primaryAssistantId() === assistant().id && !editingAssistantName()}>
-                    <Badge label={tr("common.primary")} size="xs" tone="accent" pill />
+                    <Badge label={tr("common.primary")} size="xs" tone="accent" />
                   </If>
                 </View>
               }
@@ -1639,17 +1639,29 @@ export function AssistantsScene(props: { embedded?: boolean; artwork: ArtworkFli
   personaSourceMode.set(false);
   personaPreview.set(false);
   const enterRow = createGroupEntrance();
-  let initialMount = true;
-  let lastDevice = untracked(() => deviceContext());
+  let lastDevice: string | undefined;
+  let mounted = true;
+  cleanup(() => { mounted = false; });
   effect(() => {
     // A new device context (the Library's scope chip) reads that device's assistants.
     const device = deviceContext();
-    const force = initialMount || device !== lastDevice;
+    const request = assistantSetupRequest();
+    const refresh = device !== lastDevice;
     lastDevice = device;
-    initialMount = false;
     untracked(() => {
-      studioMenuOpen.set(false);
-      syncAssistantsScope(force);
+      if (request) assistantSetupRequest.set(null);
+      if (request?.deviceId === device) {
+        studioMenuOpen.set(false);
+        assistantSearch.set("");
+        void loadAssistants(request.id).then(() => {
+          if (mounted && deviceContext() === device && selectedAssistantId() === request.id) {
+            openAssistantConfig(request.id);
+          }
+        });
+      } else if (refresh) {
+        studioMenuOpen.set(false);
+        syncAssistantsScope(true);
+      }
     });
   });
 

@@ -393,6 +393,14 @@ test("a session's device badge unfolds that device in the sidebar", async () => 
   await app.waitUntil(() => app.accessibility("label:sidebar-device-toggle-dev-b")?.expanded === false);
   await app.press("id:session-breadcrumb-device");
   await app.waitUntil(() => app.accessibility("label:sidebar-device-toggle-dev-b")?.expanded === true);
+
+  await app.press("toggle-drawer");
+  await app.setViewport(850, 720);
+  await app.press("id:session-breadcrumb-device");
+  await app.waitFor("overlay-sidebar");
+  await app.waitFor("id:sidebar-session-session-5");
+  await app.setViewport(1280, 720);
+  expect(app.shows("id:docked-sidebar")).toBe(false);
 });
 
 test("a device's ⋯ opens Settings on that device", async () => {

@@ -26,7 +26,7 @@ export interface WorkspaceRecord {
   connectionName?: string;
   sshHost?: string;
   iconGlyph?: string;
-  identity?: { avatar?: string | null } | null;
+  identity?: { name?: string | null; avatar?: string | null } | null;
   directoryUnavailable?: boolean;
   lastAccessed?: number;
 }

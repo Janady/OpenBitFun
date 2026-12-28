@@ -482,6 +482,7 @@ function JobLog() {
             paddingHorizontal: space.xs,
             marginLeft: -space.xs,
             borderRadius: radii.sm,
+            borderCurve: "continuous",
             cursor: "pointer",
             userSelect: "none",
             ...pressTransition(MOTION_DURATION.fast),

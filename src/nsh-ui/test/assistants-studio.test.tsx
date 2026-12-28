@@ -156,6 +156,36 @@ for (const destination of ["routines", "another assistant"]) {
   });
 }
 
+test("New Workspace reveals the new assistant even when the gallery is already open and filtered", async () => {
+  const { backend } = assistantHost();
+  const invoke = backend.handlers["openbitfun.invoke"];
+  const created = { id: "asst-3", name: "Nova", rootPath: "/tmp/assistants/asst-3",
+    workspaceKind: "assistant", identity: { name: "Nova" } };
+  let added = false;
+  backend.handlers["openbitfun.invoke"] = data => {
+    const { action } = data as { action: string };
+    if (action === "create_assistant_workspace") {
+      added = true;
+      return { ok: true, value: created, transport: "dev" };
+    }
+    if (action === "get_assistant_workspaces" && added) {
+      return { ok: true, value: [created], transport: "dev" };
+    }
+    return invoke(data);
+  };
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openAssistants(app);
+  await app.waitFor("assistant-card-asst-1");
+  await app.type("assistants-search-input", "Muse");
+  await app.press("sidebar-new-workspace");
+  await app.press("new-workspace-choice-assistant");
+  await app.type("new-workspace-assistant-name", "Nova");
+  await app.press("new-workspace-confirm");
+  await app.waitFor("assistant-actions-asst-3");
+  await app.press("assistants-back");
+  await app.waitFor("assistant-card-asst-3");
+});
+
 test("the assistants list puts the primary assistant first and offers delete only for the others", async () => {
   const { backend } = assistantHost();
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });

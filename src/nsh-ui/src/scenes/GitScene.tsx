@@ -476,6 +476,7 @@ function RowCheckbox(props: { path: string; label: string }) {
         width: space.lg,
         height: space.lg,
         borderRadius: radii.sm,
+        borderCurve: "continuous",
         alignItems: "center",
         justifyContent: "center",
         flexShrink: 0,
@@ -2853,12 +2854,14 @@ function RepositoryChanges(props: { repo: GitRepositoryEntry }) {
     <View style={{ gap: space.xs }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
         <IconButton size="sm" icon={expanded() ? "chevron-down" : "chevron-right"}
-          accessibilityLabel={`git-collapse-${props.repo.id}`} tooltip={props.repo.label}
+          accessibilityLabel={`git-collapse-${props.repo.id}`} tooltip={props.repo.label} expanded={expanded()}
           onPress={() => expanded.update(value => !value)} />
         <View role="button" accessibilityLabel={`git-repository-${props.repo.id}`}
           onPress={() => void chooseRepository(props.repo.id)}
           style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.sm,
-            minHeight: layout.navItemHeight, paddingHorizontal: space.xs, borderRadius: radii.sm, cursor: "pointer" }}
+            minHeight: compactLayout() ? WORKBENCH_TOUCH_MIN : layout.navItemHeight, paddingHorizontal: space.xs,
+            borderRadius: radii.md, borderCurve: "continuous", cursor: "pointer" }}
+          focusVisibleStyle={focusRingStyle()}
           hoverStyle={{ backgroundColor: palette().panelHover }}>
           <Text style={{ ...textStyle("label"), flex: 1, minWidth: 0, fontWeight: uiFontWeight("600"),
             numberOfLines: 1, textOverflow: "ellipsis-middle" }}>{props.repo.label}</Text>

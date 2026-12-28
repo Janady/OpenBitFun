@@ -533,7 +533,7 @@ function GoalDialog(): JSX.Element {
                     style={{
                       paddingHorizontal: space.sm,
                       paddingVertical: space.xs + 1,
-                      borderRadius: radii.pill,
+                      borderRadius: radii.sm,
                       borderCurve: "continuous",
                       backgroundColor: palette().surfaceTertiary,
                       cursor: "pointer",

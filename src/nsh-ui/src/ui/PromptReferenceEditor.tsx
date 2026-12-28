@@ -7,7 +7,7 @@ import { tr } from "../i18n";
 import { hasPotentialPromptReference, promptReferenceParts, promptReferencesIn } from "../promptReferences";
 import { inputFontSans, palette } from "../theme";
 import { ContextMenuOverlay, pushToast, type DropdownMenuItem } from "./overlays";
-import { PromptReferenceCapsule } from "./PromptReferenceText";
+import { PromptReferenceChip } from "./PromptReferenceText";
 
 const referenceNode = "promptReference";
 const textNode = defineExtension({ name: "text", node: { group: "inline" } });
@@ -19,7 +19,7 @@ const referenceExtension = defineExtension({
     const reference = () => promptReferencesIn(String(props.node.attrs.token))[0];
     return (
       <If when={reference()}>
-        {item => <PromptReferenceCapsule reference={item()} labelPrefix={String(options.labelPrefix)} selected={props.selected} />}
+        {item => <PromptReferenceChip reference={item()} labelPrefix={String(options.labelPrefix)} selected={props.selected} />}
       </If>
     );
   },
@@ -462,7 +462,6 @@ export function PromptReferenceEditor(props: {
     />
     <ContextMenuOverlay open={menuPosition() !== null} position={menuPosition()}
       items={menuPosition() ? editMenuItems() : []}
-      itemShape="pill"
       onClose={() => {
         menuPosition.set(null);
         ref?.focus();

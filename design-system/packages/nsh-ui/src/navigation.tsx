@@ -66,7 +66,7 @@ export function NavigationItem(props: {
 }) {
   const disabled = () => props.disabled || Boolean(props.disabledReason);
   const search = () => props.variant === "search";
-  const radius = () => search() ? sizeToken("radius.pill") : navigationSize("itemRadius");
+  const radius = () => navigationSize("itemRadius");
   const resting = () => props.selected ? token("color.selection.surface") : "transparent";
   const size = () => props.leadingSize ?? (search() ? sizeToken("control.iconButton.xsSize") : navigationSize("itemIconSize"));
   const row = () => ({ flexDirection: "row" as const, alignItems: "center" as const, gap: navigationSize("itemGap"), minWidth: 0 });
@@ -194,7 +194,7 @@ function tabFill(row: boolean, active: boolean, appearance: UiAppearance = useAp
   return token(active ? "color.surface.chrome" : "color.action.neutral.surface", appearance);
 }
 
-/** Rows align titles to a common leading edge. Pills center their contents.
+/** Rows align titles to a common leading edge. Other tabs center their contents.
  * Both reserve the close target even before hover so titles never move. */
 export function DocumentTabs(props: {
   label: string;
@@ -233,7 +233,7 @@ export function DocumentTabs(props: {
   // (4px actionInset + 4px inner margin).
   const rowLeadingInset = (hasLeading: boolean) => (hasLeading ? space(2) : inset());
   const closeInset = () => Math.max(inset(), actionSize() + actionInset() + (row() ? space(1) : 0));
-  const tabRadius = () => sizeToken(row() ? "radius.md" : "radius.pill");
+  const tabRadius = () => sizeToken(props.shape === "pill" ? "radius.pill" : "control.tabGroup.itemRadius");
   const activeAppearance = () => props.activeAppearance ?? useAppearance();
   const hoveredId = signal<string | null>(null);
   const highlighted = (id: string) => props.activeId === id || hoveredId() === id;
@@ -284,7 +284,7 @@ export function DocumentTabs(props: {
           <Tab selected={active()} testID={id} accessibilityLabel={item().label}
             tooltip={resolveTooltipElement(item().label)} onPress={() => props.onSelect(id)} focusVisibleStyle={focusPaint()}
             style={{ position: "relative", flexGrow: 1, flexShrink: 1, minWidth: 0, height: "100%", flexDirection: "row",
-              borderRadius: tabRadius(), cursor: "pointer" }}>
+              borderRadius: tabRadius(), borderCurve: "continuous", cursor: "pointer" }}>
             <View
               onLongPress={props.onContextMenu ? event => props.onContextMenu?.(id, event?.pagePosition ?? { x: 0, y: 0 }) : undefined}
               style={{ flexGrow: 1, flexShrink: 1, minWidth: 0, height: "100%",
@@ -343,9 +343,9 @@ export interface PillTabItem {
 }
 
 /**
- * Shared Apple-grade borderless pill tab bar used by inspector panels and tool strips.
- * Supports adaptive `compactInactive` mode where the active tab shows icon + label
- * while inactive tabs smoothly collapse to icon-only pills with tooltips.
+ * Borderless tab bar for inspector panels and tool strips.
+ * With `compactInactive`, only the active tab shows its label.
+ * Inactive tabs collapse to icons with tooltips.
  */
 export function PillTabs(props: {
   label?: string;
@@ -365,7 +365,7 @@ export function PillTabs(props: {
   const row = () => props.shape === "row";
   const tabHeight = () => Math.max(row() ? sizeToken("control.tabGroup.itemHeightSm") : props.size === "md" ? 34 : 26,
     lineBoxHeight(labelLine()));
-  const tabRadius = () => sizeToken(row() ? "radius.md" : "radius.pill");
+  const tabRadius = () => sizeToken(props.shape === "pill" ? "radius.pill" : "control.tabGroup.itemRadius");
   const labelSize = () => {
     const base = sizeToken(row() || props.size === "md" ? "type.label.md.fontSize" : "type.label.sm.fontSize");
     return useAppearance().scaleText?.(base) ?? base;

@@ -211,7 +211,7 @@ function ImageViewerToolbar(props: ImageViewerToolbarProps) {
       }, props.fileName ? undefined : {
         paddingHorizontal: 6,
         paddingVertical: 4,
-        borderRadius: radii.pill,
+        borderRadius: radii.md, borderCurve: "continuous",
         borderWidth: 1,
         borderColor: palette().border,
         backgroundColor: palette().glassOverlayBg,
@@ -226,7 +226,6 @@ function ImageViewerToolbar(props: ImageViewerToolbarProps) {
         disabled={atMin()}
         tooltip={tr("files.zoomOut")}
         accessibilityLabel="image-zoom-out"
-        style={{ borderRadius: radii.pill }}
         onPress={() => props.onZoomChange(stepImageZoom(props.zoom(), -1, props.effectiveScale()))}
       />
       <View
@@ -238,7 +237,7 @@ function ImageViewerToolbar(props: ImageViewerToolbarProps) {
           minWidth: 46,
           minHeight: 24,
           paddingHorizontal: space.xs,
-          borderRadius: radii.pill,
+          borderRadius: radii.sm, borderCurve: "continuous",
           alignItems: "center",
           justifyContent: "center",
           cursor: "pointer",
@@ -265,7 +264,6 @@ function ImageViewerToolbar(props: ImageViewerToolbarProps) {
         disabled={atMax()}
         tooltip={tr("files.zoomIn")}
         accessibilityLabel="image-zoom-in"
-        style={{ borderRadius: radii.pill }}
         onPress={() => props.onZoomChange(stepImageZoom(props.zoom(), 1, props.effectiveScale()))}
       />
 
@@ -278,7 +276,7 @@ function ImageViewerToolbar(props: ImageViewerToolbarProps) {
         style={{
           minHeight: 24,
           paddingHorizontal: space.sm,
-          borderRadius: radii.pill,
+          borderRadius: radii.sm, borderCurve: "continuous",
           alignItems: "center",
           justifyContent: "center",
           cursor: "pointer",
@@ -309,7 +307,6 @@ function ImageViewerToolbar(props: ImageViewerToolbarProps) {
         iconSize={13}
         accessibilityLabel="image-lightbox-copy"
         tooltip={tr("sessions.copyImage")}
-        style={{ borderRadius: radii.pill }}
         onPress={() => void copyImage()}
       />
 
@@ -331,7 +328,6 @@ function ImageViewerToolbar(props: ImageViewerToolbarProps) {
           iconSize={13}
           accessibilityLabel="image-lightbox-close"
           tooltip={tr(props.fileName ? "files.exitImageFullscreen" : "common.close")}
-          style={{ borderRadius: radii.pill }}
           onPress={() => props.onClose?.()}
         />
       </If>

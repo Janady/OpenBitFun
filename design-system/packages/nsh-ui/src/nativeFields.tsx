@@ -285,7 +285,7 @@ export function SearchInput(props: SearchInputProps) {
   const inputLineHeight = () => inputFontSize() * sizeToken("type.label.md.lineHeight");
   const clearSize = () => props.compact ? fieldHeight() : sizeToken("control.iconButton.xsSize");
   const row = (isPanel: boolean) => (
-    <FieldSurface appearance={bare() ? "embedded" : "field"} shape={(props.pill ?? true) ? "pill" : "field"}
+    <FieldSurface appearance={bare() ? "embedded" : "field"} shape={props.pill ? "pill" : "field"}
       surfaceHeight={props.surfaceHeight}
       onPressPadding={props.surfaceHeight ? () => editor?.focus() : undefined}
       disabled={props.disabled} invalid={props.invalid}

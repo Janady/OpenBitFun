@@ -425,6 +425,110 @@ test("a phone session exposes the right sidebar beside ⋯ with touch-friendly i
   await app.waitFor("id:session-tools-toggle");
 });
 
+test("a phone launch with a collapsed desktop sidebar leaves its toggle usable after widening", async () => {
+  const key = "openbitfun.nsh.shell-layout.v1";
+  const app = await open("./fixtures/obpApp.tsx", {
+    ...DESKTOP, width: 390, height: 844, host: { handlers: host().handlers },
+    storage: { [key]: JSON.stringify({ drawerOpen: false }) },
+  });
+  await app.waitFor("session-list-scene");
+  await app.setViewport(1280, 720);
+  await app.waitFor("toggle-drawer");
+  expect(app.shows("id:docked-sidebar")).toBe(false);
+  await app.press("toggle-drawer");
+  await app.waitFor("nav-library");
+  await app.waitUntil(() => JSON.parse(app.storage()[key]).drawerOpen === true);
+  await app.press("nav-library");
+  await app.waitFor("library-tab-assistants");
+  await app.keyboard.press("mod+b");
+  await app.waitUntil(() => !app.shows("id:docked-sidebar"));
+  await app.keyboard.press("mod+b");
+  await app.waitFor("id:docked-sidebar");
+  expect(app.shows("nav-library")).toBe(true);
+});
+
+test("the workspace breadcrumb and Sessions command reveal the tablet drawer without changing the desktop preference", async () => {
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, host: { handlers: host().handlers } });
+  await app.waitFor("id:sidebar-session-session-1");
+  await app.press("id:sidebar-session-session-1");
+  await app.waitFor("session-breadcrumb-workspace");
+  await app.press("toggle-drawer");
+  await app.waitUntil(() => !app.shows("id:docked-sidebar"));
+  await app.setViewport(850, 720);
+  await app.press("session-breadcrumb-workspace");
+  await app.waitFor("overlay-sidebar");
+  await app.waitFor("id:sidebar-session-session-1");
+  await app.setViewport(870, 720);
+  expect(app.shows("overlay-sidebar")).toBe(true);
+  await app.setViewport(1280, 720);
+  expect(app.shows("id:docked-sidebar")).toBe(false);
+
+  await app.setViewport(850, 720);
+  await app.keyboard.press("mod+b");
+  await app.waitFor("overlay-sidebar");
+  await app.press("nav-library");
+  await app.waitFor("library-tab-assistants");
+  await app.waitUntil(() => !app.shows("overlay-sidebar"));
+  await app.keyboard.press("mod+k");
+  await app.waitFor("global-search-input");
+  await app.type("global-search-input", ">sessions");
+  await app.press("id:global-search-item-command:sessions");
+  await app.waitFor("overlay-sidebar");
+  await app.press("id:sidebar-session-session-1");
+  await app.waitUntil(() => !app.shows("overlay-sidebar"));
+  await app.setViewport(1280, 720);
+  expect(app.shows("id:docked-sidebar")).toBe(false);
+  await app.press("session-breadcrumb-workspace");
+  await app.waitFor("id:docked-sidebar");
+});
+
+test("the phone sidebar shortcut shows Sessions without leaving a drawer open when widened", async () => {
+  const app = await open("./fixtures/obpApp.tsx", {
+    ...DESKTOP, width: 390, height: 844, host: { handlers: host().handlers },
+  });
+  await app.waitFor("phone-tab-library");
+  await app.press("phone-tab-library");
+  await app.waitFor("library-tab-assistants");
+  await app.keyboard.press("mod+b");
+  await app.waitFor("session-list-scene");
+  await app.setViewport(850, 720);
+  await app.waitFor("toggle-drawer");
+  expect(app.shows("overlay-sidebar")).toBe(false);
+  await app.keyboard.press("mod+b");
+  await app.waitFor("overlay-sidebar");
+});
+
+test("phone and tablet drawers never replace the desktop sidebar preference", async () => {
+  const app = await open("../App.tsx", { platform: "web", width: 1280, height: 720 });
+  await app.waitFor("id:docked-sidebar");
+  await app.press("toggle-drawer");
+  await app.waitUntil(() => !app.shows("id:docked-sidebar"));
+  await app.press("toggle-drawer");
+  await app.waitFor("id:docked-sidebar");
+
+  await app.setViewport(390, 844);
+  await app.waitUntil(() => !app.shows("id:docked-sidebar"));
+  await app.setViewport(1280, 720);
+  expect(app.shows("id:docked-sidebar")).toBe(true);
+
+  await app.press("nav-library");
+  await app.waitFor("library-tab-assistants");
+  await app.setViewport(860, 800);
+  await app.press("toggle-drawer");
+  await app.waitFor("overlay-sidebar");
+  await app.press("overlay-sidebar-scrim");
+  await app.waitUntil(() => !app.shows("overlay-sidebar"));
+  await app.setViewport(1280, 720);
+  expect(app.shows("id:docked-sidebar")).toBe(true);
+
+  await app.press("toggle-drawer");
+  await app.setViewport(860, 800);
+  await app.press("toggle-drawer");
+  await app.waitFor("overlay-sidebar");
+  await app.setViewport(1280, 720);
+  expect(app.shows("id:docked-sidebar")).toBe(false);
+});
+
 test("between 720 and 959 the sidebar is an overlay drawer; at 1200 and above it docks", async () => {
   const medium = await open("./fixtures/obpApp.tsx", { ...MEDIUM, host: { handlers: host().handlers } });
   await medium.waitFor("toggle-drawer");

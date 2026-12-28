@@ -186,11 +186,11 @@ function RowActionCard(props: ActionCardProps) {
 export function Capsule(props: { label?: string; onPress?: () => void; children?: JSX.Element; leading?: JSX.Element;
   action?: { label: string; onPress: () => void; icon?: JSX.Element; disabled?: boolean }; layout?: "single" | "split";
   splitSizing?: "content" | "equal"; size?: ButtonSize; variant?: ButtonVariant; disabled?: boolean; style?: StyleProp<ViewStyle> }) {
-  const radius = () => sizeToken("radius.pill");
+  const radius = () => sizeToken(props.size === "xs" ? "radius.sm" : "radius.md");
   const split = () => props.layout === "split" && props.action != null;
   const equal = () => split() && props.splitSizing !== "content";
   return <View style={[{ minWidth: 0, maxWidth: "100%", width: equal() ? "100%" : undefined,
-    flexDirection: "row", alignItems: "center", borderRadius: radius(), columnGap: split() ? 0 : space(1) }, props.style]}>
+    flexDirection: "row", alignItems: "center", borderRadius: radius(), borderCurve: "continuous", columnGap: split() ? 0 : space(1) }, props.style]}>
     <If when={props.label && props.onPress} else={props.children}>
       <Button label={props.label!} size={props.size ?? "sm"} variant={props.variant ?? "fill"} leading={props.leading}
         onPress={props.onPress!} disabled={props.disabled} labelBehavior="overflow"

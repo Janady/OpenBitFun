@@ -1011,6 +1011,10 @@ test("the permission pill writes the session's mode", async () => {
   expect(app.shows("id:permission-mode-icon-shield")).toBe(true);
   await app.press("permission-mode-pill");
   await app.waitFor("label:permission-mode-popover-end");
+  // Crossing the compact breakpoint replaces the trigger while the menu is open.
+  await app.setViewport(390, 844);
+  await app.setViewport(DESKTOP.width, DESKTOP.height);
+  await app.waitFor("permission-mode-pill");
   const permBtn = app.layout("permission-mode-pill")!;
   const permPop = app.layout("id:permission-mode-surface")!;
   expect(Math.abs((permPop.x + permPop.width) - (permBtn.x + permBtn.width))).toBeLessThanOrEqual(1);
@@ -1377,6 +1381,10 @@ test("the context ring reports the window the host measured", async () => {
   await app.waitFor("id:context-breakdown-conversation");
 
   // Context popover anchors directly over the context ring button (not forced to the outer composer card).
+  // Crossing the compact breakpoint replaces the trigger while the menu is open.
+  await app.setViewport(390, 844);
+  await app.setViewport(DESKTOP.width, DESKTOP.height);
+  await app.waitFor("context-usage");
   const ring = app.layout("context-usage")!;
   const popover = app.layout("id:context-usage-surface")!;
   expect(Math.abs((popover.x + popover.width) - (ring.x + ring.width))).toBeLessThanOrEqual(1);
