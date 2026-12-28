@@ -367,6 +367,12 @@ any of them can be the entry, there is no home device, and the user never picks 
     The native agent passes the complete `fleet:<deviceId>/<clientId>` reference to `acp__fleet_prompt`.
     The peer checks delegation access again at launch. Each child has its own ACP session and uses the
     parent turn's project and permission mailbox. Device names disambiguate matching names in pickers.
+  - **Delegation models.** Hosts advertise `supportsModelSelection` on configured and delegable clients.
+    Only an explicit lookup starts a temporary ACP session for the selected client. A peer can return its
+    optional `defaultModelId` in the catalog and at delegated launch. A task's explicit `model_id` wins.
+    The session host checks the live model list and confirms selection before submitting the prompt.
+    Direct conversations keep their own model. Older providers omit the default and use their agent's
+    configuration when no model is specified.
   - **Workspace transport.** The peer attaches `openbitfun_workspace` to ACP new, load and resume.
     Agents advertising HTTP MCP receive an authenticated loopback endpoint. Other agents use ACP's
     stdio transport when the peer advertises `workspaceStdio` on open. The peer starts its own

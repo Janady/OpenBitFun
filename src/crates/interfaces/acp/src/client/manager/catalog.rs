@@ -28,11 +28,15 @@ pub struct AcpDelegate {
     #[serde(skip_serializing_if = "Option::is_none")]
     device_name: Option<String>,
     show_device: bool,
+    supports_model_selection: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    default_model_id: Option<String>,
 }
 
 pub(super) struct CatalogAgent {
     pub source: SessionModeSource,
     pub subagent: bool,
+    pub default_model_id: Option<String>,
 }
 
 impl AcpClientService {
@@ -69,12 +73,33 @@ impl AcpClientService {
                 status: row.status_hint.filter(|s| s == "running"),
                 device_name: fleet.then_some(row.description),
                 show_device: false,
+                supports_model_selection: true,
+                default_model_id: agent.default_model_id,
             });
         }
         for delegate in &mut delegates {
             delegate.show_device = names[&delegate.name] > 1;
         }
         Ok(AcpClientListing::Delegation(delegates))
+    }
+
+    pub(in crate::client) async fn delegation_targets(
+        self: &Arc<Self>,
+    ) -> OpenBitFunResult<serde_json::Value> {
+        let AcpClientListing::Delegation(rows) = self
+            .client_listing(GetAcpClientsRequest {
+                for_delegation: true,
+            })
+            .await?
+        else {
+            return Err(OpenBitFunError::service(
+                "ACP delegation catalog unavailable",
+            ));
+        };
+        let agents = rows.into_iter().map(|row| json!({
+            "client":row.id, "name":row.name, "tool":row.tool_name, "default_model_id":row.default_model_id
+        })).collect::<Vec<_>>();
+        Ok(json!({"agents":agents}))
     }
 
     pub(super) async fn catalog_agents(self: &Arc<Self>) -> OpenBitFunResult<Vec<CatalogAgent>> {

@@ -6,6 +6,7 @@ const CLIENT: &str = "fleet:laptop/demo";
 #[test]
 fn legacy_http_messages_need_no_stdio_fields() {
     let mut opened = json!(Opened {
+        default_model_id: None,
         token: "link".into(),
         permission_mode: Default::default(),
         readonly: false,
@@ -253,8 +254,8 @@ async fn mentions_are_distinct_from_settings_and_respect_provider_revocation(
     assert_eq!(
         rows,
         json!([
-            {"id":"demo","name":"Demo","enabled":true,"toolName":"acp__demo__prompt","showDevice":true},
-            {"id":CLIENT,"name":"Demo","enabled":true,"toolName":"acp__fleet_prompt","deviceName":"Office","showDevice":true}
+            {"id":"demo","name":"Demo","enabled":true,"toolName":"acp__demo__prompt","showDevice":true,"supportsModelSelection":true},
+            {"id":CLIENT,"name":"Demo","enabled":true,"toolName":"acp__fleet_prompt","deviceName":"Office","showDevice":true,"supportsModelSelection":true}
         ])
     );
     pair.owner
@@ -546,6 +547,18 @@ for line in sys.stdin:
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn independent_acp_calls_overlap_and_cancel_in_isolation() -> OpenBitFunResult<()> {
+    check_overlapping_calls(false).await
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn isolated_model_calls_keep_parent_approvals_and_cancel_independently(
+) -> OpenBitFunResult<()> {
+    check_overlapping_calls(true).await
+}
+
+#[cfg(unix)]
+async fn check_overlapping_calls(select_models: bool) -> OpenBitFunResult<()> {
     use openbitfun_core::agentic::{
         tools::{Tool, ToolUseContext},
         WorkspaceBinding,
@@ -560,7 +573,12 @@ for line in sys.stdin:
     if method == 'initialize':
         send(id=row['id'], result=dict(protocolVersion=1, agentCapabilities={}))
     elif method == 'session/new':
-        send(id=row['id'], result=dict(sessionId='same'))
+        send(id=row['id'], result=dict(sessionId='same', models=dict(
+            currentModelId='original',availableModels=[
+                dict(modelId='original',name='Original'),dict(modelId='deep',name='Deep')])))
+    elif method == 'session/set_model':
+        assert row['params']['modelId']=='deep'
+        send(id=row['id'],result={})
     elif method == 'session/prompt':
         prompt = row['id']
         send(id=99, method='session/request_permission', params=dict(sessionId='same',
@@ -591,8 +609,11 @@ for line in sys.stdin:
         let tool = AcpAgentTool::new(id.into(), &config, host.clone(), false);
         let context = context.clone();
         async move {
-            tool.call_impl(&json!({"prompt":"start","timeout_seconds":15}), &context)
-                .await
+            let mut request = json!({"prompt":"start","timeout_seconds":15});
+            if select_models && id != "two" {
+                request["model_id"] = json!("deep");
+            }
+            tool.call_impl(&request, &context).await
         }
     };
     let [first, second, third] = ["one", "two", "three"].map(|id| tokio::spawn(run(id)));
@@ -603,6 +624,10 @@ for line in sys.stdin:
     })
     .await
     .expect("all three agents must reach approval before any may finish");
+    assert!(host
+        .pending_permissions
+        .iter()
+        .all(|entry| Some(entry.openbitfun_session_id.as_str()) == context.session_id.as_deref()));
     // A native turn owns all three delegates. A generic stop must continue
     // to its runtime rather than being consumed by the first ACP connection.
     assert!(!host.cancel_admitted_dialog_turn(context.session_id.as_deref().unwrap(), "native")?);
@@ -631,7 +656,21 @@ for line in sys.stdin:
         };
         assert_eq!(data["response"], expected);
     }
+    if select_models {
+        // Only the unpinned sibling keeps its warm connection.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while host.clients.len() != 1 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("one-off sessions must be retired after completion or cancellation");
+        assert_eq!(host.clients.iter().next().unwrap().client_id, "two");
+    }
     host.release_openbitfun_session(context.session_id.as_deref().unwrap())
         .await;
     Ok(())
 }
+
+#[cfg(unix)]
+mod models;

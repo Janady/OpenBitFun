@@ -186,6 +186,9 @@ impl Owner {
         }
         let cwd = workspace(&self.root, &workspace_key).await?;
         let token = uuid::Uuid::new_v4().to_string();
+        let default_model_id = subagent
+            .then(|| config.subagent.default_model_id.clone())
+            .flatten();
         let permission_mode = config.permission_mode;
         let readonly = config.readonly;
         let endpoint = Endpoint::with_integration(Integration::for_client(&client_id, &config));
@@ -256,6 +259,7 @@ impl Owner {
             return Err("ACP settings changed during startup. Reconnect to the agent.".into());
         }
         serde_json::to_value(Opened {
+            default_model_id,
             token,
             permission_mode,
             readonly,

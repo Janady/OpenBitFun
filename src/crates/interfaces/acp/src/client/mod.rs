@@ -1,5 +1,6 @@
 mod builtin_clients;
 mod config;
+mod delegation_request;
 mod dsh_profile;
 mod execution;
 mod handoff_context;
@@ -22,14 +23,15 @@ pub use config::{
     AcpClientRequirementProbe, AcpClientStatus, AcpClientSubagentConfig, AcpRequirementProbeItem,
     RemoteAcpClientRequirementSnapshot,
 };
+pub use delegation_request::{GetAcpDelegationModelsRequest, SetAcpClientDefaultModelRequest};
 pub use execution::{
     AcpEventCursor, AcpEventProjectionSnapshot, AcpExecutionSnapshot, AcpProjectionJournal,
 };
 pub use handoff_context::AcpHandoffExcerpt;
 pub use manager::{
-    AcpClientListing, AcpClientPermissionResponse, AcpClientService, AcpSessionConfigValue,
-    CreateAcpFlowSessionRecordResponse, FleetAcpDevice, FleetAcpPeers, GetAcpClientsRequest,
-    SetAcpSessionConfigOptionRequest, SetAcpSessionModelRequest,
+    AcpClientListing, AcpClientPermissionResponse, AcpClientService, AcpDelegationModels,
+    AcpSessionConfigValue, CreateAcpFlowSessionRecordResponse, FleetAcpDevice, FleetAcpPeers,
+    GetAcpClientsRequest, SetAcpSessionConfigOptionRequest, SetAcpSessionModelRequest,
     SubmitAcpPermissionResponseRequest,
 };
 pub use session_options::{

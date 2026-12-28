@@ -1254,6 +1254,20 @@ export interface AcpSessionModelOption {
   description?: string;
 }
 
+export interface AcpDelegationModels {
+  clientId: string;
+  defaultModelId?: string | null;
+  currentModelId?: string | null;
+  availableModels: AcpSessionModelOption[];
+}
+
+/** Explicit discovery only. Opening a settings page or mention catalog must not start every agent. */
+export const getAcpDelegationModels = (request: {
+  clientId: string;
+  workspaceId?: string;
+}, route?: InvokeCommandOptions) =>
+  invokeCommand<AcpDelegationModels>("get_acp_delegation_models", request, route);
+
 export interface AcpSessionConfigSelectOption {
   value: string;
   name: string;

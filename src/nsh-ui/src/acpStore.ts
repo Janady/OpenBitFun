@@ -35,6 +35,8 @@ export interface AcpClient {
   readonly: boolean;
   status: string;
   permissionMode: string;
+  supportsModelSelection: boolean;
+  defaultModelId?: string;
   toolName: string;
   sessionCount: number;
 }
@@ -101,6 +103,7 @@ function readClient(entry: unknown): AcpClient | null {
   const record = entry as Record<string, unknown>;
   const id = readString(record, ["id", "clientId", "client_id"]);
   if (!id) return null;
+  const subagent = record.subagent as { defaultModelId?: unknown } | null;
   return {
     id,
     name: readString(record, ["name", "displayName", "display_name"]) || id,
@@ -110,6 +113,8 @@ function readClient(entry: unknown): AcpClient | null {
     readonly: record.readonly === true,
     status: readString(record, ["status"]) || "stopped",
     permissionMode: readString(record, ["permissionMode", "permission_mode"]),
+    supportsModelSelection: record.supportsModelSelection === true,
+    defaultModelId: typeof subagent?.defaultModelId === "string" ? subagent.defaultModelId : undefined,
     toolName: readString(record, ["toolName", "tool_name"]),
     sessionCount: typeof record.sessionCount === "number" ? record.sessionCount : 0,
   };
@@ -241,16 +246,25 @@ export const ACP_PERMISSION_MODES = ["ask", "allow_once", "reject_once"] as cons
  * client list. A host without the command says it needs an update; the JSON
  * editor below stays available for it.
  */
-export async function setAcpPermissionMode(clientId: string, mode: string): Promise<void> {
-  if (acpBusy()) return;
-  const device = deviceContext();
+export function setAcpPermissionMode(clientId: string, mode: string): Promise<void> {
+  return updateAcpClient(deviceContext(), clientId, { permissionMode: mode });
+}
+
+export function setAcpDefaultModel(device: string, clientId: string, modelId: string | null): Promise<void> {
+  return updateAcpClient(device, clientId, { modelId });
+}
+
+async function updateAcpClient(
+  device: string, clientId: string, change: { permissionMode: string } | { modelId: string | null },
+): Promise<void> {
+  if (acpBusy() || device !== deviceContext()) return;
   acpBusy.set(clientId);
   acpNotice.set("");
   try {
-    await invokeSettingsMutation("set_acp_client_permission_mode", {
-      clientId,
-      permissionMode: mode,
-    }, { target: device });
+    await invokeSettingsMutation(
+      "modelId" in change ? "set_acp_client_default_model" : "set_acp_client_permission_mode",
+      { clientId, ...change }, { target: device },
+    );
     if (device !== deviceContext()) return;
     await loadAcpClients();
     if (device !== deviceContext()) return;

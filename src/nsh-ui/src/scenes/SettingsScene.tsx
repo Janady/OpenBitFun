@@ -138,6 +138,7 @@ import {
 import { accountDisplay } from "../accountDisplay";
 import {
   ACP_PERMISSION_MODES,
+  type AcpClient,
   acpBusy,
   acpClients,
   acpJsonDirty,
@@ -165,6 +166,7 @@ import {
   openAcpJson,
   probeAcpClients,
   saveAcpJson,
+  setAcpDefaultModel,
   setAcpPermissionMode,
   stopAcpClient,
 } from "../acpStore";
@@ -488,6 +490,7 @@ import {
 import { findConfiguredTerminalShell, loadTerminalPreferences, loadTerminalShells, terminalPreferences, terminalShells } from "../terminalStore";
 import {
   cleanSnapshotStorage, inspectSnapshotStorage, setConfig, unarchiveSession,
+  getAcpDelegationModels, type AcpDelegationModels,
   deletePersistedSession, listDeviceArchivedSessions, type ArchivedSession, type DeviceArchive,
   type SnapshotPeriod, type SnapshotStorageOverview,
 } from "../api";
@@ -585,6 +588,7 @@ import {
 import {
   FloatingNotice,
   DropdownMenu,
+  type DropdownMenuItem,
   ModalDialog,
   SelectDropdown,
   listRowHoverBg,
@@ -944,7 +948,7 @@ export const SETTINGS_PAGE_GROUPS: readonly SettingsPageGroup[] = [
         labelKey: "settings.page.externalAgents",
         descriptionKey: "settings.page.externalAgentsDesc",
         icon: "agent",
-        keywords: ["acp", "external agent", "claude code", "codex", "opencode", "外部代理", "外部智能体"],
+        keywords: ["acp", "external agent", "claude code", "codex", "opencode", "外部代理", "外部智能体", "delegation model", "委派模型", "默认委派模型"],
         anchors: [{ id: "acp", labelKey: "settings.page.externalAgents" }],
       },
       {
@@ -4011,6 +4015,80 @@ function McpSection() {
   );
 }
 
+function AcpDefaultModelPicker(props: { client: AcpClient }) {
+  const anchor = signal<ViewRef | null>(null);
+  const open = signal(false);
+  const catalog = signal<AcpDelegationModels | null>(null);
+  const failure = signal("");
+  // The page and its rows are keyed by device and client respectively.
+  const device = deviceContext();
+  const clientId = props.client.id;
+  const id = "acp-default-model-" + clientId;
+  const title = () => tr("settings.acp.delegationModel");
+  const selected = () => catalog() ? catalog()?.defaultModelId : props.client.defaultModelId;
+  const fullLabel = () => [props.client.name, title(), props.client.defaultModelId].filter(Boolean).join(" · ");
+  let generation = 0;
+  const close = () => {
+    ++generation;
+    open.set(false);
+  };
+  cleanup(close);
+
+  async function discover() {
+    const read = ++generation;
+    const current = () => read === generation && device === deviceContext();
+    catalog.set(null);
+    failure.set("");
+    open.set(true);
+    try {
+      const result = await getAcpDelegationModels({ clientId }, { target: device });
+      if (!current()) return;
+      if (result?.clientId !== clientId || !Array.isArray(result.availableModels)) {
+        failure.set(tr("settings.acp.modelsFailed"));
+      } else {
+        catalog.set(result);
+      }
+    } catch (error) {
+      if (current()) failure.set(isCommandUnavailable(error, "get_acp_delegation_models")
+        ? tr("settings.notice.hostUpdateRequired") : localizeHostError(error) || tr("settings.acp.modelsFailed"));
+    }
+  }
+
+  function items(): DropdownMenuItem[] {
+    const models = catalog()?.availableModels;
+    const rows: DropdownMenuItem[] = [
+      { id: "heading", header: true, label: title() },
+      // A stale override must remain removable even when the agent cannot start.
+      { id: "inherit", testID: id + "-inherit", label: tr("settings.acp.inheritModel"),
+        active: !selected(), onSelect: () => void setAcpDefaultModel(device, clientId, null) },
+    ];
+    if (failure()) {
+      rows.push({ id: "retry", testID: id + "-retry", label: tr("common.retry"), hint: failure(),
+        keepOpenOnSelect: true, onSelect: () => void discover() });
+    } else if (!models?.length) {
+      rows.push({ id: "status", disabled: true, label: tr(models ? "settings.acp.noModels" : "common.loading") });
+    } else {
+      for (const model of models) {
+        rows.push({
+          id: "model-" + model.id, testID: id + "-option-" + model.id, label: model.name || model.id,
+          hint: [model.providerName, model.name && model.name !== model.id ? model.id : ""].filter(Boolean).join(" · "),
+          active: selected() === model.id, onSelect: () => void setAcpDefaultModel(device, clientId, model.id),
+        });
+      }
+    }
+    return rows;
+  }
+
+  return <>
+    <Button label={props.client.defaultModelId || title()} variant="outline" size="sm" pill={false}
+      leadingIcon="cpu" trailingIcon="chevron-down" testID={id} buttonRef={anchor.set} expanded={open()}
+      style={{ maxWidth: textSize(176) }} accessibilityLabel={fullLabel()} tooltip={fullLabel()}
+      disabled={Boolean(acpBusy())} onPress={() => open() ? close() : void discover()} />
+    <DropdownMenu open={open()} anchor={anchor()} align="end" items={items()} onClose={close}
+      onExitComplete={() => { if (!open()) catalog.set(null); }} />
+  </>;
+}
+
 function AcpSection() {
   enterAcpSettings();
   cleanup(closeAcpJson);
@@ -4104,6 +4182,9 @@ function AcpSection() {
                     <Button label={tr("settings.acp.downloadAdapter")} variant="outline" size="sm" pill={false}
                       testID={`acp-download-${client().id}`} disabled={Boolean(acpBusy())}
                       onPress={() => void downloadAcpAdapter(client().id)} />
+                  </If>
+                  <If when={client().supportsModelSelection}>
+                    <AcpDefaultModelPicker client={client()} />
                   </If>
                   <View
                     tooltip={resolveTooltip(tr("settings.acp.permissions"))}

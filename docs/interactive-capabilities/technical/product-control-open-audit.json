@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "a6318f9ab6b9f5dcf44e7f465995bdef56056e21dee30e067dbbdcb6e207058a",
+  "catalogDigest": "1330a49a27178ddea43ad52ae179e29e2ef6b2b300b65c23b23bad359d739332",
   "count": 152,
   "reasonCounts": {
     "externalAuth": 3,
@@ -2561,17 +2561,19 @@
     {
       "capabilityId": "setting.tools.acp",
       "itemId": "session-model-options",
-      "titleZh": "在 ACP 会话中选择外部智能体暴露的模型与客户端配置项",
-      "titleEn": "Choose models and client-declared configuration options inside ACP sessions",
+      "titleZh": "选择 ACP 会话模型和配置项，设置委派任务使用的模型",
+      "titleEn": "Choose ACP session options and models for delegated tasks",
       "reasonCode": "unstructuredInteraction",
-      "reasonZh": "“在 ACP 会话中选择外部智能体暴露的模型与客户端配置项”涉及多项联动表单、实时状态检查或用户确认，无法由单一结构化命令静默替代；智能体会直接打开对应设置位置，方便你在界面中确认调整。",
-      "reasonEn": "“Choose models and client-declared configuration options inside ACP sessions” involves linked form fields, live state checks, or explicit confirmation that no single structured command should silently bypass; the Agent opens the exact settings section so you can review and adjust visibly.",
+      "reasonZh": "可选模型和配置项取决于当前智能体。打开设置后，可以查看智能体提供的选项并确认默认模型。",
+      "reasonEn": "Available models and options depend on the selected agent. Open Settings to review its choices and confirm the default model.",
       "presentationTarget": {
         "kind": "settings",
         "pageId": "tools.acp"
       },
       "evidence": [
         "command:get_acp_session_options",
+        "command:get_acp_delegation_models",
+        "command:set_acp_client_default_model",
         "command:set_acp_session_model",
         "command:set_acp_session_config_option"
       ]

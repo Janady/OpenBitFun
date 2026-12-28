@@ -2,6 +2,8 @@ mod catalog;
 use catalog::CatalogAgent;
 pub use catalog::{AcpClientListing, GetAcpClientsRequest};
 mod delegation;
+mod delegation_models;
+pub use delegation_models::AcpDelegationModels;
 mod fleet;
 pub use fleet::{FleetAcpDevice, FleetAcpPeers};
 mod interaction;
@@ -171,6 +173,7 @@ impl AcpSessionConfigValue {
 }
 
 pub struct AcpClientService {
+    model_probe_dir: PathBuf,
     fleet_owner: fleet::Owner,
     fleet_peers: std::sync::OnceLock<Arc<dyn FleetAcpPeers>>,
     delegation: delegation::Bridge,
@@ -403,6 +406,87 @@ impl AcpSessionHandle {
 }
 
 impl AcpRemoteSession {
+    /// Both UI selection and delegated prompts call this with the protocol
+    /// lock held. Never acquire it a second time between selection and prompt.
+    async fn select_model(&mut self, model_id: &str) -> OpenBitFunResult<()> {
+        self.publish_metadata();
+        let model_options = session_options_from_state(
+            self.models.as_ref(),
+            &self.config_options,
+            self.context_usage.as_ref(),
+            false,
+        );
+        // Saved catalogs may still contain legacy IDs. Keep those requests on
+        // the legacy setter instead of translating them into config values.
+        let prefers_config_models = model_options.model_config_id.is_some();
+        let mut selected_config_id = model_options.model_config_id.filter(|_| {
+            model_options
+                .available_models
+                .iter()
+                .any(|model| model.id == model_id)
+                || !self.models.as_ref().is_some_and(|models| {
+                    models
+                        .available_models
+                        .iter()
+                        .any(|model| model.model_id.to_string() == model_id)
+                })
+        });
+        let active = self
+            .active
+            .as_ref()
+            .ok_or_else(|| OpenBitFunError::service("ACP session was not initialized"))?;
+        let remote_session_id = active.session_id().to_string();
+        let connection = active.connection();
+
+        if selected_config_id.is_none() {
+            if self.models.is_none() {
+                return Err(OpenBitFunError::NotFound(
+                    "ACP session does not expose selectable models".to_string(),
+                ));
+            }
+            match connection
+                .send_request(SetSessionModelRequest::new(
+                    remote_session_id.clone(),
+                    model_id.to_owned(),
+                ))
+                .block_task()
+                .await
+                .map_err(protocol_error)
+            {
+                Ok(_) => {
+                    if let Some(models) = self.models.as_mut() {
+                        models.current_model_id = model_id.to_owned().into();
+                    }
+                    self.legacy_model_selected = true;
+                }
+                Err(error) => {
+                    // Preserve the existing fallback for agents without a declared
+                    // model config; declared configs must not receive legacy-only IDs.
+                    selected_config_id =
+                        model_config_id(&self.config_options).filter(|_| !prefers_config_models);
+                    if selected_config_id.is_none() {
+                        return Err(error);
+                    }
+                }
+            }
+        }
+
+        if let Some(config_id) = selected_config_id {
+            let response = connection
+                .send_request(SetSessionConfigOptionRequest::new(
+                    remote_session_id,
+                    config_id,
+                    SessionConfigOptionValue::value_id(model_id.to_owned()),
+                ))
+                .block_task()
+                .await
+                .map_err(protocol_error)?;
+            self.set_config_options(response.config_options);
+        }
+
+        Ok(())
+    }
+
     fn set_config_options(&mut self, options: Vec<SessionConfigOption>) {
         self.config_options = options;
         self.legacy_model_selected = false;
@@ -433,6 +517,7 @@ impl AcpClientService {
         path_manager: Arc<PathManager>,
     ) -> OpenBitFunResult<Arc<Self>> {
         Ok(Arc::new(Self {
+            model_probe_dir: path_manager.user_data_dir().join("acp-model-probe"),
             fleet_owner: fleet::Owner::new(path_manager.user_data_dir().join("fleet-acp")),
             fleet_peers: Default::default(),
             delegation: Default::default(),
@@ -855,6 +940,7 @@ impl AcpClientService {
             }
             let status = aggregate_client_status(&statuses);
             infos.push(AcpClientInfo {
+                supports_model_selection: true,
                 tool_name: AcpAgentTool::tool_name_for(&id),
                 name: config.name.clone().unwrap_or_else(|| id.clone()),
                 command: config.command.clone(),
@@ -1072,6 +1158,7 @@ impl AcpClientService {
                     .join(" ");
                 CatalogAgent {
                     subagent: client.subagent.enabled,
+                    default_model_id: client.subagent.default_model_id,
                     source: SessionModeSource {
                         id: format!("{ACP_MODE_PREFIX}{}", client.id),
                         name: client.name,
@@ -1296,7 +1383,7 @@ impl AcpClientService {
             client_id,
             workspace_path,
             remote_connection_id,
-            false,
+            fleet::Role::Conversation,
         )
         .await
     }
@@ -1307,7 +1394,7 @@ impl AcpClientService {
         client_id: &str,
         workspace_path: Option<&str>,
         remote_connection_id: Option<&str>,
-        fleet_subagent: bool,
+        fleet_role: fleet::Role,
     ) -> OpenBitFunResult<()> {
         let started_at = Instant::now();
         let remote = remote_connection_id.is_some_and(|id| !id.trim().is_empty());
@@ -1337,7 +1424,7 @@ impl AcpClientService {
                 .resolve_start_client_config(client_id, workspace_path, remote_connection_id)
                 .await?;
             if let StartClientConfig::Fleet(target) = &mut launch {
-                target.subagent = fleet_subagent;
+                target.role = fleet_role;
             }
             let candidate = Arc::new(AcpClientConnection::new(
                 connection_id.to_string(),
@@ -1906,7 +1993,7 @@ impl AcpClientService {
                     workspace_path.clone(),
                     remote_connection_id.as_deref(),
                     &openbitfun_session_id,
-                    false,
+                    fleet::Role::Conversation,
                 )
                 .await?;
             let metadata = resolved.session.metadata_or_lock().await;
@@ -1976,7 +2063,7 @@ impl AcpClientService {
                 request.workspace_path,
                 request.remote_connection_id.as_deref(),
                 &request.session_id,
-                false,
+                fleet::Role::Conversation,
             )
             .await?;
 
@@ -1996,81 +2083,7 @@ impl AcpClientService {
             &mut session,
         )
         .await?;
-        session.publish_metadata();
-        let model_options = session_options_from_state(
-            session.models.as_ref(),
-            &session.config_options,
-            session.context_usage.as_ref(),
-            false,
-        );
-        // Saved catalogs may still contain legacy IDs. Keep those requests on
-        // the legacy setter instead of translating them into config values.
-        let prefers_config_models = model_options.model_config_id.is_some();
-        let mut selected_config_id = model_options.model_config_id.filter(|_| {
-            model_options
-                .available_models
-                .iter()
-                .any(|model| model.id == request.model_id)
-                || !session.models.as_ref().is_some_and(|models| {
-                    models
-                        .available_models
-                        .iter()
-                        .any(|model| model.model_id.to_string() == request.model_id)
-                })
-        });
-        let active = session
-            .active
-            .as_ref()
-            .ok_or_else(|| OpenBitFunError::service("ACP session was not initialized"))?;
-        let remote_session_id = active.session_id().to_string();
-        let connection = active.connection();
-
-        if selected_config_id.is_none() {
-            if session.models.is_none() {
-                return Err(OpenBitFunError::NotFound(
-                    "ACP session does not expose selectable models".to_string(),
-                ));
-            }
-            match connection
-                .send_request(SetSessionModelRequest::new(
-                    remote_session_id.clone(),
-                    request.model_id.clone(),
-                ))
-                .block_task()
-                .await
-                .map_err(protocol_error)
-            {
-                Ok(_) => {
-                    if let Some(models) = session.models.as_mut() {
-                        models.current_model_id = request.model_id.clone().into();
-                    }
-                    session.legacy_model_selected = true;
-                }
-                Err(error) => {
-                    // Preserve the existing fallback for agents without a declared
-                    // model config; declared configs must not receive legacy-only IDs.
-                    selected_config_id =
-                        model_config_id(&session.config_options).filter(|_| !prefers_config_models);
-                    if selected_config_id.is_none() {
-                        return Err(error);
-                    }
-                }
-            }
-        }
-
-        if let Some(config_id) = selected_config_id {
-            let response = connection
-                .send_request(SetSessionConfigOptionRequest::new(
-                    remote_session_id,
-                    config_id,
-                    SessionConfigOptionValue::value_id(request.model_id.clone()),
-                ))
-                .block_task()
-                .await
-                .map_err(protocol_error)?;
-            session.set_config_options(response.config_options);
-        }
-
+        session.select_model(&request.model_id).await?;
         let options = session.publish_metadata();
         if let Some(path) = session_storage_path.as_deref() {
             self.session_persistence
@@ -2091,7 +2104,7 @@ impl AcpClientService {
                 request.workspace_path,
                 request.remote_connection_id.as_deref(),
                 &request.session_id,
-                false,
+                fleet::Role::Conversation,
             )
             .await?;
 
@@ -2229,6 +2242,31 @@ impl AcpClientService {
             session_storage_path,
             timeout_seconds,
             None,
+            None,
+        )
+        .await
+    }
+
+    pub(super) async fn prompt_direct_tool(
+        self: &Arc<Self>,
+        client_id: &str,
+        prompt: String,
+        workspace_path: Option<String>,
+        session_id: String,
+        timeout_seconds: Option<u64>,
+        model_id: Option<String>,
+    ) -> OpenBitFunResult<String> {
+        let default = self.local_delegation_default(client_id).await?;
+        self.prompt_with_origin(
+            client_id,
+            prompt,
+            workspace_path,
+            None,
+            session_id,
+            None,
+            timeout_seconds,
+            None,
+            model_id.or(default),
         )
         .await
     }
@@ -2243,15 +2281,25 @@ impl AcpClientService {
         session_storage_path: Option<PathBuf>,
         timeout_seconds: Option<u64>,
         mut origin: Option<delegation::Origin>,
+        model_id: Option<String>,
     ) -> OpenBitFunResult<String> {
+        let isolated = (origin.is_none() && model_id.is_some())
+            .then(|| delegation_models::DirectModelTask::new(self, &openbitfun_session_id));
+        let disposable = isolated.is_some();
         let fleet_parent = origin.as_mut().and_then(|o| o.fleet_parent.take());
         let mut resolved = self
             .resolve_or_create_client_session(
                 client_id,
                 workspace_path,
                 remote_connection_id.as_deref(),
-                &openbitfun_session_id,
-                fleet_parent.is_some(),
+                isolated
+                    .as_ref()
+                    .map_or(&openbitfun_session_id, |task| &task.id),
+                if fleet_parent.is_some() {
+                    fleet::Role::Delegate
+                } else {
+                    fleet::Role::Conversation
+                },
             )
             .await?;
 
@@ -2285,14 +2333,21 @@ impl AcpClientService {
         } else {
             delegation::wire_prompt(&_turn, prompt)
         };
-        let mut prompt = AcpPrompt::start(active, prompt, None, deadline, stop_requested);
+        let model_id = model_id.or_else(|| match &resolved.client.launch {
+            StartClientConfig::Fleet(target) if target.role == fleet::Role::Delegate => {
+                target.default_model_id.get().cloned()
+            }
+            _ => None,
+        });
         let owner = self.clone();
         let current = resolved.clone();
         let remote = remote_session_id.clone();
         let pending = async move {
-            let result = read_turn_to_string(&mut session, &mut prompt).await;
+            let result = session
+                .run_string_prompt(prompt, stop_requested, deadline, model_id.as_deref())
+                .await;
             owner.cancel_pending_permissions_for_remote_session(&current.client.id, &remote);
-            if matches!(result, Err(OpenBitFunError::OutcomeUnknown(_))) {
+            if !disposable && matches!(result, Err(OpenBitFunError::OutcomeUnknown(_))) {
                 owner
                     .detach_unconfirmed_prompt(
                         &current,
@@ -2312,6 +2367,9 @@ impl AcpClientService {
         };
         let result = guard.pending.as_mut().expect("prompt in progress").await;
         guard.pending = None;
+        if let Some(task) = isolated {
+            task.close().await;
+        }
         result
     }
 
@@ -2369,7 +2427,7 @@ impl AcpClientService {
                         workspace_path,
                         remote_connection.as_deref(),
                         &session_id,
-                        false,
+                        fleet::Role::Conversation,
                     )
                     .await;
                 if let Ok(resolved) = &result {
@@ -2802,7 +2860,7 @@ impl AcpClientService {
         workspace_path: Option<String>,
         remote_connection_id: Option<&str>,
         openbitfun_session_id: &str,
-        fleet_subagent: bool,
+        fleet_role: fleet::Role,
     ) -> OpenBitFunResult<(Arc<AcpClientConnection>, PathBuf, String)> {
         if client_id.starts_with(fleet::PREFIX)
             && !workspace_path
@@ -2819,7 +2877,7 @@ impl AcpClientService {
             client_id,
             workspace_path.as_deref(),
             remote_connection_id,
-            fleet_subagent,
+            fleet_role,
         )
         .await?;
         let client = self
@@ -2830,8 +2888,7 @@ impl AcpClientService {
                 OpenBitFunError::service(format!("ACP client is not running: {}", client_id))
             })?;
 
-        if matches!(&client.launch, StartClientConfig::Fleet(target) if target.subagent != fleet_subagent)
-        {
+        if matches!(&client.launch, StartClientConfig::Fleet(target) if target.role != fleet_role) {
             return Err(OpenBitFunError::validation(
                 "Cannot change the role of a running ACP session",
             ));
@@ -2850,7 +2907,7 @@ impl AcpClientService {
         workspace_path: Option<String>,
         remote_connection_id: Option<&str>,
         openbitfun_session_id: &str,
-        fleet_subagent: bool,
+        fleet_role: fleet::Role,
     ) -> OpenBitFunResult<ResolvedClientSession> {
         let (client, cwd, session_key) = self
             .resolve_client_session(
@@ -2858,7 +2915,7 @@ impl AcpClientService {
                 workspace_path,
                 remote_connection_id,
                 openbitfun_session_id,
-                fleet_subagent,
+                fleet_role,
             )
             .await?;
         let session = client
@@ -2894,7 +2951,10 @@ impl AcpClientService {
                     Some(resolved.cwd.to_string_lossy().into_owned()),
                     remote_connection_id,
                     openbitfun_session_id,
-                    matches!(&resolved.client.launch, StartClientConfig::Fleet(target) if target.subagent),
+                    match &resolved.client.launch {
+                        StartClientConfig::Fleet(target) => target.role,
+                        _ => fleet::Role::Conversation,
+                    },
                 )
                 .await?;
         }
@@ -3296,6 +3356,12 @@ impl AcpClientService {
                 )) as Arc<dyn openbitfun_core::agentic::tools::framework::Tool>
             })
             .collect::<Vec<_>>();
+        if !tools.is_empty() || self.fleet_peers.get().is_some() {
+            tools.push(Arc::new(super::tool::AcpModelCatalogTool {
+                service: self.clone(),
+                has_local: !tools.is_empty(),
+            }));
+        }
         if self.fleet_peers.get().is_some() {
             tools.push(Arc::new(AcpAgentTool::fleet(self.clone())));
         }

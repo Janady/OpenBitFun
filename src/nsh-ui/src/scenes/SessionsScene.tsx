@@ -361,13 +361,17 @@ import {
 } from "../promptSuggestionStore";
 import {
   attachCurrentMentionDir,
+  browseMentionAcpModels,
   browseMentionDir,
   browseMentionParent,
   closeMention,
   insertMention,
   createSlashCommandCatalog,
+  leaveMentionAcpModels,
+  mentionAcpModelTarget,
   mentionBrowseBreadcrumbs,
   mentionBrowseDir,
+  mentionFilterQuery,
   mentionHits,
   mentionSelectedPath,
   mentionInline,
@@ -6430,7 +6434,8 @@ function selectMentionSourceRow(id: typeof mentionSourceRows[number]["id"]): voi
 
 function insertSelectedMention(pane: "primary" | "secondary" | "btw"): boolean {
   if (!mentionOpen() || !mentionInline() || mentionPane() !== pane) return false;
-  return insertHighlightedMention();
+  // Pressing Enter while model choices are loading must not send the raw @query.
+  return insertHighlightedMention() || Boolean(mentionAcpModelTarget());
 }
 
 function insertHighlightedMention(): boolean {
@@ -6469,6 +6474,10 @@ function handleMentionKeyNavigation(key: string): void {
     closeMentionPopover();
     return;
   }
+  if (key === "ArrowLeft" && mentionAcpModelTarget()) {
+    leaveMentionAcpModels(mentionInputRef());
+    return;
+  }
   if (key === "ArrowLeft" && !mentionQuery().trim()) {
     if (mentionBrowseDir()) browseMentionParent();
     else if (!mentionInline() && !sourceList) selectMentionSource("sources");
@@ -6483,6 +6492,7 @@ function handleMentionKeyNavigation(key: string): void {
   } else if (key === "ArrowRight" && !sourceList) {
     const chosen = hits[Math.max(0, Math.min(mentionHitIndex(), count - 1))];
     if (chosen?.directory) browseMentionDir(chosen.path);
+    else if (chosen?.acpModels) browseMentionAcpModels(chosen);
   }
 }
 
@@ -8217,8 +8227,8 @@ function SessionComposer(props: SessionComposerProps) {
     mentionOpen() &&
     mentionInline() &&
     mentionPane() === mentionPaneId &&
-    !mentionQuery().trim() &&
-    (mentionSource() === "all" || mentionSource() === "files" || mentionSource() === "folders"),
+    (mentionAcpModelTarget() || mentionHits()[mentionHitIndex()]?.acpModels ||
+      (!mentionQuery().trim() && (mentionSource() === "all" || mentionSource() === "files" || mentionSource() === "folders"))),
   );
   const suggestionActive = () => Boolean(props.promptSuggestion?.()) && !isDisabled()
     && !localComposing() && !props.draft();
@@ -8772,6 +8782,7 @@ function ComposerOverlays() {
   effect(() => {
     mentionQuery();
     mentionSource();
+    mentionAcpModelTarget();
     mentionBrowseDir();
     mentionOpen();
     mentionSelectedIndex.set(0);
@@ -9642,14 +9653,14 @@ function MentionHitRow(props: {
           gap: space.sm + 2,
           minHeight: compactLayout() ? layout.touchTarget : 36,
           paddingLeft: space.md,
-          paddingRight: props.hit().directory ? space.xs : space.md,
+          paddingRight: props.hit().directory || props.hit().acpModels ? space.xs : space.md,
           cursor: "pointer",
           userSelect: "none",
         }}
         activeStyle={{ opacity: 0.9 }}
       >
         <Icon
-          name={mentionHitIcon(props.hit())}
+          name={mentionAcpModelTarget() ? "cpu" : mentionHitIcon(props.hit())}
           size={14}
           color={mentionHitIconTint(props.hit(), props.selected())}
         />
@@ -9686,6 +9697,12 @@ function MentionHitRow(props: {
           <PopoverKeycap label={"↵"} elevated />
         </If>
       </View>
+      <If when={props.hit().acpModels}>
+        <Button variant="ghost" size="xs" focusable={false}
+          testID={`mention-acp-models-${props.hit().acpModels?.clientId}`}
+          label={tr("sessions.mentionAcpChooseModel")} trailingIcon="chevron-right"
+          onPress={() => browseMentionAcpModels(props.hit())} />
+      </If>
       <If when={props.hit().directory}>
         <View
           style={{
@@ -9717,7 +9734,8 @@ function MentionPopoverSurface(props: { placement: Placement; maxHeight?: number
   }
   const inline = whileOpen(mentionInline);
   const source = whileOpen(mentionResultSource);
-  const query = whileOpen(mentionQuery);
+  const query = whileOpen(mentionFilterQuery);
+  const acpTarget = whileOpen(mentionAcpModelTarget);
   const directory = whileOpen(mentionBrowseDir);
   const breadcrumbs = whileOpen(mentionBrowseBreadcrumbs);
   const loading = whileOpen(mentionLoading);
@@ -9730,8 +9748,8 @@ function MentionPopoverSurface(props: { placement: Placement; maxHeight?: number
     motion = usePopoverMotion(() => props.placement, "start", closeMentionPopover);
   }
   const isDirectoryBrowseSource = () => source() === "files" || source() === "folders";
-  const drilledIn = () => directory().length > 0 && !query().trim();
-  const browsedSource = () => inline() || directory()
+  const drilledIn = () => !acpTarget() && directory().length > 0 && !query().trim();
+  const browsedSource = () => inline() || directory() || acpTarget()
     ? undefined : mentionSourceRows.find(row => row.id === source());
   const hitSections = computed(() => {
     const hits = mentionHits();
@@ -9778,11 +9796,11 @@ function MentionPopoverSurface(props: { placement: Placement; maxHeight?: number
   effect(() => {
     if (!queryActive() || queryComposing()) return;
     if (hasOptions()) cleanup(keymap.bind("tab", confirmHighlighted, { when: "always", overFocused: true }));
-    if (query()) return;
-    if (directory() || source() !== "sources") {
+    if (acpTarget() || (!query() && (directory() || source() !== "sources"))) {
       cleanup(keymap.bind("left", () => handleMentionKeyNavigation("ArrowLeft"), { when: "always", overFocused: true }));
     }
-    if (source() !== "sources" && mentionHits()[mentionHitIndex()]?.directory) {
+    const selected = mentionHits()[mentionHitIndex()];
+    if (selected?.acpModels || (!query() && source() !== "sources" && selected?.directory)) {
       cleanup(keymap.bind("right", () => handleMentionKeyNavigation("ArrowRight"), { when: "always", overFocused: true }));
     }
   });
@@ -9820,7 +9838,7 @@ function MentionPopoverSurface(props: { placement: Placement; maxHeight?: number
           autoFocus={true}
           size="sm"
           leadingIcon="search"
-          placeholder={tr("sessions.mentionSearchReferences")}
+          placeholder={tr(acpTarget() ? "sessions.mentionAcpSearchModel" : "sessions.mentionSearchReferences")}
           accessibilityLabel="mention-query"
           onChange={value => setMentionQuery(value)}
           onFocus={() => queryFocused.set(true)}
@@ -9833,7 +9851,7 @@ function MentionPopoverSurface(props: { placement: Placement; maxHeight?: number
           }}
         />
       </If>
-      <If when={inline() && !drilledIn()}>
+      <If when={inline() && !drilledIn() && !acpTarget()}>
         <Scroll wheelLineHeight={desktopWheelLineHeight()} testID="mention-tab-strip" horizontal smoothWheel scrollbar={false} style={{ width: "100%", minWidth: 0, flexShrink: 0 }}
           contentStyle={{ flexDirection: "row", alignItems: "center", gap: space.hair, paddingHorizontal: space.xs, paddingVertical: space.hair }}>
           <Each of={mentionInlineTabs} key={tab => tab.value}>
@@ -9919,6 +9937,17 @@ function MentionPopoverSurface(props: { placement: Placement; maxHeight?: number
             </Each>
           </View>
         </Scroll>
+      </If>
+      <If when={acpTarget()}>
+        {target => (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, paddingHorizontal: space.sm }}>
+            <IconButton icon="arrow-left" size="xs" focusable={false} accessibilityLabel="mention-acp-models-back"
+              tooltip={tr("common.back")} onPress={() => leaveMentionAcpModels(mentionInputRef())} />
+            <Text style={{ ...textStyle("label"), flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}>
+              {tr("sessions.mentionAcpOneTimeModel", { agent: target().name })}
+            </Text>
+          </View>
+        )}
       </If>
       <If when={browsedSource()}>
         {row => <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, paddingHorizontal: space.sm }}>
@@ -10164,7 +10193,9 @@ function MentionPopoverSurface(props: { placement: Placement; maxHeight?: number
       </If>
       <If when={!compactLayout() && source() !== "sources"}>
         <PopoverKeyHintBar
-          text={tr((drilledIn() || ((source() === "all" || isDirectoryBrowseSource()) && !query().trim()))
+          text={tr(acpTarget() ? "sessions.mentionAcpModelsHint"
+            : mentionHits()[mentionHitIndex()]?.acpModels ? "sessions.mentionAcpHint"
+            : (drilledIn() || ((source() === "all" || isDirectoryBrowseSource()) && !query().trim()))
             ? "sessions.mentionFooterBrowseHint"
             : "sessions.mentionFooterHint")}
         />

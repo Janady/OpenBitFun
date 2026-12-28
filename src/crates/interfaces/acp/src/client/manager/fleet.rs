@@ -99,11 +99,19 @@ struct AgentInfo {
     // An older peer can serve a main session without accepting delegation.
     #[serde(default)]
     subagent: bool,
+    #[serde(
+        default,
+        rename = "defaultModelId",
+        skip_serializing_if = "Option::is_none"
+    )]
+    default_model_id: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Opened {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    default_model_id: Option<String>,
     token: String,
     permission_mode: AcpClientPermissionMode,
     readonly: bool,
@@ -158,6 +166,7 @@ impl AcpClientService {
                         id,
                         name: agent.source.name,
                         subagent: agent.subagent,
+                        default_model_id: agent.default_model_id,
                     })
                 })
                 .collect();
@@ -211,6 +220,7 @@ impl AcpClientService {
                         &agent.name
                     };
                     entries.push(CatalogAgent {
+                        default_model_id: agent.default_model_id,
                         subagent: agent.subagent,
                         source: SessionModeSource {
                             id: format!("{ACP_MODE_PREFIX}{id}"),
@@ -261,8 +271,9 @@ impl AcpClientService {
             peers: peers.clone(),
             device_id: device.id,
             client_id: client_id.to_owned(),
-            subagent: false,
+            role: Role::Conversation,
             permission_mode: OnceLock::new(),
+            default_model_id: OnceLock::new(),
             supports_stdio: OnceLock::new(),
             workspace_extension: OnceLock::new(),
             supports_set_mode: OnceLock::new(),
@@ -271,12 +282,20 @@ impl AcpClientService {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Role {
+    Conversation,
+    Delegate,
+    ModelDiscovery,
+}
+
 pub(super) struct Target {
     peers: Arc<dyn FleetAcpPeers>,
     device_id: String,
     client_id: String,
-    pub(super) subagent: bool,
+    pub(super) role: Role,
     pub(super) permission_mode: OnceLock<AcpClientPermissionMode>,
+    pub(super) default_model_id: OnceLock<String>,
     supports_stdio: OnceLock<bool>,
     workspace_extension: OnceLock<bool>,
     pub(super) supports_set_mode: OnceLock<bool>,
@@ -326,10 +345,17 @@ impl Target {
             .self_device_id()
             .filter(|id| !id.is_empty())
             .ok_or_else(|| OpenBitFunError::service("The account device network is unavailable"))?;
+        // Probes have unique transport IDs but share a dedicated directory
+        // per source device and agent. Never attach to a user's conversation.
+        let key = if self.role == Role::ModelDiscovery {
+            workspace_key(&session_device, &format!("models:{}", self.client_id))
+        } else {
+            workspace_key(&session_device, connection_id)
+        };
         let request = Request::Open {
             client_id: self.client_id.clone(),
-            workspace_key: workspace_key(&session_device, connection_id),
-            subagent: self.subagent,
+            workspace_key: key,
+            subagent: self.role != Role::Conversation,
         };
         let answer = tokio::time::timeout(
             CLIENT_STARTUP_TIMEOUT,
@@ -341,6 +367,9 @@ impl Target {
         .map_err(OpenBitFunError::service)?;
         let opened: Opened = serde_json::from_value(answer)?;
         let _ = self.permission_mode.set(opened.permission_mode);
+        if let Some(model) = opened.default_model_id {
+            let _ = self.default_model_id.set(model);
+        }
         let _ = self.supports_stdio.set(opened.workspace_stdio);
         if let Some(uses_extension) = opened.workspace_extension {
             let _ = self.workspace_extension.set(uses_extension);

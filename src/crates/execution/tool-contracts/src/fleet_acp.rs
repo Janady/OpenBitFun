@@ -16,8 +16,8 @@ pub fn fleet_acp_tool_definition() -> AcpExternalAgentToolDefinition {
         client_id: String::new(),
         display_name: "ACP".into(),
         user_facing_name: "ACP".into(),
-        description: "Delegate to the ACP agent on another account device explicitly referenced in the user message. Copy the exact client field from that ACP reference. The agent works on the current session project. Never substitute a local agent or guess a client.".into(),
-        short_description: "Delegate to an explicitly referenced ACP agent on another device.".into(),
+        description: "Delegate to the ACP agent on another account device identified in the user message or acp__list_models. Copy the exact client field. The agent works on the current session project. Never substitute a local agent or guess a client.".into(),
+        short_description: "Delegate to an ACP agent on another device.".into(),
         read_only: false,
     }
 }
@@ -34,7 +34,7 @@ pub fn fleet_acp_tool_input_schema() -> Value {
         }),
     );
     schema["required"] = json!(["client", "prompt"]);
-    schema["x-property-order"] = json!(["client", "prompt", "timeout_seconds"]);
+    schema["x-property-order"] = json!(["client", "prompt", "model_id", "timeout_seconds"]);
     schema
 }
 

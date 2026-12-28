@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "a6318f9ab6b9f5dcf44e7f465995bdef56056e21dee30e067dbbdcb6e207058a",
-  "commandCount": 757,
+  "catalogDigest": "1330a49a27178ddea43ad52ae179e29e2ef6b2b300b65c23b23bad359d739332",
+  "commandCount": 759,
   "coverage": {
-    "commandCount": 757,
-    "documentedCommandCount": 662,
+    "commandCount": 759,
+    "documentedCommandCount": 664,
     "implementationCommandCount": 95,
     "implementationDigest": "298ff97393760cfc4804040fb814b52e55df73729c97fd47a3a039ef6b531c84"
   },
@@ -3160,8 +3160,24 @@
       "visibility": "documented",
       "rustPath": "get_acp_clients",
       "sourceFile": "src/apps/desktop/src/api/acp_client_api.rs",
-      "signature": "fn get_acp_clients(state: State<'_, AppState>) -> Result<Vec<AcpClientInfo>, String>",
+      "signature": "fn get_acp_clients( state: State<'_, AppState>, request: Option<GetAcpClientsRequest>, ) -> Result<AcpClientListing, String>",
       "remoteWorkspacePolicy": "LegacyUnaudited"
+    },
+    {
+      "id": "get_acp_delegation_models",
+      "moduleId": "acp_client",
+      "capabilityId": "setting.tools.acp",
+      "capabilityIds": [
+        "setting.tools.acp"
+      ],
+      "documentedItemIds": [
+        "setting.tools.acp:session-model-options"
+      ],
+      "visibility": "documented",
+      "rustPath": "get_acp_delegation_models",
+      "sourceFile": "src/apps/desktop/src/api/acp_client_api.rs",
+      "signature": "fn get_acp_delegation_models( state: State<'_, AppState>, request: GetAcpDelegationModelsRequest, ) -> Result<AcpDelegationModels, String>",
+      "remoteWorkspacePolicy": "RemoteUnsupported"
     },
     {
       "id": "get_acp_session_commands",
@@ -9819,6 +9835,22 @@
       "sourceFile": "src/apps/desktop/src/backend_protocol/native_commands/mod.rs",
       "signature": "fn send_system_notification(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_>",
       "remoteWorkspacePolicy": "LocalOnly"
+    },
+    {
+      "id": "set_acp_client_default_model",
+      "moduleId": "acp_client",
+      "capabilityId": "setting.tools.acp",
+      "capabilityIds": [
+        "setting.tools.acp"
+      ],
+      "documentedItemIds": [
+        "setting.tools.acp:session-model-options"
+      ],
+      "visibility": "documented",
+      "rustPath": "set_acp_client_default_model",
+      "sourceFile": "src/apps/desktop/src/api/acp_client_api.rs",
+      "signature": "fn set_acp_client_default_model( state: State<'_, AppState>, request: SetAcpClientDefaultModelRequest, ) -> Result<(), String>",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
     },
     {
       "id": "set_acp_client_permission_mode",

@@ -81,7 +81,11 @@ impl Tool for AcpAgentTool {
     }
 
     async fn description(&self) -> OpenBitFunResult<String> {
-        Ok(self.definition.description.clone())
+        Ok(format!(
+            "{} {}",
+            self.definition.description,
+            openbitfun_agent_tools::ACP_MODEL_HINT
+        ))
     }
 
     fn short_description(&self) -> String {
@@ -159,15 +163,15 @@ impl Tool for AcpAgentTool {
         input: &Value,
         context: &ToolUseContext,
     ) -> OpenBitFunResult<Vec<ToolResult>> {
+        let validation = self.validate_input(input, Some(context)).await;
+        if !validation.result {
+            return Err(OpenBitFunError::tool(
+                validation.message.unwrap_or_default(),
+            ));
+        }
         let client_id = if let Some(id) = &self.client_id {
             id.as_str()
         } else {
-            let validation = validate_fleet_acp_tool_input(input);
-            if !validation.result {
-                return Err(OpenBitFunError::tool(
-                    validation.message.unwrap_or_default(),
-                ));
-            }
             input["client"]
                 .as_str()
                 .ok_or_else(|| OpenBitFunError::tool("Missing ACP client"))?
@@ -195,6 +199,17 @@ impl Tool for AcpAgentTool {
             .get("timeout_seconds")
             .and_then(|value| value.as_u64());
 
+        let model_id = input
+            .get("model_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let model_id = if let Some(request) = context.turn_user_request() {
+            openbitfun_agent_tools::AcpModelChoices::from_request(request)
+                .resolve(client_id, model_id)
+                .map_err(OpenBitFunError::tool)?
+        } else {
+            model_id
+        };
         let response = if self.delegates {
             if workspace_path.as_deref().map(std::path::Path::new) != context.workspace_root() {
                 return Err(OpenBitFunError::tool(
@@ -202,7 +217,7 @@ impl Tool for AcpAgentTool {
                 ));
             }
             self.service
-                .run_delegating_tool(context, client_id, prompt, timeout_seconds)
+                .run_delegating_tool(context, client_id, prompt, timeout_seconds, model_id)
                 .await?
         } else {
             // Delegated children already hold a scheduler permit. Direct
@@ -222,14 +237,13 @@ impl Tool for AcpAgentTool {
                 }
             };
             tokio::select! {
-                result = self.service.prompt_agent(
+                result = self.service.prompt_direct_tool(
                     client_id,
                     prompt,
                     workspace_path,
-                    None,
                     openbitfun_session_id,
-                    None,
                     timeout_seconds,
+                    model_id,
                 ) => result?,
                 _ = wait_cancelled => {
                     return Err(OpenBitFunError::Cancelled(
@@ -242,6 +256,85 @@ impl Tool for AcpAgentTool {
         Ok(vec![build_acp_external_agent_tool_result(
             client_id, response,
         )])
+    }
+}
+
+/// Discovery is not a subagent launch. Keep it separate from ACP prompt
+/// scheduling and never start every configured agent just to enumerate peers.
+pub(super) struct AcpModelCatalogTool {
+    pub(super) service: Arc<AcpClientService>,
+    pub(super) has_local: bool,
+}
+
+#[async_trait]
+impl Tool for AcpModelCatalogTool {
+    fn name(&self) -> &str {
+        openbitfun_agent_tools::ACP_LIST_MODELS_TOOL_NAME
+    }
+
+    async fn description(&self) -> OpenBitFunResult<String> {
+        Ok("List eligible ACP agents and their delegation defaults. With client, ask that one agent for its available models. Use the exact client ID, tool name and model ID when delegating locally or across account devices. Respect explicit user selections.".into())
+    }
+
+    fn short_description(&self) -> String {
+        "Discover ACP targets and query a client's models before delegation.".into()
+    }
+
+    fn input_schema(&self) -> Value {
+        openbitfun_agent_tools::acp_list_models_input_schema()
+    }
+
+    fn dynamic_provider_id(&self) -> Option<&str> {
+        Some("acp-catalog")
+    }
+
+    async fn is_available_in_context(&self, context: Option<&ToolUseContext>) -> bool {
+        context.is_none_or(|ctx| !ctx.is_remote())
+            && (self.has_local || self.service.has_online_acp_peer())
+    }
+
+    fn render_result_for_assistant(&self, output: &Value) -> String {
+        output.to_string()
+    }
+
+    async fn validate_input(&self, input: &Value, _: Option<&ToolUseContext>) -> ValidationResult {
+        openbitfun_agent_tools::validate_acp_list_models_input(input)
+    }
+
+    async fn call_impl(
+        &self,
+        input: &Value,
+        context: &ToolUseContext,
+    ) -> OpenBitFunResult<Vec<ToolResult>> {
+        let validation = openbitfun_agent_tools::validate_acp_list_models_input(input);
+        if !validation.result {
+            return Err(OpenBitFunError::tool(
+                validation.message.unwrap_or_default(),
+            ));
+        }
+        if context.is_remote() {
+            return Err(OpenBitFunError::tool(
+                "ACP delegation is unavailable for remote workspaces",
+            ));
+        }
+        let data = if let Some(id) = input["client"].as_str() {
+            let cwd = context
+                .workspace_root()
+                .and_then(|p| p.to_str())
+                .ok_or_else(|| {
+                    OpenBitFunError::tool("ACP model discovery requires a local workspace")
+                })?;
+            let models = self.service.delegation_models(id, Some(cwd)).await?;
+            serde_json::json!({"client":id, "default_model_id":models.default_model_id,
+                "current_model_id":models.current_model_id, "available_models":models.available_models})
+        } else {
+            self.service.delegation_targets().await?
+        };
+        Ok(vec![ToolResult::Result {
+            result_for_assistant: Some(self.render_result_for_assistant(&data)),
+            data,
+            image_attachments: None,
+        }])
     }
 }
 

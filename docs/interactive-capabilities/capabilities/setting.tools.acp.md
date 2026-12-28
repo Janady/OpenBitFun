@@ -46,10 +46,10 @@ Connect external agents over ACP, manage their adapters and permissions, and sel
   - View, add custom commands, and save raw ACP configuration on the Advanced JSON tab
   - 说明：适合接入预设之外的自研 ACP 兼容智能体，或为启动命令自定义特定参数、工作目录与环境变量。
   - Why & how: Ideal for registering custom ACP-compatible agents beyond built-in presets or customizing startup flags and environment variables.
-- **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 在 ACP 会话中选择外部智能体暴露的模型与客户端配置项
-  - Choose models and client-declared configuration options inside ACP sessions
-  - 说明：连接成功后，会话内会动态读取该外部智能体自身声明的模型列表与可调开关，无需回到设置页硬编码。
-  - Why & how: Once connected, ACP sessions dynamically surface the models and options advertised by that external agent.
+- **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 选择 ACP 会话模型和配置项，设置委派任务使用的模型
+  - Choose ACP session options and models for delegated tasks
+  - 说明：会话中可选择外部智能体提供的模型和配置项。可在设置中为每个智能体选择默认委派模型，或通过 @ACP 为本次任务指定模型，支持同账号其他设备上的智能体。
+  - Why & how: ACP sessions show the models and options the agent advertises. Set a default delegation model for each agent in Settings, or use @ACP to choose a model for one task, including on another device on your account.
 - **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 浏览并执行外部 ACP 智能体在会话中公开的斜杠或专属命令
   - Browse and execute session commands exposed by an external ACP agent
   - 说明：不同 ACP 智能体自带的特色命令会自动同步到当前会话中供你调用。

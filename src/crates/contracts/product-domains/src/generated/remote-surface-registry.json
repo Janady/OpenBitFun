@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "digest": "fnv1a64:49e7375c05cb1e58",
+  "digest": "fnv1a64:f0291fcd086ea496",
   "capabilities": {
     "ids": [
       "model_routing_v1",
@@ -2828,6 +2828,17 @@
       "id": "get_acp_clients",
       "surface": "tauri_command",
       "remoteWorkspace": "LegacyUnaudited",
+      "peer": {
+        "kind": "proxied"
+      },
+      "cliPeer": {
+        "kind": "handled"
+      }
+    },
+    {
+      "id": "get_acp_delegation_models",
+      "surface": "tauri_command",
+      "remoteWorkspace": "RemoteUnsupported",
       "peer": {
         "kind": "proxied"
       },
@@ -7674,6 +7685,17 @@
       }
     },
     {
+      "id": "set_acp_client_default_model",
+      "surface": "tauri_command",
+      "remoteWorkspace": "WorkspaceAgnostic",
+      "peer": {
+        "kind": "proxied"
+      },
+      "cliPeer": {
+        "kind": "handled"
+      }
+    },
+    {
       "id": "set_acp_client_permission_mode",
       "surface": "tauri_command",
       "remoteWorkspace": "WorkspaceAgnostic",
@@ -10661,6 +10683,14 @@
       }
     },
     {
+      "id": "get_acp_delegation_models",
+      "route": {
+        "kind": "by_owner",
+        "entity": "workspace",
+        "path": "request.workspaceId"
+      }
+    },
+    {
       "id": "get_acp_session_commands",
       "route": {
         "kind": "by_owner",
@@ -13512,6 +13542,12 @@
     },
     {
       "id": "send_system_notification",
+      "route": {
+        "kind": "by_target"
+      }
+    },
+    {
+      "id": "set_acp_client_default_model",
       "route": {
         "kind": "by_target"
       }

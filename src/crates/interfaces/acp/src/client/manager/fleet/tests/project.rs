@@ -92,8 +92,14 @@ for line in sys.stdin:
             mcp('initialize')
             names = {t['name'] for t in mcp('tools/list')['tools']}
             assert {'Read','LS','Grep','Edit','Write','ExecCommand'} <= names, names
-            result = dict(sessionId='remote')
+            model = 'original'
+            result = dict(sessionId='remote', models=dict(currentModelId=model,
+                availableModels=[dict(modelId=x, name=x) for x in ['original','default-peer','single']]))
+        elif method == 'session/set_model':
+            model = params['modelId']
+            result = {}
         elif method == 'session/prompt':
+            assert model == sys.argv[3], model
             assert 'openbitfun_workspace' in params['prompt'][0]['text']
             assert 'source.txt' in call('LS',path='.')
             contents = call('Read',file_path='source.txt')
@@ -128,6 +134,11 @@ async fn edits_the_session_project() -> OpenBitFunResult<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn delegated_agent_edits_the_session_project() -> OpenBitFunResult<()> {
     check_project("delegated", "delegated_agent_edits_the_session_project").await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn delegated_model_overrides_the_peer_default() -> OpenBitFunResult<()> {
+    check_project("override", "delegated_model_overrides_the_peer_default").await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -234,6 +245,7 @@ async fn check_project(mode: &str, test: &str) -> OpenBitFunResult<()> {
     ConversationCoordinator::set_global(system.coordinator.clone());
     set_global_scheduler(system.scheduler.clone());
 
+    let delegated = matches!(mode, "delegated" | "override");
     let (host, pair, client, prompt) = if live {
         let id = std::env::var("OBF_TEST_ACP_PRESET").expect("set a built-in agent ID");
         let config = default_config_for_builtin_client(&id).expect("unknown ACP preset");
@@ -248,10 +260,16 @@ async fn check_project(mode: &str, test: &str) -> OpenBitFunResult<()> {
         };
         (host, pair, client, "Read source.txt in the project root using a file tool and return only its exact contents. Do not modify anything.")
     } else {
-        let mode = if mode == "delegated" { "http" } else { mode };
+        let expected = match mode {
+            "delegated" => "default-peer",
+            "override" => "single",
+            _ => "original",
+        };
+        let mode = if delegated { "http" } else { mode };
         let (host, pair) = paired(
             root.path(),
-            json!({"command":"python3", "args":["-I","-u","-c",AGENT,mode,format!("{module}::{test}")]}),
+            json!({"command":"python3", "args":["-I","-u","-c",AGENT,mode,format!("{module}::{test}"),expected],
+                "subagent":{"defaultModelId":"default-peer"}}),
         )
         .await?;
         (host, pair, CLIENT.to_owned(), "Update source.txt")
@@ -272,7 +290,7 @@ async fn check_project(mode: &str, test: &str) -> OpenBitFunResult<()> {
         }
     };
     let stream = async {
-        if mode == "delegated" {
+        if delegated {
             use openbitfun_core::agentic::{tools::framework::ToolUseContext, WorkspaceBinding};
             host.initialize_all().await?;
             let delegates = json!(
@@ -283,6 +301,7 @@ async fn check_project(mode: &str, test: &str) -> OpenBitFunResult<()> {
             );
             let row = &delegates[1];
             assert_eq!(row["id"], client);
+            assert_eq!(row["defaultModelId"], "default-peer");
             let tool = get_global_tool_registry()
                 .read()
                 .await
@@ -298,12 +317,11 @@ async fn check_project(mode: &str, test: &str) -> OpenBitFunResult<()> {
             context.dialog_turn_id = Some("turn".into());
             context.tool_call_id = Some("delegate".into());
             assert!(tool.is_available_in_context(Some(&context)).await);
-            let result = tool
-                .call_impl(
-                    &json!({"client":client,"prompt":prompt,"timeout_seconds":timeout}),
-                    &context,
-                )
-                .await?;
+            let mut input = json!({"client":client,"prompt":prompt,"timeout_seconds":timeout});
+            if mode == "override" {
+                input["model_id"] = json!("single");
+            }
+            let result = tool.call_impl(&input, &context).await?;
             let [openbitfun_agent_tools::ToolResult::Result { data, .. }] = result.as_slice()
             else {
                 panic!("missing ACP result");
@@ -378,7 +396,7 @@ async fn check_project(mode: &str, test: &str) -> OpenBitFunResult<()> {
         assert!(!requests.iter().any(|r| r["op"] == "open"));
         return Ok(());
     }
-    if mode == "delegated" {
+    if delegated {
         assert!(requests
             .iter()
             .any(|r| r["op"] == "open" && r["subagent"] == true));

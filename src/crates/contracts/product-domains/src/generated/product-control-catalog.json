@@ -4,7 +4,7 @@
   "title": "OpenBitFun Playbook",
   "origin": "https://playbook.openbitfun.com",
   "source": "src/shared/interactive-capabilities/catalog.json",
-  "digest": "a6318f9ab6b9f5dcf44e7f465995bdef56056e21dee30e067dbbdcb6e207058a",
+  "digest": "1330a49a27178ddea43ad52ae179e29e2ef6b2b300b65c23b23bad359d739332",
   "ownerDigest": "2c547764c5110158e5ab39f8363e8c241eead6eea4988f9db9a84ee0c1a617fc",
   "searchAcceptance": [
     {
@@ -43321,13 +43321,13 @@
         },
         {
           "id": "session-model-options",
-          "titleZh": "在 ACP 会话中选择外部智能体暴露的模型与客户端配置项",
-          "titleEn": "Choose models and client-declared configuration options inside ACP sessions",
+          "titleZh": "选择 ACP 会话模型和配置项，设置委派任务使用的模型",
+          "titleEn": "Choose ACP session options and models for delegated tasks",
           "control": {
             "kind": "open",
             "reasonCode": "unstructuredInteraction",
-            "reasonZh": "“在 ACP 会话中选择外部智能体暴露的模型与客户端配置项”涉及多项联动表单、实时状态检查或用户确认，无法由单一结构化命令静默替代；智能体会直接打开对应设置位置，方便你在界面中确认调整。",
-            "reasonEn": "“Choose models and client-declared configuration options inside ACP sessions” involves linked form fields, live state checks, or explicit confirmation that no single structured command should silently bypass; the Agent opens the exact settings section so you can review and adjust visibly."
+            "reasonZh": "可选模型和配置项取决于当前智能体。打开设置后，可以查看智能体提供的选项并确认默认模型。",
+            "reasonEn": "Available models and options depend on the selected agent. Open Settings to review its choices and confirm the default model."
           }
         },
         {
@@ -43533,8 +43533,8 @@
         "Detect available ACP agents on SSH remote hosts on the SSH tab with explicit unsupported reasons",
         "在“高级 JSON”页签直接查看、添加自定义命令与保存 ACP 配置",
         "View, add custom commands, and save raw ACP configuration on the Advanced JSON tab",
-        "在 ACP 会话中选择外部智能体暴露的模型与客户端配置项",
-        "Choose models and client-declared configuration options inside ACP sessions",
+        "选择 ACP 会话模型和配置项，设置委派任务使用的模型",
+        "Choose ACP session options and models for delegated tasks",
         "浏览并执行外部 ACP 智能体在会话中公开的斜杠或专属命令",
         "Browse and execute session commands exposed by an external ACP agent",
         "发起或取消 ACP 会话轮次，并在本地或远程回答外部智能体的权限请求",

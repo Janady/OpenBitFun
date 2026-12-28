@@ -21,6 +21,9 @@ pub struct AcpClientSubagentConfig {
     /// Omitted: discover eligible peers. An explicit empty list disables outgoing tasks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delegate_to: Option<Vec<String>>,
+    /// Applies only to delegated prompts. Direct sessions keep their own selection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model_id: Option<String>,
 }
 
 impl Default for AcpClientSubagentConfig {
@@ -30,6 +33,7 @@ impl Default for AcpClientSubagentConfig {
             description: None,
             best_for: None,
             delegate_to: None,
+            default_model_id: None,
         }
     }
 }
@@ -66,6 +70,8 @@ pub enum AcpClientPermissionMode {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpClientInfo {
+    #[serde(default)]
+    pub supports_model_selection: bool,
     pub id: String,
     pub name: String,
     pub command: String,

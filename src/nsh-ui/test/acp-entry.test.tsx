@@ -219,6 +219,87 @@ test("ACP settings surface the required CLI version without changing preset add 
   expect(app.shows("id:acp-install-missing >> text:Install CLI")).toBe(true);
 });
 
+test("delegation models are fetched on demand and saved only on the configured agent's device", async () => {
+  const backend = createBackend({ acpProbes: [] });
+  let selected: string | null = null;
+  Object.assign(backend.handlers, wrapInvoke(backend, {
+    get_acp_clients: () => [
+      { id: "pi", name: "Pi", enabled: true, supportsModelSelection: true, subagent: { defaultModelId: selected } },
+      { id: "legacy", name: "Legacy", enabled: true },
+    ],
+    get_acp_delegation_models: () => ({
+      clientId: "pi", defaultModelId: selected, availableModels: [
+        { id: "other", name: "Flash", providerName: "Another" },
+        { id: "flash-300k", name: "Flash", providerName: "My provider" },
+      ],
+    }),
+    set_acp_client_default_model: request => { selected = request.modelId as string | null; return null; },
+  }));
+  const host = fleetAcpHost(backend, []);
+  const app = await open("./fixtures/settingsApp.tsx", { ...DESKTOP, host: { handlers: host.handlers } });
+  await app.press("settings-scope-chip");
+  await app.press("settings-scope-device-worker");
+  await app.press("nav-settings-page-external-agents");
+  const picker = "id:acp-default-model-pi";
+  await app.waitFor(picker);
+  expect(app.shows("id:acp-default-model-legacy")).toBe(false);
+  expect(host.fleetCalls.some(call => call.command === "get_acp_delegation_models")).toBe(false);
+  await app.press(picker);
+  await app.waitFor("text:My provider · flash-300k");
+  expect(host.fleetCalls.find(call => call.command === "get_acp_delegation_models")).toMatchObject({
+    target: "worker", args: { request: { clientId: "pi" } },
+  });
+  await app.press(picker + "-option-flash-300k");
+  await app.waitFor(picker + " >> text:flash-300k");
+  await app.press(picker);
+  await app.press(picker + "-inherit");
+  await app.waitFor(picker + " >> text:Delegation model");
+  expect(host.fleetCalls.filter(call => call.command === "set_acp_client_default_model")).toEqual([
+    { target: "worker", command: "set_acp_client_default_model", args: { request: { clientId: "pi", modelId: "flash-300k" } } },
+    { target: "worker", command: "set_acp_client_default_model", args: { request: { clientId: "pi", modelId: null } } },
+  ]);
+  expect(backend.acpSaves).toEqual([]);
+});
+
+test("compact ACP settings can retry discovery and clear a stale model even if the agent is offline", async () => {
+  const backend = createBackend({ acpProbes: [] });
+  const invoke = backend.handlers["openbitfun.invoke"]!;
+  let reads = 0;
+  let selected: string | null = "a-provider-with-a-very-long-name/previously-configured-model";
+  backend.handlers["openbitfun.invoke"] = data => {
+    const args = data as { action: string; request?: { modelId: string | null } };
+    if (args.action === "get_acp_clients") return { ok: true, value: [
+      { id: "pi", name: "Pi", enabled: true, supportsModelSelection: true, subagent: { defaultModelId: selected } },
+    ] };
+    if (args.action === "get_acp_delegation_models") return ++reads === 2
+      ? { ok: true, value: { clientId: "pi", availableModels: [] } }
+      : { ok: false, error: "Agent is offline" };
+    if (args.action === "set_acp_client_default_model") {
+      selected = args.request!.modelId;
+      return { ok: true, value: null };
+    }
+    return invoke(data);
+  };
+  const host = fleetAcpHost(backend, []);
+  const app = await open("./fixtures/settingsApp.tsx", { ...DESKTOP, width: 375, host: { handlers: host.handlers } });
+  await app.press("settings-compact-page-external-agents");
+  const picker = "id:acp-default-model-pi";
+  await app.waitFor(picker);
+  for (const control of [picker, "id:acp-permission-pi"]) {
+    const bounds = app.layout(control)!;
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(375);
+  }
+  await app.press(picker);
+  await app.press(picker + "-retry");
+  await app.waitFor("text:This agent doesn’t offer model selection.");
+  await app.keyboard.press("escape");
+  await app.press(picker);
+  await app.waitFor(picker + "-retry");
+  await app.press(picker + "-inherit");
+  await app.waitFor(picker + " >> text:Delegation model");
+  expect(selected).toBe(null);
+});
+
 test("updating an installed ACP CLI runs and rechecks on the selected device", async () => {
   const backend = createBackend({ acpClients: [{ id: "pi", name: "Pi", status: "failed", enabled: true }] });
   Object.assign(backend.handlers, wrapInvoke(backend, {

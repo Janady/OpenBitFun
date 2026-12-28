@@ -15,7 +15,7 @@ Claude Code（用户直接选择的 ACP 主 Agent）
 
 ## 本地如何使用
 
-如果 Claude Code 和 Codex 在本机已经能用，在 OpenBitFun 的「ACP 客户端」里启用这两个预设，保持允许作为子 Agent，打开本地工作区并新建会话即可。预设使用各自的 ACP 适配器，沿用客户端已有的登录和模型配置。OpenBitFun 不为委派注入模型、密钥或专用的 Claude 配置目录。
+如果 Claude Code 和 Codex 在本机已经能用，在 OpenBitFun 的「ACP 客户端」里启用这两个预设，保持允许作为子 Agent，打开本地工作区并新建会话即可。预设使用各自的 ACP 适配器，沿用客户端已有的登录和模型配置。委派仅能选择目标智能体通过 ACP 公布的模型，沿用目标设备上的登录和密钥。
 
 默认自动发现其他已启用且允许接任务的 ACP 客户端。只有需要限制派活范围时才编辑派活方的配置。
 
@@ -32,6 +32,16 @@ Claude Code（用户直接选择的 ACP 主 Agent）
 - [协议实现](../../src/crates/interfaces/acp/src/client/manager/steering.rs) 只在初始化响应声明 `_meta.steering.supported` 时向当前运行中的会话发送 `_session/steering`。通过 `idleBehavior: promptRequired` 避免迟到的追问在提供方另开轮次。仅在收到 `injected` 后发布引导事件，重复提交同一消息 ID 不会重复注入。
 - 暂不支持 ACP 排队、附件、切换主 Agent 或斜杠命令的实时引导。拒绝时保留输入草稿。原生 Agent 的排队设置不变。
 
+## 委派时选择模型
+
+在「设置 → ACP 外部智能体」中按智能体设置默认委派模型。默认值保存在提供方的 `subagent.defaultModelId`，不会修改主会话的模型。选择「使用智能体默认模型」可清除配置，即使原模型已经下线也可以清除。
+
+在会话中输入 `@` 并打开 ACP，选择智能体或按回车沿用默认值。点「选模型」或按右方向键可为这次任务选择其他模型。左方向键返回智能体列表。引用保留完整目标和模型 ID，同名的本机和跨设备智能体分别处理。
+
+- 内置主 Agent 调用 `acp__list_models` 列出允许委派的目标、工具名和默认模型，指定 `client` 后只向这一个目标查询模型。`acp__<client>__prompt` 和 `acp__fleet_prompt` 都接受可选的 `model_id`。
+- ACP 主 Agent 先用 `ListAvailableAgents` 发现授权目标，再传 `agent_type` 查询该目标的模型。向 `AgentSpawn` 传入 `model_id` 即可单次指定。模型查询与派发沿用相同的授权和祖先链检查。
+- 查询使用独立的临时会话，不发送用户任务。执行时按本次选择、提供方默认值、智能体自身配置的顺序确定模型。宿主在同一个协议锁内检查实时目录、切换模型并发出任务。指定的模型不存在或切换未确认时不发送任务。指定模型或设置委派默认值后，任务使用独立会话，审批仍回到发起会话。即使智能体切换后无法选回自定义模型，原会话也不会受到影响。
+
 ## 委派入口和权限
 
 - **直接选用 ACP 主 Agent**。本机绝对工作区路径、宿主已接纳的轮次和 ACP 的 HTTP MCP 能力是派活条件。[客户端桥接](../../src/crates/interfaces/acp/src/client/manager/delegation.rs) 在本机回环地址提供三个工具。会话凭据通过 HTTP 头传递。只有当前轮次可以使用它生成的 `turn_ref`，轮次结束时取消未完成的子任务。
@@ -45,7 +55,7 @@ Claude Code（用户直接选择的 ACP 主 Agent）
 
 1. 宿主在打开、加载或恢复本地 ACP 会话时检查 HTTP MCP 能力。符合条件的会话共享一个仅监听本机回环地址的服务，每个绑定使用独立的请求头凭据。会话绑定释放时撤销凭据。
 2. 宿主接纳轮次后绑定父会话、轮次和工作区。MCP 回调无需获取父会话执行 prompt 时持有的锁。`ListAvailableAgents` 返回当前可用的 `acp:<client_id>` 以及这一轮的 `turn_ref`。
-3. `AgentSpawn` 只接受 `turn_ref`、`agent_id`、`agent_type`、`prompt`。宿主在派发和实际启动时检查权限和祖先链。协调器创建独立的后台任务，返回 `bg_task_id`。调用方不能指定父会话、工作区或已有的子会话。
+3. `AgentSpawn` 接受 `turn_ref`、`agent_id`、`agent_type`、`prompt` 和可选的 `model_id`。宿主在派发和实际启动时检查权限和祖先链。协调器创建独立的后台任务，返回 `bg_task_id`。调用方不能指定父会话、工作区或已有的子会话。
 4. `AgentWait` 校验轮次引用和整组任务 ID 的归属后，才从协调器领取结果。单次等待默认 30 秒，范围为 1 到 60 秒。等待超时可以使用相同任务 ID 再次查询。父轮次结束时撤销委派权限并取消未完成的任务。
 5. [NSH 子任务卡片](../../src/nsh-ui/src/ui/SubagentCard.tsx) 从子任务类型、已关联会话或历史记录识别 ACP 身份。Codex、Claude Code、OpenCode 和 Antigravity 使用品牌图标。其他 ACP 客户端使用终端图标和所属设备提供的名称，目录中缺失时显示客户端 ID。内置 Agent 保留原有角色形象。
 
@@ -54,6 +64,14 @@ Claude Code（用户直接选择的 ACP 主 Agent）
 委派服务由执行节点持有，外部进程必须能访问该节点的本地 MCP 服务。SSH 和容器工作区不启用这条委派路径。远程控制与 Fleet 仍通过会话所属节点的现有命令与事件访问会话。此功能没有新增跨设备委派协议，也不提供 Detached Dispatch 的断线后结果重领保证。
 
 ## 验证
+
+[委派模型测试](../../src/crates/interfaces/acp/src/client/manager/fleet/tests/models.rs) 可在隔离的测试账号和配置目录中按预设运行。它通过本机和同进程模拟的设备对查询模型。如果智能体提供多个选项，测试会在新的委派会话里切换模型，随后重新打开会话检查默认值，不发送推理任务。
+
+```bash
+OBF_TEST_ACP_PRESET=codex \
+cargo test --locked -p openbitfun-acp --no-default-features \
+  --features client,openbitfun-core/git --lib live_delegation_models -- --ignored --nocapture
+```
 
 [真实提供方测试](../../src/crates/interfaces/acp/src/client/manager/delegation/tests.rs) 使用空临时工作区，启动用户指定的 ACP 进程。它会使用已配置的模型并产生调用费用，默认跳过。测试要求最下层工作者生成一个上层事先不知道的单词，逐层核对领取的任务 ID、完成状态和最终回答。
 

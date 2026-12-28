@@ -103,6 +103,7 @@ const CLOUD_AGENT_ANSWER_COMMANDS: &[&str] = &[
 const CLOUD_AGENT_FORBIDDEN_COMMANDS: &[&str] = &[
     "set_superagent_settings",
     "set_skill_market_sources",
+    "set_acp_client_default_model",
     "set_config",
     "import_config",
     "reset_config",
@@ -643,6 +644,7 @@ mod tests {
         assert!(cloud.is_mesh_device());
         for command in [
             "open_workspace",
+            "get_acp_delegation_models",
             "get_config",
             "dispatch_target_probe",
             "dispatch_target_submit",
@@ -737,6 +739,7 @@ mod tests {
             "dispatch_target_answer",
             "dispatch_target_query",
             "dispatch_target_workspace_provision",
+            "get_acp_delegation_models",
             "open_workspace",
             "obp_remote_command",
         ] {
@@ -865,6 +868,7 @@ mod tests {
             "fleet_call",
             "set_superagent_settings",
             "set_skill_market_sources",
+            "set_acp_client_default_model",
             "set_config",
             "import_config",
             "reset_config",
