@@ -1,3 +1,5 @@
+// NSH headless UI with simulated backend responses and the web player's host.js.
+// The legacy __TAURI__ API below is a fixture for host.js, not the NSH desktop runner.
 import { expect, open, test } from "nsh/test";
 // @ts-ignore host.js is an untyped plain ES module loaded by the web player.
 import { createHost } from "../host.js";
@@ -17,7 +19,7 @@ import { createBackend, fakeTranscriptTurns, openSession, showAllSessions } from
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
 
-test("format helpers read the host transcript view of real Rust ModelRoundData (textItems, thinkingItems, toolItems, effectiveModelName)", () => {
+test("format helpers read a ModelRoundData transcript fixture (textItems, thinkingItems, toolItems, effectiveModelName)", () => {
   const realRustTurn = {
     turnId: "turn-rust-1",
     turnIndex: 0,
@@ -121,7 +123,7 @@ test("sending a message never flashes back to Welcome Studio and survives the co
       return { ok: true, value: [...persistedTurns], transport: "tauri" };
     }
     if (args.action === "start_dialog_turn") {
-      // Mirrors real Rust `start_dialog_turn`: returns immediately while turn executes async.
+      // Mirrors the backend `start_dialog_turn`: returns immediately while turn executes async.
       return { ok: true, value: { success: true, message: "Dialog turn started" }, transport: "tauri" };
     }
     return baseInvoke(data);
@@ -139,7 +141,7 @@ test("sending a message never flashes back to Welcome Studio and survives the co
   await app.waitFor("这是什么项目");
   expect(app.texts()).not.toContain("How can I help today?");
 
-  // Simulate real Rust turn lifecycle with a retried attempt + live tool event.
+  // Simulate a backend turn lifecycle with a retried attempt + live tool event.
   await app.host.send("openbitfun.event", {
     event: "agentic://dialog-turn-started",
     payload: { sessionId, turnId: "turn-live-1", userInput: "这是什么项目" },
@@ -211,8 +213,8 @@ test("sending a message never flashes back to Welcome Studio and survives the co
   // Streamed text MUST stay visible while waiting for durable persistence!
   expect(app.texts().join("\n")).toContain("OpenBitFun 是一个跨平台 AI 编程工作台。");
 
-  // Now Rust finishes writing real `ModelRoundData` (`textItems`, NO `assistantMessage`)
-  // and emits the durable fence `agentic://session-history-changed`.
+  // Supply the persisted `ModelRoundData` (`textItems`, NO `assistantMessage`)
+  // and emit the durable fence `agentic://session-history-changed`.
   persistedTurns[0] = {
     turnId: "turn-live-1",
     turnIndex: 0,
@@ -273,7 +275,7 @@ test("sending a message never flashes back to Welcome Studio and survives the co
   await app.waitFor("OpenBitFun 架构概览");
 });
 
-test("real Rust model catalog resolves primary role, text_chat capability, config IDs, and embedded reasoning", async () => {
+test("model catalog fixture resolves primary role, text_chat capability, config IDs, and embedded reasoning", async () => {
   const backend = createBackend({
     sessions: [
       {
@@ -380,13 +382,13 @@ test("real Rust model catalog resolves primary role, text_chat capability, confi
   await app.waitFor("label:bot-capsule-trigger >> text:Claude Haiku 4.5");
 });
 
-test("real Rust snake_case ToolAwaitingUserInput renders live prompt and submits answers", async () => {
+test("snake_case ToolAwaitingUserInput fixture renders live prompt and submits answers", async () => {
   const backend = createBackend();
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   await openSession(app, "NSH skeleton");
   await app.waitFor("Port the session list.");
 
-  // Real Rust `BackendEvent::ToolAwaitingUserInput` has NO rename_all -> snake_case!
+  // Rust `BackendEvent::ToolAwaitingUserInput` has NO rename_all -> snake_case!
   await app.host.send("openbitfun.event", {
     event: "backend-event-toolawaitinguserinput",
     payload: {
@@ -424,7 +426,7 @@ test("real Rust snake_case ToolAwaitingUserInput renders live prompt and submits
   });
 });
 
-test("real Rust SessionMetadata (status: archived, lastActiveAt) drives archive filter and unread state", async () => {
+test("SessionMetadata fixture keeps archived sessions out of the active list", async () => {
   const backend = createBackend({
     sessions: [
       {
@@ -456,33 +458,31 @@ test("real Rust SessionMetadata (status: archived, lastActiveAt) drives archive 
   await app.waitFor("Archived Rust session");
 });
 
-test("host.js coalesces agentic://text-chunk per frame, preserves causal order before non-text events, dedupes listeners, and exposes macOS windowChrome", async () => {
-  const prevTauri = (globalThis as Record<string, unknown>).__TAURI__;
-  const prevNavigator = (globalThis as Record<string, unknown>).navigator;
-
+async function createPlayerFixture() {
+  const globals = globalThis as Record<string, unknown>;
+  const prevTauri = globals.__TAURI__;
+  const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   const registeredListeners = new Map<string, Array<(msg: { payload: unknown }) => void>>();
-  let listenCalls = 0;
-  let unlistenCalls = 0;
-  let dragCalls = 0;
-  let maximizeCalls = 0;
-  let unmaximizeCalls = 0;
-  let toggleMaxCalls = 0;
+  const subscriptions: string[] = [];
+  const disposals: string[] = [];
+  const windowCalls: string[] = [];
+  const forwarded: Array<{ event: string; payload: unknown }> = [];
   let isMaximizedState = false;
 
-  (globalThis as Record<string, unknown>).__TAURI__ = {
+  globals.__TAURI__ = {
     core: {
       invoke: async () => null,
     },
     event: {
       listen: async (event: string, cb: (msg: { payload: unknown }) => void) => {
-        listenCalls += 1;
+        subscriptions.push(event);
         // Simulate async registration latency to exercise concurrent dedupe & early cancel.
         await Promise.resolve();
         const list = registeredListeners.get(event) ?? [];
         list.push(cb);
         registeredListeners.set(event, list);
         return () => {
-          unlistenCalls += 1;
+          disposals.push(event);
           const cur = registeredListeners.get(event) ?? [];
           registeredListeners.set(
             event,
@@ -496,18 +496,18 @@ test("host.js coalesces agentic://text-chunk per frame, preserves causal order b
         isFullscreen: async () => false,
         isMaximized: async () => isMaximizedState,
         maximize: async () => {
-          maximizeCalls += 1;
+          windowCalls.push("maximize");
           isMaximizedState = true;
         },
         unmaximize: async () => {
-          unmaximizeCalls += 1;
+          windowCalls.push("unmaximize");
           isMaximizedState = false;
         },
         startDragging: async () => {
-          dragCalls += 1;
+          windowCalls.push("startDragging");
         },
         toggleMaximize: async () => {
-          toggleMaxCalls += 1;
+          windowCalls.push("toggleMaximize");
         },
       }),
     },
@@ -517,77 +517,75 @@ test("host.js coalesces agentic://text-chunk per frame, preserves causal order b
       value: { platform: "MacIntel" },
       configurable: true,
     });
-  } catch {
-    // Some runtimes freeze navigator; platform check still falls back safely.
-  }
-
-  try {
-    const forwarded: Array<{ name: string; data: { event: string; payload: unknown } }> = [];
-    const player = {
-      hostEvent: (name: string, data: { event: string; payload: unknown }) => {
-        forwarded.push({ name, data });
-      },
-    };
-    const host = await createHost(player);
-
-    // 1. Window chrome bridge (must use ACL-permitted isMaximized + maximize/unmaximize, NOT toggleMaximize)
-    const chrome = await host.call("openbitfun.windowChrome", {});
-    expect(chrome.ok).toBe(true);
-    expect(chrome.value).toMatchObject({ native: true, isFullscreen: false });
-    await host.call("openbitfun.windowDrag", {});
-    await host.call("openbitfun.windowToggleMaximize", {});
-    await host.call("openbitfun.windowToggleMaximize", {});
-    expect(dragCalls).toBe(1);
-    expect(maximizeCalls).toBe(1);
-    expect(unmaximizeCalls).toBe(1);
-    expect(toggleMaxCalls).toBe(0);
-
-    // 2. Concurrent listenTo dedupe: two simultaneous calls must register only ONCE.
-    listenCalls = 0;
-    await Promise.all([
-      host.call("openbitfun.listen", { event: "agentic://text-chunk" }),
-      host.call("openbitfun.listen", { event: "agentic://text-chunk" }),
-    ]);
-    expect(listenCalls).toBe(1);
-    await host.call("openbitfun.listen", { event: "agentic://dialog-turn-completed" });
-
-    // 3. Per-frame text-chunk coalescing + immediate causal flush before completion event.
+    // createHost captures the APIs and platform at construction time.
+    const host = await createHost({
+      hostEvent: (_name: string, data: { event: string; payload: unknown }) => forwarded.push(data),
+    });
     const emit = (event: string, payload: unknown) => {
       for (const cb of registeredListeners.get(event) ?? []) cb({ payload });
     };
-    emit("agentic://text-chunk", { sessionId: "s1", turnId: "t1", roundId: "r1", text: "Hello " });
-    emit("agentic://text-chunk", { sessionId: "s1", turnId: "t1", roundId: "r1", text: "smooth " });
-    emit("agentic://text-chunk", { sessionId: "s1", turnId: "t1", roundId: "r1", text: "world!" });
-    // Chunks are still buffered (not forwarded synchronously 3 times).
-    expect(forwarded).toHaveLength(0);
-
-    // Non-text event flushes the coalesced single chunk BEFORE forwarding itself!
-    emit("agentic://dialog-turn-completed", { sessionId: "s1", turnId: "t1" });
-    expect(forwarded).toHaveLength(2);
-    expect(forwarded[0].data).toEqual({
-      event: "agentic://text-chunk",
-      payload: { sessionId: "s1", turnId: "t1", roundId: "r1", text: "Hello smooth world!" },
-    });
-    expect(forwarded[1].data).toEqual({
-      event: "agentic://dialog-turn-completed",
-      payload: { sessionId: "s1", turnId: "t1" },
-    });
-
-    // 4. Unlisten while listenTo is still in-flight disposes cleanly without leaking.
-    const inflight = host.call("openbitfun.listen", { event: "agentic://tool-event" });
-    await host.call("openbitfun.unlisten", { event: "agentic://tool-event" });
-    await inflight;
-    expect(unlistenCalls).toBeGreaterThanOrEqual(1);
-    expect(registeredListeners.get("agentic://tool-event") ?? []).toHaveLength(0);
+    return { host, emit, forwarded, subscriptions, disposals, windowCalls, registeredListeners };
   } finally {
-    if (prevTauri === undefined) delete (globalThis as Record<string, unknown>).__TAURI__;
-    else (globalThis as Record<string, unknown>).__TAURI__ = prevTauri;
-    try {
-      Object.defineProperty(globalThis, "navigator", { value: prevNavigator, configurable: true });
-    } catch {
-      // Ignore if non-configurable.
-    }
+    if (prevTauri === undefined) delete globals.__TAURI__;
+    else globals.__TAURI__ = prevTauri;
+    if (navigatorDescriptor) Object.defineProperty(globalThis, "navigator", navigatorDescriptor);
+    else delete globals.navigator;
   }
+}
+
+test("host.js uses explicit maximize and unmaximize operations for a simulated macOS window", async () => {
+  const { host, windowCalls } = await createPlayerFixture();
+  const chrome = await host.call("openbitfun.windowChrome", {});
+  expect(chrome.ok).toBe(true);
+  expect(chrome.value).toMatchObject({ native: true, platform: "macos", overlayTrafficLights: true, isFullscreen: false });
+  await host.call("openbitfun.windowDrag", {});
+  await host.call("openbitfun.windowToggleMaximize", {});
+  await host.call("openbitfun.windowToggleMaximize", {});
+  expect(windowCalls).toEqual(["startDragging", "maximize", "unmaximize"]);
+});
+
+test("host.js shares one registration across concurrent subscriptions", async () => {
+  const { host, subscriptions } = await createPlayerFixture();
+  const event = "agentic://text-chunk";
+  const [first, second] = await Promise.all([
+    host.call("openbitfun.listen", { event }),
+    host.call("openbitfun.listen", { event }),
+  ]);
+  expect(first.ok).toBe(true);
+  expect(second.ok).toBe(true);
+  expect(subscriptions).toEqual([event]);
+});
+
+test("host.js disposes a listener cancelled during registration", async () => {
+  const { host, subscriptions, disposals, registeredListeners } = await createPlayerFixture();
+  const event = "agentic://tool-event";
+  const inflight = host.call("openbitfun.listen", { event });
+  await host.call("openbitfun.unlisten", { event });
+  await inflight;
+  expect(subscriptions).toEqual([event]);
+  expect(disposals).toEqual([event]);
+  expect(registeredListeners.get(event)).toHaveLength(0);
+});
+
+test("host.js flushes buffered text once before forwarding turn completion", async () => {
+  const { host, emit, forwarded } = await createPlayerFixture();
+  await host.call("openbitfun.listen", { event: "agentic://text-chunk" });
+  await host.call("openbitfun.listen", { event: "agentic://dialog-turn-completed" });
+  emit("agentic://text-chunk", { sessionId: "s1", turnId: "t1", roundId: "r1", text: "Hello " });
+  emit("agentic://text-chunk", { sessionId: "s1", turnId: "t1", roundId: "r1", text: "smooth " });
+  emit("agentic://text-chunk", { sessionId: "s1", turnId: "t1", roundId: "r1", text: "world!" });
+  expect(forwarded).toHaveLength(0);
+
+  emit("agentic://dialog-turn-completed", { sessionId: "s1", turnId: "t1" });
+  expect(forwarded).toHaveLength(2);
+  expect(forwarded[0]).toEqual({
+    event: "agentic://text-chunk",
+    payload: { sessionId: "s1", turnId: "t1", roundId: "r1", text: "Hello smooth world!" },
+  });
+  expect(forwarded[1]).toEqual({
+    event: "agentic://dialog-turn-completed",
+    payload: { sessionId: "s1", turnId: "t1" },
+  });
 });
 
 test("markdown TextView repaints from Dark to Light + 16px after unmounting Sessions via Settings", async () => {
@@ -625,14 +623,17 @@ test("markdown TextView repaints from Dark to Light + 16px after unmounting Sess
   expect(lightReplyStyle.fontSize).toBeGreaterThan(darkReplyStyle.fontSize ?? 0);
 });
 
-test("host.js dev-mode start_dialog_turn streams chunks and persists real Rust textItems", async () => {
+test("host.js development mode streams a turn and persists textItems in memory", async () => {
   const prevTauri = (globalThis as Record<string, unknown>).__TAURI__;
   delete (globalThis as Record<string, unknown>).__TAURI__;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const events: Array<{ event: string; payload: Record<string, unknown> }> = [];
+    let onHistoryChanged: ((id: unknown) => void) | undefined;
     const host = await createHost({
       hostEvent: (_name: string, data: { event: string; payload: Record<string, unknown> }) => {
         events.push(data);
+        if (data.event === "agentic://session-history-changed") onHistoryChanged?.(data.payload.sessionId);
       },
     });
     const created = await host.call("openbitfun.invoke", {
@@ -642,6 +643,13 @@ test("host.js dev-mode start_dialog_turn streams chunks and persists real Rust t
     expect(created.ok).toBe(true);
     const sessionId = created.value.sessionId as string;
 
+    const historyChanged = new Promise<void>((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(`No history change for ${sessionId}`)), 5_000);
+      onHistoryChanged = id => {
+        if (id !== sessionId) return;
+        resolve();
+      };
+    });
     const started = await host.call("openbitfun.invoke", {
       action: "start_dialog_turn",
       request: { sessionId, userInput: "Hello dev mode", agentType: "Standard" },
@@ -649,7 +657,7 @@ test("host.js dev-mode start_dialog_turn streams chunks and persists real Rust t
     expect(started.ok).toBe(true);
     expect(started.value).toMatchObject({ success: true });
 
-    await new Promise(resolve => setTimeout(resolve, 350));
+    await historyChanged;
     const names = events.map(e => e.event);
     expect(names).toContain("agentic://dialog-turn-started");
     expect(names).toContain("agentic://text-chunk");
@@ -669,12 +677,12 @@ test("host.js dev-mode start_dialog_turn streams chunks and persists real Rust t
       true,
     );
   } finally {
+    if (timer !== undefined) clearTimeout(timer);
     if (prevTauri !== undefined) (globalThis as Record<string, unknown>).__TAURI__ = prevTauri;
   }
 });
 
-test("upstream parity helpers: visualize directives, relative links, Skill aliases, permission context, and thinking keys", () => {
-  // 1. Visualize 1.0.109 Private-Use directives are stripped cleanly (complete and streaming partial).
+test("visualize directives are stripped from complete and streaming Markdown", () => {
   const raw =
     'Here is the chart:\n\uE200visualize\uE202{"path":"openbitfun://current-session/artifacts/visualizations/v2/latency-chart.html","title":"Latency"} \uE201\nDone.';
   const parsed = extractVisualizeDirectives(raw);
@@ -689,8 +697,9 @@ test("upstream parity helpers: visualize directives, relative links, Skill alias
   ]);
   const streaming = extractVisualizeDirectives('Partial \uE200visualize\uE202{"path":"openbit', { streaming: true });
   expect(streaming.text).toBe("Partial");
+});
 
-  // 2. Relative Markdown links resolve against POSIX and Windows workspace roots.
+test("Markdown links resolve against workspace roots and enforce session artifact boundaries", () => {
   expect(resolveWorkspaceMarkdownLink("./src/main.rs#L10-L20", "/repo")).toEqual({
     kind: "workspace",
     path: "/repo/src/main.rs",
@@ -748,16 +757,18 @@ test("upstream parity helpers: visualize directives, relative links, Skill alias
     kind: "workspace",
     path: "openbitfun://runtime/ws-1/plans/demo.plan.md",
   });
+});
 
-  // 3. Skill({ command }) is classified as "skill", never shell "exec".
+test("Skill targets accept command and skill aliases", () => {
   const skillByCommand = { name: "Skill", detail: "", input: { command: "visualize" } };
   const skillByAlias = { name: "Skill", detail: "", input: { skill: "pdf" } };
   expect(toolKindOf(skillByCommand)).toBe("skill");
   expect(toolTargetOf(skillByCommand)).toBe("visualize");
   expect(toolKindOf(skillByAlias)).toBe("skill");
   expect(toolTargetOf(skillByAlias)).toBe("pdf");
+});
 
-  // 4. Ask-mode permissions & command-context Always-allow metadata.
+test("ask mode describes permissions and shows command context for always-allow", () => {
   expect(PERMISSION_MODES.find(m => m.value === "ask")?.hint).toContain("read-only");
   expect(PERMISSION_ACTIONS).toContain("delete");
   expect(PERMISSION_ACTIONS).toContain("process.execute");
@@ -781,8 +792,9 @@ test("upstream parity helpers: visualize directives, relative links, Skill alias
   };
   expect(permissionRequestText(cmdPrompt).request).toBe("Wants to run");
   expect(permissionAlwaysContext(cmdPrompt)).toBe("/bin/zsh · /repo");
+});
 
-  // 5. Thinking item keys use index rather than embedding the full thinking text.
+test("thinking item keys use the item index", () => {
   const view = fakeTranscriptTurns([
     {
       turnId: "turn-k",

@@ -726,6 +726,13 @@ test('keeps Rust CI independent, restore-only on PRs, and target-focused', () =>
     'file-watch contracts must exercise FSEvents on macOS',
   );
   assert.equal(
+    commandByStep.get('Test readable web content extraction'),
+    'node scripts/ci/require-rust-tests.mjs --locked -p tool-runtime --no-default-features --features web-readable --lib web_readable::tests::',
+  );
+  const readable = rustJob.steps.find((step) => step.name === 'Test readable web content extraction');
+  assert.equal(readable.if, "runner.os == 'Linux'");
+  assert.equal(readable['continue-on-error'], undefined);
+  assert.equal(
     commandByStep.get('Run search tool tests'),
     'cargo test --locked -p tool-runtime --lib search::',
   );
@@ -908,6 +915,7 @@ test('gates fast checks and PR packaging behind one fail-closed build decision',
     ['node scripts/generate-desktop-native-dispatch.mjs --check', undefined],
     ['nsh check', 'src/nsh-ui'],
     ['nsh test .', 'src/nsh-ui'],
+    ['nsh test tests/e2e/native/copy-focus', undefined],
   ]);
   assert.ok(nshUiJob.steps.every((step) => step['continue-on-error'] === undefined && step.if === undefined),
     'the native desktop UI gate must stay blocking');

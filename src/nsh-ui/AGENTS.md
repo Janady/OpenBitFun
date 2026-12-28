@@ -667,7 +667,7 @@ export PATH="$HOME/.nsh/bin:$PATH"
 
 cd src/nsh-ui
 nsh check                                 # type check (generated .nsh/types)
-nsh test App.test.tsx                     # core headless regression suite (104 tests)
+nsh test App.test.tsx                     # core headless regression suite
 nsh test .                                # all headless suites (App.test.tsx + test/*.test.tsx)
 nsh test test/sessions-ux.test.tsx        # or a single scene suite under test/
 pnpm -w run nsh-ui:dev                     # dev server on http://127.0.0.1:8790
@@ -702,7 +702,7 @@ NSH desktop shell with the wire carried over `openbitfun.wire*` host calls.
   written down. `app.submit(field)` is what a Return on a field does, and it is how
   the composer's send-on-Return is covered.
 - Bridge changes (`host.js`, `src/bridge.ts`, the connections and shells): run
-  `test/native-host.test.tsx` and `test/real-tauri-contracts.test.tsx`, and run
+  `test/native-host.test.tsx` and `test/simulated-host-contracts.test.tsx`, and run
   the desktop window once to confirm it reaches the real host, not fixtures.
 - `nsh run` compiles the host module at startup and only rebuilds the app bundle
   after that: restart the dev server after editing `host.js`, or the window keeps
