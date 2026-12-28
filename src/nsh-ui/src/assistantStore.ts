@@ -63,9 +63,7 @@ export const assistantsLoading = signal(false);
 export const assistantsBusy = signal(false);
 export const assistantsError = signal("");
 export const assistantsNotice = signal("");
-export const confirmingAssistantAction = signal<{ id: string; kind: "reset" | "delete" } | null>(
-  null,
-);
+export const confirmingAssistantReset = signal<string | null>(null);
 
 export const activePersonaFile = signal<PersonaFileName>("IDENTITY.md");
 export const personaDraft = signal("");
@@ -281,7 +279,7 @@ export function syncAssistantsScope(force = false): void {
 }
 
 function clearAssistantConfirmations(): void {
-  confirmingAssistantAction.set(null);
+  confirmingAssistantReset.set(null);
   pendingPersonaReset.set(null);
 }
 
@@ -544,44 +542,35 @@ export async function setPrimaryAssistant(workspaceId: string): Promise<void> {
   }
 }
 
-export function requestAssistantConfirm(id: string, kind: "reset" | "delete"): void {
-  confirmingAssistantAction.set({ id, kind });
-}
-
-export function cancelAssistantConfirm(): void {
-  confirmingAssistantAction.set(null);
-}
-
-export async function executeAssistantConfirm(): Promise<void> {
-  const pending = confirmingAssistantAction();
+export async function executeAssistantAction(id: string, kind: "reset" | "delete"): Promise<void> {
+  if (assistantsBusy() || (kind === "reset" && confirmingAssistantReset() !== id)) return;
   const device = deviceContext();
-  if (!pending || assistantsBusy()) return;
   assistantsBusy.set(true);
   assistantsError.set("");
   assistantsNotice.set("");
   try {
-    if (pending.kind === "reset") {
+    if (kind === "reset") {
       await invokeCommand<Record<string, unknown>>("reset_assistant_workspace", {
-        workspaceId: pending.id,
+        workspaceId: id,
       });
-      discardPersonaDrafts(device, pending.id);
+      discardPersonaDrafts(device, id);
       if (device !== deviceContext()) return;
-      confirmingAssistantAction.set(null);
+      confirmingAssistantReset.set(null);
       await loadAssistants();
       syncWorkspaceSidebar();
       const current = selectedAssistant();
-      if (current && current.id === pending.id) {
+      if (current && current.id === id) {
         await loadPersonaFile(current, activePersonaFile());
       }
       if (device === deviceContext()) assistantsNotice.set(tr("assistants.store.workspaceReset"));
     } else {
+      confirmingAssistantReset.set(null);
       await invokeCommand<unknown>("delete_assistant_workspace", {
-        workspaceId: pending.id,
+        workspaceId: id,
       });
-      discardPersonaDrafts(device, pending.id);
-      forgetWorkspaceView(device, pending.id);
+      discardPersonaDrafts(device, id);
+      forgetWorkspaceView(device, id);
       if (device !== deviceContext()) return;
-      confirmingAssistantAction.set(null);
       await loadAssistants();
       await loadWorkspaces();
       if (device === deviceContext()) assistantsNotice.set(tr("assistants.store.deleted"));

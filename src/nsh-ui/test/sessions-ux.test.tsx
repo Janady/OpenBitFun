@@ -4268,12 +4268,20 @@ test("session actions menu matches sidebar session row height and composer mode/
   expect(app.layout("session-menu-copy-id-session-1")?.height).toBe(sessionRow?.height);
   expect(app.layout("session-menu-export-session-1")?.height).toBe(sessionRow?.height);
   expect(app.layout("session-menu-storage-session-1")?.height).toBe(sessionRow?.height);
-  expect(app.layout("session-delete-trigger")?.height).toBe(sessionRow?.height);
+  const deleteRow = app.layout("session-delete-trigger");
+  expect(deleteRow?.height).toBe(sessionRow?.height);
 
+  const menu = app.layout("role:menu");
+  expect(menu).not.toBeNull();
   await app.press("session-delete-trigger");
   await app.waitFor("session-delete-inline-confirm");
-  expect(app.texts().some(text => text.includes("NSH skeleton") && text.includes("Its history will be deleted"))).toBe(true);
-  expect(app.layout("session-delete-inline-confirm")?.height).toBe(sessionRow?.height);
+  expect(app.layout("role:menu")).toEqual(menu);
+  expect(app.texts("role:menu")[0]).not.toContain("Its history will be deleted");
+  expect(app.layout("session-delete-inline-confirm")).toEqual(deleteRow);
+  await app.press("session-delete-cancel");
+  await app.waitFor("session-delete-trigger");
+  expect(app.layout("role:menu")).toEqual(menu);
+  expect(backend.calls.some(call => call.action === "delete_persisted_session")).toBe(false);
 });
 
 test("workspace plus reopens the owner's blank session and preserves an unsent draft", async () => {

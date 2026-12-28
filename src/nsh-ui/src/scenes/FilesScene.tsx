@@ -54,7 +54,6 @@ import {
   activeFileEditorConfig,
   beginEditFile,
   cancelCloseTab,
-  cancelDelete,
   cancelEdit,
   cancelEditFile,
   cancelEncodingSave,
@@ -66,7 +65,6 @@ import {
   closeTab,
   commitEdit,
   confirmingCloseTab,
-  confirmingDelete,
   confirmingEncodingSave,
   dirChildren,
   dirnameOf,
@@ -108,7 +106,6 @@ import {
   reopenWithEncoding,
   removeSelected,
   requestCloseTab,
-  requestDelete,
   retryFileWatch,
   revealPath,
   downloadWorkspaceFile,
@@ -232,7 +229,6 @@ import {
   EmptyStateCard,
   focusRingStyle,
   IconButton,
-  InlineConfirmBar,
   InputBox,
   SegmentedTabs,
   SplitHandle,
@@ -914,8 +910,9 @@ function fileMenuItems(target: string | null = selectedPath()): DropdownMenuItem
       disabled: !hasSelection,
       accessibilityLabel: "Delete",
       onSelect: () => {
-        if (target) selectedPath.set(target);
-        void removeSelected(target ?? selectedPath() ?? undefined);
+        if (!target) return;
+        selectedPath.set(target);
+        void removeSelected(target);
       },
     },
   );
@@ -1856,19 +1853,6 @@ function FileTree(props: {
             message={watchFailureHint() || tr("files.watchFailed")}
             action={<Button label={tr("files.watchRetry")} accessibilityLabel="file-watch-retry"
               variant="secondary" size="xs" onPress={() => void retryFileWatch()} />} />
-        </If>
-
-        <If when={confirmingDelete()}>
-          {target => (
-            <InlineConfirmBar
-              message={tr("files.deleteConfirm", { name: basename(target()) })}
-              confirmLabel={tr("common.confirmDelete")}
-              cancelLabel={tr("common.cancel")}
-              danger={true}
-              onConfirm={() => void removeSelected()}
-              onCancel={cancelDelete}
-            />
-          )}
         </If>
       </View>
 

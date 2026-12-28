@@ -234,7 +234,6 @@ function botMenuItems(item: AgentCatalogItem): DropdownMenuItem[] {
       danger: true,
       separator: true,
       confirmDelete: true,
-      confirmMessage: tr("agents.deleteConfirmBody", { name: item.name }),
       confirmLabel: tr("agents.deleteBot"),
       confirmAccessibilityLabel: "agent-delete-confirm",
       cancelAccessibilityLabel: "agent-delete-cancel",

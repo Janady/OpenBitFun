@@ -459,7 +459,6 @@ function InstalledSkillRow(props: { skill: SkillRecord }) {
                       danger: true,
                       separator: true,
                       confirmDelete: true,
-                      confirmMessage: tr("skills.deleteConfirmBody", { name: props.skill.name }),
                       confirmLabel: tr("skills.deleteSkill"),
                       confirmAccessibilityLabel: "skill-delete-confirm",
                       cancelAccessibilityLabel: "skill-delete-cancel",

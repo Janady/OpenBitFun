@@ -345,7 +345,6 @@ function spaceMenuItems(space: SpaceMeta, running: boolean, onManage?: () => voi
       danger: true,
       disabled: spacesBusy() || systemAppBusy === space.id,
       confirmDelete: true,
-      confirmMessage: tr("spaces.deleteConfirmCard", { name: localizedSpace(space).name }),
       confirmLabel: tr("spaces.deleteSpace"),
       confirmAccessibilityLabel: `space-delete-confirm-${space.id}`,
       accessibilityLabel: `space-menu-delete-${space.id}`,

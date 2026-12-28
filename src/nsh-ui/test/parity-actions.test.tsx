@@ -60,17 +60,24 @@ test("a session row's ⋯ renames, archives, copies its ID, shows its folder and
     workspace_id: "workspace-1",
   });
 
-  // Delete asks in-place inside the menu ("Cancel | Confirm"); Cancel sends nothing and no modal opens.
+  // Only the delete row changes. Escape restores it without moving the menu or sending a request.
   await app.hover("id:sidebar-session-session-2 >> nth=0");
   await app.press("sidebar-session-actions-session-2");
   await app.waitFor("session-menu-delete-session-2");
+  const menu = app.layout("role:menu");
+  expect(menu).not.toBeNull();
   await app.keyboard.press("end");
   await app.keyboard.press("enter");
   await app.waitFor("session-delete-confirm");
   expect(app.shows("session-delete-modal")).toBe(false);
+  expect(app.layout("role:menu")).toEqual(menu);
+  expect(app.texts("role:menu")[0]).not.toContain("Terminal port");
+  expect(app.texts("session-delete-cancel")).toEqual(["Cancel"]);
+  expect(app.texts("session-delete-confirm")).toEqual(["Delete"]);
   await app.keyboard.press("escape");
   await app.waitFor("session-delete-confirm", { state: "gone" });
   await app.waitFor("session-menu-delete-session-2");
+  expect(app.layout("role:menu")).toEqual(menu);
   expect(callsOf(backend, "delete_persisted_session")).toHaveLength(0);
   await app.press("session-menu-delete-session-2");
   await app.waitFor("session-delete-confirm");
@@ -89,6 +96,34 @@ test("a session row's ⋯ renames, archives, copies its ID, shows its folder and
   await app.waitUntil(() => callsOf(backend, "archive_session").length === 1);
   expect(callsOf(backend, "archive_session")[0]?.request).toMatchObject({ session_id: "session-1" });
   await app.waitFor("text:Archived “NSH skeleton”");
+});
+
+test("the Chinese session context menu keeps its bounds and distinguishes deletion from removing a source", async () => {
+  const backend = createBackend({
+    configs: { app: { language: "zh-CN" } },
+    sessions: [
+      { sessionId: "local", sessionName: "一段很长的会话标题".repeat(12) },
+      { sessionId: "source", sessionName: "来源会话", customMetadata: { importedFrom: "codex", externalHistoryMode: "follow" } },
+    ],
+  });
+  const app = await open("../App.tsx", { ...DESKTOP, storage: { "openbitfun.nsh.locale.v1": "zh-CN" },
+    host: { handlers: backend.handlers } });
+  for (const [id, action] of [["local", "删除"], ["source", "从列表移除"]]) {
+    const row = `id:sidebar-session-${id} >> nth=0`;
+    await app.waitFor(row);
+    await app.rightClick(row);
+    await app.waitFor(`session-menu-delete-${id}`);
+    const menu = app.layout("role:menu");
+    await app.press(`session-menu-delete-${id}`);
+    await app.waitFor("session-delete-confirm");
+    expect(app.layout("role:menu")).toEqual(menu);
+    expect(app.texts("session-delete-cancel")).toEqual(["取消"]);
+    expect(app.texts("session-delete-confirm")).toEqual([action]);
+    await app.press("session-delete-cancel");
+    await app.keyboard.press("escape");
+    await app.waitFor("role:menu", { state: "gone" });
+  }
+  expect(callsOf(backend, "delete_persisted_session")).toHaveLength(0);
 });
 
 test("a failed sidebar archive leaves the row visible and shows only the host error", async () => {
@@ -116,7 +151,7 @@ test("the session header ⋯ copies the session ID", async () => {
   await app.waitUntil(() => app.clipboard() === "session-2");
 });
 
-test("a session of another device is archived and renamed there, and its folder is not offered here", async () => {
+test("a session of another device is archived, renamed and deleted there, and its folder is not offered here", async () => {
   const backend = createBackend();
   const host = fleetObpHost(backend, {
     fleet: ENTRY,
@@ -186,6 +221,15 @@ test("a session of another device is archived and renamed there, and its folder 
   expect(app.shows("text:Only for sessions on this device")).toBe(false);
   await app.hover("session-menu-storage-session-9");
   await app.waitFor("text:Only for sessions on this device");
+  await app.press("session-delete-trigger");
+  await app.waitFor("session-delete-confirm");
+  expect(host.fleetCalls.some(call => call.command === "delete_persisted_session")).toBe(false);
+  await app.press("session-delete-confirm");
+  await app.waitUntil(() => host.fleetCalls.some(call => call.command === "delete_persisted_session"));
+  expect(host.fleetCalls.find(call => call.command === "delete_persisted_session")).toMatchObject({
+    target: "dev-b",
+    args: { request: { session_id: "session-9", workspace_id: "workspace-9" } },
+  });
 });
 
 test("a workspace row's ⋯ keeps the old workspace menu: terminal, rename, path, assistant reset with a confirmation, close", async () => {
@@ -233,9 +277,12 @@ test("a workspace row's ⋯ keeps the old workspace menu: terminal, rename, path
 
   await app.hover("id:sidebar-workspace-row-assistant-1");
   await app.press("sidebar-workspace-actions-assistant-1");
+  const menu = app.layout("role:menu");
+  expect(menu).not.toBeNull();
   await app.press("workspace-menu-delete-assistant-assistant-1");
   await app.waitFor("assistant-action-confirm");
-  expect(app.texts().some(text => text.includes("Muse") && text.includes("managed files"))).toBe(true);
+  expect(app.layout("role:menu")).toEqual(menu);
+  expect(app.texts("role:menu")[0]).not.toContain("managed files");
   await app.keyboard.press("escape");
   await app.keyboard.press("escape");
   expect(callsOf(backend, "delete_assistant_workspace")).toHaveLength(0);

@@ -1522,28 +1522,11 @@ function dropPathState(path: string): void {
   }
 }
 
-/**
- * A delete waits for an in-scene confirmation rather than a native alert: the
- * dialog has to be answerable from whichever surface is driving the session, and
- * an in-scene bar is reachable by a remote controller too.
- */
-export const confirmingDelete = signal<string | null>(null);
-
-export function requestDelete(): void {
-  const target = selectedPath();
-  if (target) confirmingDelete.set(target);
-}
-
-export function cancelDelete(): void {
-  confirmingDelete.set(null);
-}
-
-export async function removeSelected(explicitTarget?: string): Promise<void> {
-  const target = explicitTarget ?? confirmingDelete();
+/** The explorer menu has already confirmed deletion of this path. */
+export async function removeSelected(target: string): Promise<void> {
   const workspaceId = activeWorkspaceId();
   if (!target || !workspaceId) return;
   const isDirectory = isKnownDirectory(target);
-  confirmingDelete.set(null);
   await runStep(async () => {
     if (isDirectory) {
       await deleteWorkspaceDirectory(workspaceId, target, true, toolFleetRoute());
@@ -2384,7 +2367,6 @@ onWorkspaceChanged(() => {
   editingContent.set(null);
   fileSaving.set(false);
   pendingEdit.set(null);
-  confirmingDelete.set(null);
   gitStatus.set(null);
   gitListOpen.set(false);
   setFileSearchQuery("");

@@ -23043,6 +23043,10 @@
         "type": "string"
       },
       {
+        "name": "active",
+        "type": "boolean | undefined"
+      },
+      {
         "name": "cancelAccessibilityLabel",
         "type": "string | undefined"
       },
@@ -23065,6 +23069,10 @@
       {
         "name": "compact",
         "type": "boolean | undefined"
+      },
+      {
+        "name": "minHeight",
+        "type": "number | undefined"
       }
     ],
     "states": [
