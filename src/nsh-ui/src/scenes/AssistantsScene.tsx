@@ -27,6 +27,8 @@ import {
   beginAssistantNameEdit,
   cancelAssistantConfirm,
   cancelAssistantNameEdit,
+  cancelAssistantSetup,
+  cancelPersonaReset,
   chatWithAssistant,
   chooseAvatarEmoji,
   chooseAvatarPreset,
@@ -60,6 +62,7 @@ import {
   personaSaving,
   primaryAssistantId,
   requestAssistantConfirm,
+  requestPersonaReset,
   resetSelectedPersonaFiles,
   savePersonaFile,
   selectPersonaFile,
@@ -259,7 +262,7 @@ function buildAssistantMenuItems(assistant: AssistantWorkspaceView): DropdownMen
       accessibilityLabel: "persona-reset-files",
       onSelect: () => {
         studioTab.set("persona");
-        confirmingPersonaReset.set(true);
+        requestPersonaReset(assistant);
       },
     },
     {
@@ -1332,9 +1335,7 @@ function PersonaStudioPane(props: { artwork: ArtworkFlight }) {
                           <InlineConfirmBar
                             message={tr("assistants.resetFilesConfirmMessage")}
                             confirmLabel={tr("assistants.confirmResetFiles")}
-                            onCancel={() => {
-                              confirmingPersonaReset.set(false);
-                            }}
+                            onCancel={cancelPersonaReset}
                             onConfirm={() => {
                               void resetSelectedPersonaFiles();
                             }}
@@ -1640,8 +1641,7 @@ export function AssistantsScene(props: { embedded?: boolean; artwork: ArtworkFli
   personaPreview.set(false);
   const enterRow = createGroupEntrance();
   let lastDevice: string | undefined;
-  let mounted = true;
-  cleanup(() => { mounted = false; });
+  cleanup(cancelAssistantSetup);
   effect(() => {
     // A new device context (the Library's scope chip) reads that device's assistants.
     const device = deviceContext();
@@ -1650,14 +1650,11 @@ export function AssistantsScene(props: { embedded?: boolean; artwork: ArtworkFli
     lastDevice = device;
     untracked(() => {
       if (request) assistantSetupRequest.set(null);
+      if (refresh || request?.deviceId === device) props.artwork.cancel();
       if (request?.deviceId === device) {
         studioMenuOpen.set(false);
         assistantSearch.set("");
-        void loadAssistants(request.id).then(() => {
-          if (mounted && deviceContext() === device && selectedAssistantId() === request.id) {
-            openAssistantConfig(request.id);
-          }
-        });
+        void loadAssistants(request.id);
       } else if (refresh) {
         studioMenuOpen.set(false);
         syncAssistantsScope(true);
