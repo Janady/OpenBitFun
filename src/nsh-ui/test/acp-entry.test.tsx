@@ -119,7 +119,6 @@ test("grouped AgentPicker selects an external ACP agent lazily and switches mode
   const app = await open(APP, { ...DESKTOP, host: { handlers } });
   await openSession(app, "New session");
   await app.waitFor("label:agent-picker");
-  await app.wait(250);
 
   // Open AgentPicker: top level shows only the main modes plus the External agents submenu trigger.
   await app.press("agent-picker");
@@ -141,6 +140,7 @@ test("grouped AgentPicker selects an external ACP agent lazily and switches mode
   await app.waitFor("text:Managed by Claude Code");
   expect(backend.calls.some(call => call.action === "create_acp_flow_session")).toBe(false);
   expect(backend.calls.some(call => call.action === "start_acp_dialog_turn")).toBe(false);
+  await app.waitUntil(() => optionsCalls.length > 0);
   expect(optionsCalls.every(req => req.observeOnly === true)).toBe(true);
 
   // Open model capsule: renders ACP options popover instead of OpenBitFun native models.
@@ -155,14 +155,15 @@ test("grouped AgentPicker selects an external ACP agent lazily and switches mode
 
   // Switch ACP model and dynamic config option.
   await app.press("acp-model-option-claude-opus-4-1");
-  await app.wait(100);
+  await app.waitUntil(() => modelSetCalls.length > 0);
   expect(modelSetCalls).toHaveLength(1);
   expect(modelSetCalls[0]?.modelId).toBe("claude-opus-4-1");
 
   await app.press("acp-config-mode-plan");
-  await app.wait(100);
+  await app.waitUntil(() => configSetCalls.length > 0);
   expect(configSetCalls).toHaveLength(1);
   expect(configSetCalls[0]?.configId).toBe("mode");
+  expect(configSetCalls[0]?.value).toMatchObject({ value: "plan" });
 });
 
 test("historical ACP session shows sidebar badge, degraded resume banner, and ACP slash commands without spawning", async () => {
@@ -230,7 +231,6 @@ test("clicking a needs_setup external ACP agent navigates to Settings -> ACP", a
   const app = await open(APP, { ...DESKTOP, host: { handlers: backend.handlers } });
   await openSession(app, "New session");
   await app.waitFor("label:agent-picker");
-  await app.wait(250);
 
   await app.press("agent-picker");
   await app.waitFor("label:agent-submenu-external");

@@ -3557,6 +3557,12 @@ mod dual_backend_behavior_tests {
         }
     }
 
+    impl CliAgentRuntimeClient {
+        pub(crate) fn embedded_fixture(workspace: &Path) -> Self {
+            Fixture::new(workspace, "workspace-1").embedded_client()
+        }
+    }
+
     #[test]
     fn embedded_client_preserves_managed_workspace_binding() {
         let root = tempfile::tempdir().expect("workspace root");
