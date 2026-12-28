@@ -121,7 +121,7 @@ import {
   reattachMiniAppChat,
 } from "../miniAppChatBridge";
 import { transcriptPlanArtifact } from "../planToolArtifact";
-import { TurnJumpRail, type TurnJumpPreviewData } from "../ui/TurnJumpRail";
+import { TURN_JUMP_RAIL_EXTENT, TurnJumpRail, type TurnJumpPreviewData } from "../ui/TurnJumpRail";
 import { PlanArtifactCard, type PlanArtifactOwner } from "../ui/PlanArtifactCard";
 import {
   createTranscriptScrollController,
@@ -1127,6 +1127,7 @@ const permissionModePlacement = signal<Placement>("top");
 const contextUsagePlacement = signal<Placement>("top");
 
 const sessionsPaneWidth = signal(0);
+const SPLIT_DIVIDER_PROXIMITY = space.lg + space.hair;
 const sessionOverlayWidth = signal(0);
 const sessionsInteractiveWidth = computed(() => Math.max(0, sessionsPaneWidth() - sessionOverlayWidth()));
 const sessionsCompact = computed(() => sessionsPaneWidth() > 0 && sessionsInteractiveWidth() < 600);
@@ -16235,7 +16236,12 @@ function SessionPane(props: {
   });
 
   const padX = () => projection.padX(compact);
-  const column = createSessionColumn(padX);
+  const column = createSessionColumn(padX, () => {
+    if (compact) return 0;
+    if (projection.railTurnRows().length >= 2) return TURN_JUMP_RAIL_EXTENT;
+    // The swap targets extend into both panes. Other panel grips use less space.
+    return splitPaneOpen() ? SPLIT_DIVIDER_PROXIMITY : space.sm;
+  });
   const travel = createPaneTravel(column.width, () => {
     const inset = props.controlInsets?.();
     return { left: Number(inset?.paddingLeft ?? 0), right: Number(inset?.paddingRight ?? 0) };
@@ -16528,8 +16534,8 @@ function SessionWorkspace(props: SessionsSceneProps) {
               onPress={() => focusPane(0)}
               style={{
                 position: "absolute",
-                left: -18,
-                width: 18,
+                left: -SPLIT_DIVIDER_PROXIMITY,
+                width: SPLIT_DIVIDER_PROXIMITY,
                 height: 120,
                 backgroundColor: "transparent",
                 zIndex: 1,
@@ -16542,8 +16548,8 @@ function SessionWorkspace(props: SessionsSceneProps) {
               onPress={() => focusPane(1)}
               style={{
                 position: "absolute",
-                right: -18,
-                width: 18,
+                right: -SPLIT_DIVIDER_PROXIMITY,
+                width: SPLIT_DIVIDER_PROXIMITY,
                 height: 120,
                 backgroundColor: "transparent",
                 zIndex: 1,
