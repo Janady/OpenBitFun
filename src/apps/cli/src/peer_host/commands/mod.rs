@@ -1,6 +1,6 @@
 //! Product HostInvoke command handlers for CLI Peer Host.
 
-mod acp;
+pub(super) mod acp;
 mod agents;
 mod bots;
 mod btw;

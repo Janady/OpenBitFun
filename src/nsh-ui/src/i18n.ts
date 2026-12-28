@@ -734,6 +734,12 @@ function localizeAcpError(locale: AppLocale, rawText: string): string | null {
     /ACP|thread_active_writer|already has an active writer|Cannot change this thread's model provider|Codex session is in use by another/i.test(rawText);
   if (!isAcpText) return null;
   const unwrapped = unwrapAcpProtocolText(rawText);
+  if (/\bfleet_acp_workspace_unsupported(?:\s*:|$)/.test(unwrapped)) {
+    return trForLocale(locale, "error.fleetAcpWorkspaceUnsupported");
+  }
+  if (/\bfleet_acp_workspace_stdio_unavailable(?:\s*:|$)/.test(unwrapped)) {
+    return trForLocale(locale, "error.fleetAcpWorkspaceStdioUnavailable");
+  }
   if (/The ACP conversation changed|The active ACP agent (?:has )?changed|An ACP handoff requires an external agent/i.test(unwrapped)) {
     return trForLocale(locale, "sessions.handoffStale");
   }

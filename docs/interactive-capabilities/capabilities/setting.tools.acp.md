@@ -26,10 +26,10 @@ Connect external agents over ACP, manage their adapters and permissions, and sel
 
 ## 完整功能清单 / Everything included
 
-- **智能体可直接控制 / Direct Agent control** · 启用 OpenCode、DeepSeek Harness、Antigravity CLI、Pi、Claude Code 或 Codex 预设
-  - Enable an OpenCode, DeepSeek Harness, Antigravity CLI, Pi, Claude Code, or Codex preset
-  - 说明：OpenCode 和 Antigravity CLI 原生支持 ACP，DeepSeek Harness 使用 OpenBitFun 随附的 ACP 配置。Pi 通过 `pi-acp` 接入，Claude Code 和 Codex 使用各自的 ACP 适配器。
-  - Why & how: OpenCode and Antigravity CLI speak ACP natively. DeepSeek Harness uses the bundled ACP profile. Pi connects through `pi-acp`, and Claude Code and Codex use their own ACP adapters.
+- **智能体可直接控制 / Direct Agent control** · 启用 OpenCode、DeepSeek Harness、Antigravity CLI、Grok Build、Pi、Claude Code 或 Codex 预设
+  - Enable an OpenCode, DeepSeek Harness, Antigravity CLI, Grok Build, Pi, Claude Code, or Codex preset
+  - 说明：OpenCode、Antigravity CLI 和 Grok Build 原生支持 ACP，DeepSeek Harness 使用 OpenBitFun 随附的 ACP 配置。Pi 通过 `pi-acp` 接入，Claude Code 和 Codex 使用各自的 ACP 适配器。
+  - Why & how: OpenCode, Antigravity CLI, and Grok Build speak ACP natively. DeepSeek Harness uses the bundled ACP profile. Pi connects through `pi-acp`, and Claude Code and Codex use their own ACP adapters.
 - **智能体可直接控制 / Direct Agent control** · 一键探测 CLI 可执行路径、版本号、适配器状态与连接就绪度
   - Probe CLI binary paths, versions, adapter cache status, and connection readiness
   - 说明：不确定为什么某个外部智能体置灰不可选？点一下探测即可逐项看清是缺 CLI、缺 Node/`npx` 适配器，还是尚未在对应终端完成账号登录。

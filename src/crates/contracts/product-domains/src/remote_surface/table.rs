@@ -336,9 +336,11 @@ pub(super) const OPERATIONS: &[OperationDefinition] = &[
     // runtime host's fleet layer answers these for the owner and account-device
     // scopes (desktop backend commands; the CLI host answers them in its OBP
     // backend, never over the relay HostInvoke bridge).
+    // Private Link verb between account devices. Never a frontend fleet entry.
+    host_invoke_only("fleet_acp",                                    Agnostic,    OperatorOnly,     REFUSED),
+    host_invoke_only("fleet_apply_update",                           Agnostic,    OperatorOnly,     REFUSED),
     // The Inbox (`fleet_attention`): an index projection of the serving
     // runtime host, with its read state.
-    host_invoke_only("fleet_apply_update",                           Agnostic,    OperatorOnly,     REFUSED),
     op("fleet_attention",                                            Agnostic,    FleetEntry,       FLEET_LAYER_ONLY),
     op("fleet_attention_mark_read",                                  Agnostic,    FleetEntry,       FLEET_LAYER_ONLY),
     // Account replica owner verb (`account_replica_v1`, `fleet::replica`):

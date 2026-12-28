@@ -71,21 +71,6 @@ use tool_runtime::pipeline::{
     tool_call_concurrency_safe_for_batch, ToolCancellationTokenStore, ToolExecutionErrorClass,
 };
 
-fn resolve_contextual_tool(
-    tool: Arc<dyn crate::agentic::tools::framework::Tool>,
-    context: &ToolUseContext,
-) -> Option<Arc<dyn crate::agentic::tools::framework::Tool>> {
-    #[cfg(feature = "external-sources")]
-    {
-        return crate::external_tools::resolve_external_tool_for_context(tool, context);
-    }
-    #[cfg(not(feature = "external-sources"))]
-    {
-        let _ = context;
-        Some(tool)
-    }
-}
-
 fn persisted_effective_tool_name(
     wire_tool_name: &str,
     effective_tool_name: &str,
@@ -790,9 +775,15 @@ fn native_hook_session_facts<'a>(
     }
 }
 
+/// A host-provided guard can further constrain an isolated set of built-ins.
+/// Check the effective arguments again at dispatch after approval edits.
+type BuiltinGuard =
+    fn(&str, &serde_json::Value, &ToolUseContext) -> OpenBitFunResult<Vec<PermissionIntent>>;
+
 /// Tool pipeline
 #[derive(Clone)]
 pub struct ToolPipeline {
+    builtin_guard: Option<BuiltinGuard>,
     tool_registry: Arc<TokioRwLock<ToolRegistry>>,
     state_manager: Arc<ToolStateManager>,
     cancellation_tokens: ToolCancellationTokenStore,
@@ -1049,7 +1040,7 @@ impl PtcToolCallHandler for PtcPipelineToolCallHandler {
                 registry.get_tool(&request.tool_name)
             };
             if let Some(tool) = tool {
-                if let Some(selected) = resolve_contextual_tool(tool, &context) {
+                if let Some(selected) = self.pipeline.resolve_contextual_tool(tool, &context) {
                     if openbitfun_agent_tools::ContextualToolManifestItem::is_available_in_context(
                         selected.as_ref(),
                         &context,
@@ -1306,12 +1297,32 @@ impl ToolBatchOperations for ToolPipeline {
 }
 
 impl ToolPipeline {
+    fn resolve_contextual_tool(
+        &self,
+        tool: Arc<dyn crate::agentic::tools::framework::Tool>,
+        context: &ToolUseContext,
+    ) -> Option<Arc<dyn crate::agentic::tools::framework::Tool>> {
+        if self.builtin_guard.is_some() {
+            return Some(tool);
+        }
+        #[cfg(feature = "external-sources")]
+        {
+            return crate::external_tools::resolve_external_tool_for_context(tool, context);
+        }
+        #[cfg(not(feature = "external-sources"))]
+        {
+            let _ = context;
+            Some(tool)
+        }
+    }
+
     pub fn new(
         tool_registry: Arc<TokioRwLock<ToolRegistry>>,
         state_manager: Arc<ToolStateManager>,
         computer_use_host: Option<ComputerUseHostRef>,
     ) -> Self {
         Self {
+            builtin_guard: None,
             tool_registry,
             state_manager,
             cancellation_tokens: ToolCancellationTokenStore::new(),
@@ -1343,6 +1354,20 @@ impl ToolPipeline {
         self
     }
 
+    /// Keep the host's permission mailbox, task state, hooks and cancellation.
+    /// This registry is never published to dynamic tool registration or routing.
+    pub(in crate::agentic) fn with_restricted_builtins(
+        &self,
+        registry: Arc<TokioRwLock<ToolRegistry>>,
+        guard: BuiltinGuard,
+    ) -> Self {
+        Self {
+            tool_registry: registry,
+            builtin_guard: Some(guard),
+            ..self.clone()
+        }
+    }
+
     pub(crate) fn tool_registry(&self) -> Arc<TokioRwLock<ToolRegistry>> {
         self.tool_registry.clone()
     }
@@ -1372,6 +1397,9 @@ impl ToolPipeline {
                     .map(|_| "Confirm the interrupted tool call before dispatch".to_owned())
             });
         let mut intents = intents;
+        if let Some(guard) = self.builtin_guard {
+            intents.extend(guard(&tool_name, task.effective_arguments(), &context)?);
+        }
         if intents.is_empty() {
             if fresh_approval_reason.is_none() {
                 return Ok(PermissionPlanDraft::Allowed);
@@ -1841,7 +1869,7 @@ impl ToolPipeline {
             let registry = self.tool_registry.read().await;
             registry
                 .get_tool(task.effective_tool_name())
-                .and_then(|tool| resolve_contextual_tool(tool, &tool_context))
+                .and_then(|tool| self.resolve_contextual_tool(tool, &tool_context))
         }?;
         let validation = tool
             .validate_input_rewrite_invariants(
@@ -2001,7 +2029,7 @@ impl ToolPipeline {
                 let tool_context = self.build_tool_use_context(&task, CancellationToken::new());
                 let tool = registry
                     .get_tool(task.effective_tool_name())
-                    .and_then(|tool| resolve_contextual_tool(tool, &tool_context));
+                    .and_then(|tool| self.resolve_contextual_tool(tool, &tool_context));
                 let tool_is_concurrency_safe = tool
                     .as_ref()
                     .map(|tool| tool.is_concurrency_safe(Some(task.effective_arguments())))
@@ -2161,7 +2189,7 @@ impl ToolPipeline {
             get_tool_spec_tool_name,
         };
         let fingerprint = async {
-            let selected = resolve_contextual_tool(tool.clone()?, context)?;
+            let selected = self.resolve_contextual_tool(tool.clone()?, context)?;
             if !openbitfun_agent_tools::ContextualToolManifestItem::is_available_in_context(
                 selected.as_ref(),
                 context,
@@ -3449,6 +3477,9 @@ impl ToolPipeline {
         }
 
         let tool_context = self.build_tool_use_context(task, cancellation_token);
+        if let Some(guard) = self.builtin_guard {
+            guard(tool.name(), task.effective_arguments(), &tool_context)?;
+        }
 
         let execution_future = async {
             if let Some(call) = &task.options.native_call {
@@ -3484,7 +3515,7 @@ impl ToolPipeline {
             tool.call(task.effective_arguments(), &tool_context).await
         };
 
-        let execution_owner = resolve_contextual_tool(Arc::clone(&tool), &tool_context);
+        let execution_owner = self.resolve_contextual_tool(Arc::clone(&tool), &tool_context);
         let dynamic_tool_info = execution_owner
             .as_ref()
             .and_then(|selected| selected.dynamic_tool_info());

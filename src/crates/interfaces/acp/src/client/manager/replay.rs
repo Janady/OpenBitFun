@@ -83,7 +83,12 @@ pub(super) async fn load(
                         .params
                         .pointer("/update/sessionUpdate")
                         .and_then(|v| v.as_str()),
-                    Some("available_commands_update" | "config_option_update" | "usage_update")
+                    Some(
+                        "available_commands_update"
+                            | "config_option_update"
+                            | "current_mode_update"
+                            | "usage_update"
+                    )
                 ) {
                     continue;
                 }
@@ -95,6 +100,7 @@ pub(super) async fn load(
                 let text = text.as_deref().map(|input| {
                     input
                         .strip_prefix(super::delegation::GUIDANCE)
+                        .or_else(|| input.strip_prefix(super::fleet::GUIDANCE))
                         .unwrap_or(input)
                 });
                 history.user_chunk(session_id, &client.client_id, id, text);
@@ -157,6 +163,7 @@ impl History {
         if matches!(
             event,
             AcpClientStreamEvent::ConfigOptionsUpdated(_)
+                | AcpClientStreamEvent::CurrentModeUpdated(_)
                 | AcpClientStreamEvent::AvailableCommandsUpdated(_)
                 | AcpClientStreamEvent::ContextUsageUpdated(_)
         ) {

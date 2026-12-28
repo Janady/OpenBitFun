@@ -5,6 +5,18 @@ import { createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSessi
 const DESKTOP = { width: 1280, height: 820, platform: "macos" as const };
 const APP = "../App.tsx";
 
+const LEGACY_WORKSPACE_UNSUPPORTED = "fleet_acp_workspace_unsupported: This agent cannot use the current project because it does not support HTTP MCP.";
+const WORKSPACE_STDIO_UNAVAILABLE = "fleet_acp_workspace_stdio_unavailable: This device cannot start the workspace stdio bridge. Update OpenBitFun on the agent device.";
+
+const FLEET_ACP = {
+  id: "acp:fleet:worker/claude-code",
+  name: "Claude Code · Studio",
+  clientId: "fleet:worker/claude-code",
+  runtimeKind: "acp",
+  availability: "ready",
+  statusHint: "fleet_acp",
+};
+
 const ACP_MODES = [
   { id: "Standard", name: "Standard", description: "Balanced built-in mode" },
   { id: "Ultimate", name: "Ultimate", description: "Deep multi-step execution" },
@@ -164,6 +176,166 @@ test("grouped AgentPicker selects an external ACP agent lazily and switches mode
   expect(configSetCalls).toHaveLength(1);
   expect(configSetCalls[0]?.configId).toBe("mode");
   expect(configSetCalls[0]?.value).toMatchObject({ value: "plan" });
+});
+
+function fleetAcpHost(backend: Backend, sessions: Record<string, unknown>[]) {
+  return fleetObpHost(backend, {
+    fleet: { protocol: 1, cursorState: {}, deviceId: "entry" },
+    navigator: { revision: 1, full: true, removedDeviceIds: [], devices: [
+      fleetDeviceRow("entry", "Controller", [], { isClientDevice: true }),
+      fleetDeviceRow("owner", "Developer host", [{
+        workspaceId: "workspace-1", name: "Project", rootPath: "/home/dev/project", sessions,
+      }]),
+      fleetDeviceRow("worker", "Studio", []),
+    ] },
+  });
+}
+
+test("ACP settings surface the required CLI version without changing preset add or legacy installs", async () => {
+  const backend = createBackend({
+    acpClients: [
+      { id: "custom", name: "Custom", status: "failed", enabled: true },
+      { id: "missing", name: "Missing", enabled: true },
+      { id: "legacy", name: "Older host", enabled: true },
+    ],
+    acpProbes: [
+      { id: "pi", presetName: "Pi", tool: { name: "pi", installed: true, version: "0.80.10" },
+        updateRequired: "0.81.0", runnable: false, cliInstallable: true },
+      { id: "custom", tool: { name: "custom-cli", installed: true }, updateRequired: "3.1", runnable: false },
+      { id: "missing", tool: { name: "required-cli", installed: false }, cliInstallable: true, runnable: false },
+      { id: "legacy", tool: { name: "pi", installed: true, version: "0.80.10" }, cliInstallable: true, runnable: true },
+    ],
+  });
+  const app = await open(APP, { ...DESKTOP, host: { handlers: backend.handlers } });
+  await app.press("Settings");
+  await app.press("nav-settings-page-external-agents");
+  await app.waitFor("text:Requires custom-cli 3.1 or later");
+  await app.waitFor("text:Requires pi 0.81.0 or later");
+  expect(app.enabled("id:acp-add-preset-pi")).toBe(true);
+  expect(app.shows("id:acp-install-pi")).toBe(false);
+  expect(app.shows("id:acp-install-custom")).toBe(false);
+  expect(app.shows("id:acp-install-legacy")).toBe(false);
+  expect(app.shows("id:acp-install-missing >> text:Install CLI")).toBe(true);
+});
+
+test("updating an installed ACP CLI runs and rechecks on the selected device", async () => {
+  const backend = createBackend({ acpClients: [{ id: "pi", name: "Pi", status: "failed", enabled: true }] });
+  Object.assign(backend.handlers, wrapInvoke(backend, {
+    probe_acp_client_requirements: req => [{
+      id: "pi", tool: { name: "pi", installed: true }, cliInstallable: true,
+      ...(req.forceRefresh && backend.acpInstalls.length ? { runnable: true } : { updateRequired: "0.81.0", runnable: false }),
+    }],
+  }));
+  const host = fleetAcpHost(backend, []);
+  const app = await open("./fixtures/settingsApp.tsx", { ...DESKTOP, host: { handlers: host.handlers } });
+  await app.press("settings-scope-chip");
+  await app.press("settings-scope-device-worker");
+  await app.press("nav-settings-page-external-agents");
+  await app.waitFor("text:Requires pi 0.81.0 or later");
+  await app.waitFor("id:acp-install-pi >> text:Update");
+  await app.press("id:acp-install-pi");
+  await app.waitFor("id:acp-install-pi", { state: "gone" });
+  expect(backend.acpInstalls).toEqual(["pi"]);
+  expect(host.fleetCalls.find(call => call.command === "install_acp_client_cli")).toMatchObject({
+    target: "worker", args: { request: { clientId: "pi" } },
+  });
+  expect(host.fleetCalls.some(call => call.command === "probe_acp_client_requirements"
+    && call.target === "worker" && (call.args.request as { forceRefresh?: boolean }).forceRefresh)).toBe(true);
+  expect(app.shows("text:Requires pi 0.81.0 or later")).toBe(false);
+});
+
+test("the owner refreshes its ACP choices and receives the full peer identity for binding and model settings", async () => {
+  const agentModes: Record<string, unknown>[] = [...ACP_MODES];
+  const backend = createBackend({
+    agentModes,
+    sessions: [{ sessionId: "blank", workspaceId: "workspace-1", sessionName: "New session",
+      agentType: "Standard", messageCount: 0, lastActiveAt: Date.now() }],
+  });
+  const options = { currentModelId: "basic", availableModels: [{ id: "pro", name: "Pro" }], configOptions: [] };
+  Object.assign(backend.handlers, wrapInvoke(backend, {
+    get_acp_session_options: () => options,
+    set_acp_session_model: () => ({ ...options, currentModelId: "pro" }),
+  }));
+  const host = fleetAcpHost(backend, [
+    { ...fleetSessionRow("owner", "workspace-1", "blank", "New session"), messageCount: 0 },
+  ]);
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, platform: "web", host: { handlers: host.handlers } });
+  await app.press("id:sidebar-session-blank");
+  await app.waitUntil(() => host.fleetCalls.some(call => call.command === "get_session_mode_catalog"
+    && (call.args.request as { sessionId?: string }).sessionId === "blank"));
+  agentModes.push(FLEET_ACP);
+  await app.press("agent-picker");
+  await app.hover("label:agent-submenu-external");
+  await app.waitFor("label:agent-option-" + FLEET_ACP.id + " >> text:" + FLEET_ACP.name);
+  expect(app.shows("label:agent-option-acp:claude-code")).toBe(true);
+  const hint = "text:The session host checks permissions and runs project tools. The agent’s built-in tools run on the remote device.";
+  expect(app.shows(hint)).toBe(true);
+  await app.press("label:agent-option-" + FLEET_ACP.id);
+  await app.waitFor("label:agent-picker >> text:" + FLEET_ACP.name);
+  expect(backend.sessionModeWrites).toEqual([{ sessionId: "blank", workspaceId: "workspace-1", modeId: FLEET_ACP.id }]);
+  await app.press("bot-capsule-trigger");
+  await app.waitFor("label:acp-model-option-pro");
+  expect(app.shows("id:acp-options-popover >> " + hint)).toBe(true);
+  await app.press("acp-model-option-pro");
+  await app.waitUntil(() => host.fleetCalls.some(call => call.command === "set_acp_session_model"));
+  const calls = host.fleetCalls.filter(call => call.command === "get_acp_session_options" || call.command === "set_acp_session_model");
+  expect(calls.some(call => call.command === "get_acp_session_options")).toBe(true);
+  for (const call of calls) {
+    expect(call).toMatchObject({ target: "owner", args: {
+      request: { sessionId: "blank", workspaceId: "workspace-1", clientId: FLEET_ACP.clientId,
+        ...(call.command === "get_acp_session_options" ? { observeOnly: true } : { modelId: "pro" }) },
+    } });
+  }
+  expect(host.fleetCalls.find(call => call.command === "update_session_mode")?.target).toBe("owner");
+  expect(host.pageHostCalls).toHaveLength(0);
+});
+
+test("a missing workspace stdio bridge tells the user which device needs an update without rebinding the ACP", async () => {
+  const backend = createBackend({
+    agentModes: [...ACP_MODES, FLEET_ACP],
+    sessions: [{ sessionId: "peer", workspaceId: "workspace-1", sessionName: "Peer agent",
+      agentType: FLEET_ACP.id, messageCount: 0, lastActiveAt: Date.now() }],
+  });
+  const invoke = backend.handlers["openbitfun.invoke"]!;
+  backend.handlers["openbitfun.invoke"] = args => {
+    const { action, request } = args as { action: string; request?: { observeOnly?: boolean } };
+    if (action !== "get_acp_session_options") return invoke(args);
+    if (request?.observeOnly === false) {
+      return { ok: false, error: "Service error: " + WORKSPACE_STDIO_UNAVAILABLE };
+    }
+    return { ok: true, value: { agentDisconnected: true, availableModels: [], configOptions: [] } };
+  };
+  const host = fleetAcpHost(backend, [
+    { ...fleetSessionRow("owner", "workspace-1", "peer", "Peer agent"), agentType: FLEET_ACP.id, messageCount: 0 },
+  ]);
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, platform: "web", host: { handlers: host.handlers } });
+  await app.press("id:sidebar-session-peer");
+  await app.waitFor("label:agent-picker >> text:" + FLEET_ACP.name);
+  await app.press("bot-capsule-trigger");
+  await app.press("acp-options-connect");
+  await app.waitFor("text:The workspace stdio bridge couldn’t start. Update OpenBitFun on the device running the agent.");
+  expect(app.shows("id:acp-options-popover")).toBe(true);
+  expect(app.shows("label:agent-picker >> text:" + FLEET_ACP.name)).toBe(true);
+  expect(backend.sessionModeWrites).toHaveLength(0);
+});
+
+test("fleet ACP workspace errors distinguish older hosts from a missing stdio bridge inside protocol wrappers", () => {
+  const previous = currentLocale();
+  try {
+    currentLocale.set("en-US");
+    expect(localizeHostError(LEGACY_WORKSPACE_UNSUPPORTED)).toBe("This agent can’t access the current project with this version of OpenBitFun. Update OpenBitFun or choose another agent.");
+    currentLocale.set("zh-CN");
+    expect(localizeHostError(LEGACY_WORKSPACE_UNSUPPORTED)).toBe("当前版本的 OpenBitFun 无法让该智能体访问此项目。请更新 OpenBitFun 或选择其他智能体。");
+    expect(localizeHostError(WORKSPACE_STDIO_UNAVAILABLE)).toBe("工作区 stdio 桥接服务无法启动。请在运行智能体的设备上更新 OpenBitFun。");
+    currentLocale.set("zh-TW");
+    const wrapped = (details: string) => new Error("Service error: ACP protocol error: Internal error: " + JSON.stringify({ details }));
+    expect(localizeHostError(wrapped(LEGACY_WORKSPACE_UNSUPPORTED))).toBe("目前的 OpenBitFun 版本無法讓此智能體存取專案。請更新 OpenBitFun 或選擇其他智能體。");
+    expect(localizeHostError(wrapped(WORKSPACE_STDIO_UNAVAILABLE))).toBe("無法啟動工作區的 stdio 橋接服務。請在執行智能體的裝置上更新 OpenBitFun。");
+    expect(localizeHostError("fleet_acp_workspace_unsupported_extra: test")).toBe("fleet_acp_workspace_unsupported_extra: test");
+    expect(localizeHostError("fleet_acp_workspace_stdio_unavailable_extra: test")).toBe("fleet_acp_workspace_stdio_unavailable_extra: test");
+  } finally {
+    currentLocale.set(previous);
+  }
 });
 
 test("historical ACP session shows sidebar badge, degraded resume banner, and ACP slash commands without spawning", async () => {
@@ -430,11 +602,12 @@ test("compact agent picker drills down into external agents submenu and backs ou
 function handoffHost(supported = true) {
   const seen: Record<string, unknown>[] = [];
   const submitted: Record<string, unknown>[] = [];
+  const agentModes: Record<string, unknown>[] = [...ACP_MODES,
+    { id: "acp:agy", name: "Antigravity CLI", runtimeKind: "acp", clientId: "agy", availability: "ready" },
+    { id: "acp:codex", name: "Codex", runtimeKind: "acp", clientId: "codex", availability: "ready" },
+  ];
   const backend = createBackend({
-    agentModes: [...ACP_MODES,
-      { id: "acp:agy", name: "Antigravity CLI", runtimeKind: "acp", clientId: "agy", availability: "ready" },
-      { id: "acp:codex", name: "Codex", runtimeKind: "acp", clientId: "codex", availability: "ready" },
-    ] as never,
+    agentModes,
     sessions: [
       { sessionId: "acp-work", sessionName: "Build a menu", workspaceId: "workspace-1",
         agentType: "acp:claude-code", messageCount: 4, lastActiveAt: Date.now() },
@@ -462,7 +635,7 @@ function handoffHost(supported = true) {
       return { outcome: "started", turnId: req.turnId };
     },
   });
-  return { backend, handlers, seen, submitted };
+  return { backend, handlers, seen, submitted, agentModes };
 }
 
 async function pickRecipient(app: Awaited<ReturnType<typeof open>>, clientId: string) {
@@ -635,6 +808,37 @@ test("handoff in the right split pane leaves the left composer intact", async ()
   expect(submitted[0]?.agentType).toBe("acp:agy");
   expect(app.value("composer")).toBe("Stay here");
   expect(app.shows("label:agent-picker >> text:Claude Code")).toBe(true);
+});
+
+test("the split pane refreshes its own ACP recipients and hands off to a peer with the same local client id", async () => {
+  const { backend, handlers, submitted, seen, agentModes } = handoffHost();
+  Object.assign(backend.handlers, handlers);
+  const host = fleetAcpHost(backend, [
+    { ...fleetSessionRow("owner", "workspace-1", "acp-work", "Build a menu"), agentType: "acp:claude-code" },
+    { ...fleetSessionRow("owner", "workspace-1", "other", "Another task"), agentType: "acp:claude-code" },
+  ]);
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, width: 1500, platform: "web", host: { handlers: host.handlers } });
+  await app.press("id:sidebar-session-acp-work");
+  await app.waitFor("Model for claude-code");
+  await app.press("id:session-split-toggle");
+  await app.waitFor("label:secondary-agent-picker");
+  await app.waitUntil(() => host.fleetCalls.some(call => call.command === "get_session_mode_catalog"
+    && (call.args.request as { sessionId?: string }).sessionId === "other"));
+  agentModes.push(FLEET_ACP);
+  await app.press("secondary-agent-picker");
+  await app.waitFor("text:Next message");
+  await app.press("label:agent-option-" + FLEET_ACP.id);
+  await app.waitFor("text:Claude Code → " + FLEET_ACP.name);
+  await app.waitFor("label:secondary-agent-picker >> text:" + FLEET_ACP.name);
+  expect(app.shows("label:agent-picker >> text:Claude Code")).toBe(true);
+  expect(seen.some(req => req.clientId === FLEET_ACP.clientId && req.handoffFromClientId === "claude-code")).toBe(true);
+  await app.type("secondary-composer", "Plan the change");
+  await app.submit("secondary-composer");
+  await app.waitUntil(() => submitted.length > 0);
+  expect(submitted[0]).toMatchObject({ sessionId: "other", agentType: FLEET_ACP.id,
+    userMessageMetadata: { acpHandoff: { fromClientId: "claude-code", toClientId: FLEET_ACP.clientId } } });
+  expect(host.fleetCalls.find(call => call.command === "submit_user_message")?.target).toBe("owner");
+  expect(backend.sessionModeWrites).toHaveLength(0);
 });
 
 test("an OBP controller previews and submits to the session owner, including on SSH workspaces", async () => {

@@ -8,7 +8,7 @@ use openbitfun_core::service::remote_ssh::{SSHCommandOptions, SSHConnectionManag
 use openbitfun_core::util::errors::{OpenBitFunError, OpenBitFunResult};
 use tokio::process::Command;
 
-use super::builtin_clients::builtin_acp_client_preset;
+use super::builtin_clients::{builtin_acp_client_preset, PI_MIN_VERSION};
 use super::config::{AcpClientConfig, AcpRequirementProbeItem};
 use super::remote_shell::{remote_user_shell_command, render_remote_env_assignments, shell_escape};
 
@@ -89,6 +89,32 @@ pub(crate) fn acp_requirement_spec<'a>(
         install_package: None,
         adapter: None,
     }
+}
+
+/// Evaluate the executable that was actually probed. A custom launcher or a
+/// different Pi binary can have a different RPC version. Unknown versions
+/// remain usable and the live handshake remains authoritative.
+pub(super) fn required_tool_update(
+    id: &str,
+    config: Option<&AcpClientConfig>,
+    tool: &AcpRequirementProbeItem,
+    remote: bool,
+) -> Option<String> {
+    if id != "pi" || !tool.installed {
+        return None;
+    }
+    let preset = builtin_acp_client_preset(id)?;
+    if config.is_some_and(|c| {
+        !preset.matches_launch(c)
+            || c.env.contains_key("PI_ACP_PI_COMMAND")
+            || (!remote && configured_path_value(&c.env).is_some())
+    }) || (!remote && env::var_os("PI_ACP_PI_COMMAND").is_some())
+    {
+        return None;
+    }
+    let reported = tool.version.as_deref()?.trim();
+    let version = semver::Version::parse(reported.trim_start_matches('v')).ok()?;
+    (version < semver::Version::parse(PI_MIN_VERSION).ok()?).then(|| PI_MIN_VERSION.into())
 }
 
 pub(crate) async fn probe_executable(command: &str) -> AcpRequirementProbeItem {
@@ -1038,11 +1064,19 @@ fn push_split_paths(paths: &mut Vec<PathBuf>, seen: &mut HashSet<OsString>, valu
 }
 
 fn push_user_bin_paths(paths: &mut Vec<PathBuf>, seen: &mut HashSet<OsString>) {
-    let Some(home) = env::var_os("HOME") else {
+    let Some(home) = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE")) else {
         return;
     };
-    let home = PathBuf::from(home);
+    push_user_bin_paths_for_home(&PathBuf::from(home), paths, seen);
+}
+
+fn push_user_bin_paths_for_home(
+    home: &Path,
+    paths: &mut Vec<PathBuf>,
+    seen: &mut HashSet<OsString>,
+) {
     push_existing_search_path(paths, seen, home.join(".local/bin"));
+    push_existing_search_path(paths, seen, home.join(".grok/bin"));
     push_existing_search_path(paths, seen, home.join(".cargo/bin"));
     push_existing_search_path(paths, seen, home.join(".npm-global/bin"));
 }
@@ -1160,6 +1194,44 @@ mod tests {
     }
 
     #[test]
+    fn pinned_pi_requires_thinking_levels_without_blocking_unknown_or_custom_versions() {
+        let mut tool = AcpRequirementProbeItem {
+            name: "pi".into(),
+            installed: true,
+            version: Some("v0.80.10".into()),
+            path: None,
+            error: None,
+        };
+        let mut config =
+            super::super::builtin_clients::default_config_for_builtin_client("pi").unwrap();
+        let update = |tool: &AcpRequirementProbeItem, config: &AcpClientConfig| {
+            required_tool_update("pi", Some(config), tool, true)
+        };
+        assert_eq!(update(&tool, &config).as_deref(), Some("0.81.0"));
+        assert!(required_tool_update("grok", None, &tool, true).is_none());
+        for version in ["0.81.0", "1.1.0", "custom"] {
+            tool.version = Some(version.into());
+            assert!(update(&tool, &config).is_none());
+        }
+        tool.version = Some("0.80.10".into());
+        config
+            .env
+            .insert("PI_ACP_PI_COMMAND".into(), "other-pi".into());
+        assert!(update(&tool, &config).is_none());
+        config.env.clear();
+        config.command = "alternative".into();
+        assert!(update(&tool, &config).is_none());
+        let legacy = serde_json::json!({"id":"pi","tool":tool,"runnable":true});
+        let probe: super::super::config::AcpClientRequirementProbe =
+            serde_json::from_value(legacy).unwrap();
+        assert!(probe.update_required.is_none());
+        assert!(serde_json::to_value(probe)
+            .unwrap()
+            .get("updateRequired")
+            .is_none());
+    }
+
+    #[test]
     fn builtin_adapter_specs_use_maintained_agent_client_protocol_packages() {
         let claude = acp_requirement_spec("claude-code", None)
             .adapter
@@ -1211,6 +1283,20 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&test_dir);
         assert_eq!(found, Some(executable));
+    }
+
+    #[test]
+    fn user_bin_paths_include_grok_bin_directory() {
+        let home = env::temp_dir().join(format!("openbitfun-acp-home-{}", uuid::Uuid::new_v4()));
+        let grok_bin = home.join(".grok/bin");
+        std::fs::create_dir_all(&grok_bin).expect("grok bin dir should be created");
+
+        let mut paths = Vec::new();
+        let mut seen = HashSet::new();
+        push_user_bin_paths_for_home(&home, &mut paths, &mut seen);
+
+        let _ = std::fs::remove_dir_all(&home);
+        assert!(paths.contains(&grok_bin));
     }
 
     #[test]

@@ -52,6 +52,8 @@ export interface AcpRequirement {
 export interface AcpProbe {
   presetName: string;
   cliInstallable: boolean;
+  /** Minimum CLI version, supplied only when the host detects an outdated tool. */
+  readonly updateRequired?: string;
   id: string;
   tool: AcpRequirement | null;
   adapter: AcpRequirement | null;
@@ -134,6 +136,7 @@ function readProbe(entry: unknown): AcpProbe | null {
     id,
     presetName: readString(record, ["presetName"]),
     cliInstallable: record.cliInstallable === true,
+    updateRequired: readString(record, ["updateRequired"]) || undefined,
     tool: readRequirement(record.tool),
     adapter: readRequirement(record.adapter),
     runnable: record.runnable === true,
@@ -333,7 +336,15 @@ export async function stopAcpClient(clientId: string): Promise<void> {
 
 /** Installs one client's CLI through the host's package manager. */
 export async function installAcpClient(clientId: string): Promise<void> {
-  await clientAction("install_acp_client_cli", clientId, tr("settings.acp.installed"));
+  const label = tr(acpProbes()[clientId]?.updateRequired ? "settings.acp.updated" : "settings.acp.installed");
+  await clientAction("install_acp_client_cli", clientId, label);
+}
+
+function requiredCliUpdate(probe?: AcpProbe): string {
+  if (!probe?.updateRequired) return "";
+  return tr("settings.acp.updateRequired", {
+    name: probe.tool?.name || probe.presetName || probe.id, version: probe.updateRequired,
+  });
 }
 
 function missingRequirements(probe: AcpProbe): string[] {
@@ -345,10 +356,12 @@ function missingRequirements(probe: AcpProbe): string[] {
 
 /** The one-line state a row shows: a running client, or why it cannot run. */
 export function acpRowStatus(client: AcpClient): string {
+  const probe = acpProbes()[client.id];
+  const update = requiredCliUpdate(probe);
+  if (update) return update;
   if (client.status === "running") return tr("common.running");
   if (client.status === "starting") return tr("settings.acp.starting");
   if (client.status === "failed" || client.status === "error") return tr("settings.acp.unavailable");
-  const probe = acpProbes()[client.id];
   if (!probe) return !client.enabled ? tr("common.disabled") : client.command ? tr("common.enabled") : tr("settings.acp.noCommand");
   if (probe.runnable) return tr(client.enabled ? "settings.acp.ready" : "common.disabled");
   const missing = missingRequirements(probe);
@@ -359,6 +372,8 @@ export function acpRowStatus(client: AcpClient): string {
 
 /** The one-line availability hint for an unconfigured preset. */
 export function acpPresetStatus(probe: AcpProbe): string {
+  const update = requiredCliUpdate(probe);
+  if (update) return update;
   if (probe.runnable) return tr("settings.acp.presetReady");
   const missing = missingRequirements(probe);
   return missing.length > 0 ? tr("settings.acp.missing", { name: missing.join(", ") }) : "";

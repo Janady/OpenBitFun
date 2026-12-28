@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use agent_client_protocol::schema::{
-    ContentBlock, ContentChunk, SessionConfigOption, SessionNotification, SessionUpdate, ToolCall,
-    ToolCallContent, ToolCallStatus, ToolCallUpdate,
+    ContentBlock, ContentChunk, SessionConfigOption, SessionModeId, SessionNotification,
+    SessionUpdate, ToolCall, ToolCallContent, ToolCallStatus, ToolCallUpdate,
 };
 use agent_client_protocol::util::MatchDispatch;
 use openbitfun_core::util::errors::{OpenBitFunError, OpenBitFunResult};
@@ -26,6 +26,7 @@ pub enum AcpClientStreamEvent {
     AvailableCommandsUpdated(Vec<AcpAvailableCommand>),
     PlanUpdated(Vec<AcpPlanEntry>),
     ConfigOptionsUpdated(Vec<SessionConfigOption>),
+    CurrentModeUpdated(SessionModeId),
     Completed,
     Cancelled,
 }
@@ -110,6 +111,7 @@ impl AcpStreamRoundTracker {
             | AcpClientStreamEvent::ContextUsageUpdated(_)
             | AcpClientStreamEvent::AvailableCommandsUpdated(_)
             | AcpClientStreamEvent::ConfigOptionsUpdated(_)
+            | AcpClientStreamEvent::CurrentModeUpdated(_)
             | AcpClientStreamEvent::Completed
             | AcpClientStreamEvent::Cancelled => vec![event],
         }
@@ -193,6 +195,11 @@ pub(super) async fn decode_session_update(
                 SessionUpdate::ConfigOptionUpdate(update) => {
                     events.push(AcpClientStreamEvent::ConfigOptionsUpdated(
                         update.config_options,
+                    ));
+                }
+                SessionUpdate::CurrentModeUpdate(update) => {
+                    events.push(AcpClientStreamEvent::CurrentModeUpdated(
+                        update.current_mode_id,
                     ));
                 }
                 _ => {}
@@ -513,6 +520,7 @@ mod tests {
                 AcpClientStreamEvent::AvailableCommandsUpdated(_) => "commands",
                 AcpClientStreamEvent::PlanUpdated(_) => "plan",
                 AcpClientStreamEvent::ConfigOptionsUpdated(_) => "config_options",
+                AcpClientStreamEvent::CurrentModeUpdated(_) => "current_mode",
                 AcpClientStreamEvent::Completed => "completed",
                 AcpClientStreamEvent::Cancelled => "cancelled",
             })

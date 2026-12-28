@@ -354,6 +354,46 @@ any of them can be the entry, there is no home device, and the user never picks 
   which is offline"; a stored reference this host cannot resolve fails the turn instead of running the
   primary model. Publishing the catalog is the negotiation: a device with a catalog runs a build whose relay
   admits other devices.
+- **External ACP agents across devices.** For a local project, the session host includes agents from online
+  desktop and CLI peers advertising `fleet_acp_v1` in `get_session_mode_catalog`. The private `fleet_acp`
+  verb accepts only account-device connections. Catalog replies contain client IDs and names. A selection
+  binds `acp:fleet:<deviceId>/<clientId>` to the session or its next ACP handoff. The session host owns
+  the transcript, model selection, cancellation and permission mailbox. The peer launches its configured
+  agent with its own credentials in a separate working directory. SSH sessions retain their SSH catalog.
+  - **Workspace transport.** The peer attaches `openbitfun_workspace` to ACP new, load and resume.
+    Agents advertising HTTP MCP receive an authenticated loopback endpoint. Other agents use ACP's
+    stdio transport when the peer advertises `workspaceStdio` on open. The peer starts its own
+    desktop or CLI executable in helper mode through the agent's MCP configuration. The helper
+    authenticates to a process-local listener and forwards newline-delimited JSON-RPC. The peer
+    generates the launch command and credentials locally. Older hosts without a helper report that
+    the agent device needs an update. The bundled DSH profile advertises `_meta.openbitfunWorkspaceV1`
+    and accepts only the OpenBitFun loopback endpoint. In these sessions DSH exposes the session
+    device's tools and disables its local tools and presets.
+  - **Agent compatibility.** The same HTTP or stdio path serves agents that accept ACP's
+    `mcpServers`. Antigravity versions with lazy discovery get an eager loading hint for the
+    workspace server. The provider removes the proxy's display-only `toolSummary` argument.
+    Antigravity's single-choice questions go to the session's question mailbox even when ordinary
+    tools are auto-approved. A cancelled or expired question grants no permission.
+  - **Pi.** The pinned `pi-acp` adapter ignores `mcpServers`. For the built-in launch the peer
+    advertises `workspaceExtension` and starts Pi with only the session's tools. An ephemeral
+    launcher and extension live on the agent device. The user’s Pi configuration stays unchanged.
+    Each new or loaded session requires both a live, authenticated loopback stream from the Pi
+    child and a successful ACP setup response. Loss of the current child closes the link even if
+    its parent adapter is still alive. Settings flag versions below the adapter's RPC minimum.
+  - **Session options.** Native `configOptions` take precedence. A legacy `modes` list fills
+    a missing mode selector and uses `session/set_mode` only on a local connection or a peer
+    advertising `supportsSetMode`. Late observations cannot overwrite a confirmed selection.
+  - **Project access.** The session host offers project listing, search,
+    reads, edits and commands through its existing tool pipeline. It resolves the workspace, checks
+    permissions and owns execution. The agent device cannot supply another root or change the session.
+    Each admitted prompt has a fresh reference that expires at the end of that turn. Read-only agents
+    receive only read tools. The project is accessed on demand without copying a checkout. A third-party
+    agent's built-in shell and filesystem still run on the agent device, so the prompt directs it to
+    use the workspace tools and the picker explains the distinction. The process directory is not a sandbox.
+  - **Delivery.** A separate poll carries tool calls while agent updates, cancellation and permission
+    responses continue. Sequenced writes, cursor reads and acknowledged tool results let a lost
+    response be retried without repeating a prompt, edit or command. A closed or expired link stops
+    the agent and never selects a local substitute.
 - **Events: per-origin cursors** (`fleet/mux.rs`). A client that sends `fleet: {protocol: 1, cursor: {[deviceId]:
   {instanceId, seq}}}` on its hello gets one stream of frames `{seq, event, payload, origin, originInstance}`,
   where `seq` is the origin's own and the payload is unchanged. Order holds within an origin only. The entry keeps
