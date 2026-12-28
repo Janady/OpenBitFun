@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "digest": "fnv1a64:23a5104eeefd8b3e",
+  "digest": "fnv1a64:842b124dbfbd5270",
   "capabilities": {
     "ids": [
       "model_routing_v1",
@@ -6573,18 +6573,6 @@
       }
     },
     {
-      "id": "remote_desktop_local_prepare_paste",
-      "surface": "retired",
-      "remoteWorkspace": "RemoteUnsupported",
-      "peer": {
-        "kind": "proxied"
-      },
-      "cliPeer": {
-        "kind": "unsupported",
-        "reason": "Command removed"
-      }
-    },
-    {
       "id": "remote_desktop_local_setup",
       "surface": "tauri_command",
       "remoteWorkspace": "WorkspaceAgnostic",
@@ -6594,18 +6582,6 @@
       "cliPeer": {
         "kind": "unsupported",
         "reason": "the controller keeps this command; peer hosts refuse it before dispatch"
-      }
-    },
-    {
-      "id": "remote_desktop_local_transfer",
-      "surface": "retired",
-      "remoteWorkspace": "RemoteUnsupported",
-      "peer": {
-        "kind": "proxied"
-      },
-      "cliPeer": {
-        "kind": "unsupported",
-        "reason": "Command removed"
       }
     },
     {

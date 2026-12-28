@@ -1,5 +1,5 @@
 // Focused UI contract tests for RustDesk Remote Desktop menu placement, store lifecycle,
-// toolbar controls, mobile virtual mouse/keyboard, clipboard relay, unlock, and error mapping.
+// toolbar controls, mobile virtual mouse/keyboard, clipboard relay, lock state, and error mapping.
 
 import { describe, expect, open, test } from "nsh/test";
 import { sendKeyboardChord } from "../src/ui/RemoteDesktopKeyboard";
@@ -16,6 +16,7 @@ import {
   installRemoteDesktopClipboardAdapter,
   installRemoteDesktopWebViewBridge,
   loadRemoteDesktopUnlockStatus,
+  lockAndDisconnect,
   openRemoteDesktop,
   openRemoteDesktopKeyboard,
   receiveRemoteDesktopViewerEvent,
@@ -28,7 +29,7 @@ import {
   remoteDesktopDisplays,
   remoteDesktopError,
   remoteDesktopFps,
-  remoteDesktopHostAllowUnlock,
+  remoteDesktopHostScreenLocked,
   remoteDesktopNativeSession,
   remoteDesktopNativeTouch,
   remoteDesktopNativeWindowAvailable,
@@ -55,7 +56,6 @@ import {
   toggleRemoteDesktopClipboardSync,
   toggleRemoteDesktopFiles,
   toggleRemoteDesktopStats,
-  unlockRemoteDesktop,
   type ViewerCommand,
 } from "../src/remoteDesktopStore";
 import {
@@ -132,8 +132,7 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
       async invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
         calls.push({ command, args: args ?? {} });
         if (command === "remote_desktop_local_viewer_open") {
-          const req = args?.request as { offerRustdeskLink?: boolean };
-          expect(req.offerRustdeskLink).toBe(true);
+          expect(args?.request).toMatchObject({ config: { transportMode: "rustdesk_link" } });
           return {
             viewerId: "rdv-1",
             sessionId: "rd-1",
@@ -193,7 +192,8 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
       "rustdesk_spawn_failed",
       "rustdesk_viewer_spawn_failed",
       "rustdesk_protocol_mismatch",
-      "remote_desktop_upgrade_required",
+      "rustdesk_udp_unavailable",
+      "unsupported_protocol",
       "macos_screen_recording_permission_required",
       "screen_recording_required",
       "input_permission_required",
@@ -328,8 +328,7 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
       async invoke<T>(name: string, args?: Record<string, unknown>): Promise<T> {
         calls.push(name);
         if (name === "remote_desktop_local_viewer_open") {
-          const request = args?.request as { offerRustdeskLink?: boolean };
-          expect(request.offerRustdeskLink).toBe(true);
+          expect(args?.request).toMatchObject({ config: { transportMode: "rustdesk_link" } });
           return {
             viewerId: "rdv-live", sessionId: "rd-live", viewerUrl: url, transportMode: "rustdesk_link",
             routeTier: "direct_lan", codec: "hevc", supportsFileTransfer: true,
@@ -450,7 +449,6 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
             transportMode: "rustdesk_link",
             hostViewerPort: 48011,
             hostViewerPath: "/#v2." + "e".repeat(64),
-            unlockedAutomatically: true,
             routeTier: "direct_wan",
             codec: "hevc",
             chroma444: false,
@@ -459,14 +457,13 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
               supportsRustdeskLink: true,
               supportsHostViewer: true,
               supportsFileTransfer: true,
-              allowUnlockDevice: true,
               screenLocked: false,
               codecs: ["hevc", "h264", "vp9", "vp8", "av1", "jpeg"],
             },
           } as T;
         }
         if (command === "remote_desktop_control") {
-          return { ok: true, notice: "unlocked" } as T;
+          return { ok: true } as T;
         }
         return { closed: true } as T;
       },
@@ -506,12 +503,11 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
       expect(openedTunnels).toEqual([{ deviceId: "0123456789abcdef0123456789abcdef", port: 48011 }]);
       expect(remoteDesktopViewerUrl()).toBe(`http://127.0.0.1:54321/#v2.${"e".repeat(64)}`);
       const openCall = backendCalls.find(c => c.command === "remote_desktop_open");
-      expect((openCall?.args.request as Record<string, unknown>)?.hostViewer).toBe(true);
-      expect((openCall?.args.request as Record<string, unknown>)?.offerRustdeskLink).toBe(true);
+      expect(openCall?.args.request).toMatchObject({ hostViewer: true, config: { transportMode: "rustdesk_link" } });
 
       receiveRemoteDesktopViewerEvent(JSON.stringify({ port: "54321", type: "frame", width: 1920, height: 1080, codec: "hevc" }));
       expect(remoteDesktopPhase()).toBe("connected");
-      expect(remoteDesktopHostAllowUnlock()).toBe(true);
+      expect(remoteDesktopHostScreenLocked()).toBe(false);
       // A module can add the viewer's key strip after the initial page load.
       receiveRemoteDesktopViewerEvent(JSON.stringify({ port: "54320", type: "ready" }));
       receiveRemoteDesktopViewerEvent(JSON.stringify({ port: "54321", type: "ready", viewOnly: true }));
@@ -535,19 +531,10 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
       setRemoteDesktopTouchMode("mouseRelative");
       openRemoteDesktopKeyboard();
       toggleRemoteDesktopFiles();
-      await unlockRemoteDesktop();
       expect(remoteDesktopTouchMode()).toBe("mouseRelative");
       expect(viewerCommands).toContainEqual({ type: "touch", mode: "mouseRelative" });
       expect(viewerCommands).toContainEqual({ type: "keyboard" });
       expect(viewerCommands).toContainEqual({ type: "files" });
-      expect(
-        backendCalls.some(
-          c =>
-            c.command === "remote_desktop_control" &&
-            ((c.args.request as Record<string, unknown>)?.control as Record<string, unknown>)?.action === "unlock",
-        ),
-      ).toBe(true);
-
       await closeRemoteDesktop();
       expect(closedTunnels).toEqual([77]);
       expect(remoteDesktopKeyboardDockAvailable()).toBe(false);
@@ -578,6 +565,7 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
         return {
           sessionId: "rd-mac", transportMode: "rustdesk_link", hostViewerPort: 48011,
           hostViewerPath: "/#v2." + "c".repeat(64), displays: [],
+          capabilities: { supportsLockAndDisconnect: true },
         };
       },
     });
@@ -594,9 +582,9 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
       await action?.onSelect?.();
       expect(calls).toEqual(["other/mac/remote_desktop_open"]);
       expect(tunnels).toEqual(["mac"]);
+      receiveRemoteDesktopViewerEvent(JSON.stringify({ port: "54322", type: "frame", width: 1920, height: 1080 }));
       installBackendConnection(entry("replacement"));
-      await unlockRemoteDesktop();
-      await closeRemoteDesktop();
+      await lockAndDisconnect("rd-mac");
       expect(calls).toContain("replacement/mac/remote_desktop_control");
       expect(calls).toContain("replacement/mac/remote_desktop_close");
 
@@ -656,7 +644,7 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
     }
   });
 
-  test("manages local-only device unlock status, password check, and unlock error localization", async () => {
+  test("manages local desktop control settings, password checks, and access errors", async () => {
     let enabled = false;
     const fakeConn: BackendConnection = {
       kind: "native",
@@ -670,7 +658,6 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
         if (command === "remote_desktop_unlock_status") {
           return {
             enabled,
-            hasPassword: false,
             supported: true,
             helperReady: true,
             setupReason: null,
@@ -684,7 +671,6 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
           enabled = Boolean(req.enabled && req.password);
           return {
             enabled,
-            hasPassword: false,
             supported: true,
             helperReady: true,
             setupReason: null,
@@ -707,38 +693,31 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
 
     const saved = await saveRemoteDesktopUnlock({ enabled: true, password: "local-secret-password" });
     expect(saved.enabled).toBe(true);
-    expect(saved.hasPassword).toBe(false);
+    expect(JSON.stringify(saved)).not.toContain("local-secret-password");
 
     const cleared = await saveRemoteDesktopUnlock({ enabled: false });
     expect(cleared.enabled).toBe(false);
-    expect(cleared.hasPassword).toBe(false);
 
     for (const code of [
       "unlock_status_unavailable",
       "unlock_password_required",
       "unlock_invalid_password",
-      "unlock_macos_service_required",
-      "unlock_macos_accessibility_required",
-      "unlock_macos_screen_sharing_required",
       "unlock_windows_setup_required",
       "unlock_linux_loginctl_required",
       "unlock_invalid_username",
-      "unlock_credential_unreadable",
-      "unlock_reconfirmation_required",
       "unlock_not_confirmed",
       "unlock_auth_failed",
-      "unlock_still_locked",
       "unlock_disabled",
     ]) {
       expect(formatRemoteDesktopError(new Error(code))).not.toContain(code);
     }
-    // Hosts append the older code for controllers that only know that one.
-    const messages = ["", "remote_desktop_access_disabled: ", "remote_desktop_locked_view_only: ", "remote_desktop_lock_screen_unreachable: "]
-      .map(prefix => formatRemoteDesktopError(new Error(prefix + "unlock_disabled")));
+    const messages = [
+      "remote_desktop_access_disabled", "remote_desktop_locked_view_only",
+      "remote_desktop_lock_screen_unreachable", "remote_desktop_screen_in_use",
+    ].map(code => formatRemoteDesktopError(new Error(code)));
     expect(new Set(messages).size).toBe(4);
     expect(messages.join()).not.toContain("_");
-    expect(formatRemoteDesktopError(new Error("remote_desktop_screen_in_use: unlock_not_confirmed")))
-      .not.toBe(formatRemoteDesktopError(new Error("unlock_not_confirmed")));
+    expect(formatRemoteDesktopError("unlock_disabled")).toBe(tr("remoteDesktop.error.accessDisabled"));
     const installErr = formatRemoteDesktopError(
       new Error("unlock_windows_install_failed: StartServiceW failed (code 5)"),
     );
@@ -800,7 +779,12 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
     }
   });
 
-  test("rejects non-RustDesk hosts cleanly on mobile controllers without opening a tunnel", async () => {
+  test("rejects invalid viewer modes and unversioned paths before opening a mobile tunnel", async () => {
+    const invalidResponses = [
+      { transportMode: "unknown", hostViewerPath: "/#v2." + "a".repeat(64) },
+      { transportMode: "rustdesk_link", hostViewerPath: "/#" + "a".repeat(64) },
+    ];
+    let attempt = 0;
     const closes: string[] = [];
     let tunnels = 0;
     installControllerPort({
@@ -818,8 +802,7 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
       async invoke(command) {
         if (command === "remote_desktop_open") {
           return {
-            sessionId: "old-host", transportMode: "sunshine_moonlight",
-            hostViewerPort: 48001, hostViewerPath: "/",
+            sessionId: "invalid-viewer", hostViewerPort: 48001, ...invalidResponses[attempt++],
           };
         }
         if (command === "remote_desktop_close") closes.push(command);
@@ -827,19 +810,21 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
       },
     });
     try {
-      await openRemoteDesktop("dev-remote-1", "Old Host");
-      expect(remoteDesktopPhase()).toBe("error");
-      expect(remoteDesktopError()).toBe(formatRemoteDesktopError("remote_desktop_upgrade_required"));
-      expect(remoteDesktopViewerUrl()).toBeNull();
-      expect(closes).toEqual(["remote_desktop_close"]);
-      expect(tunnels).toBe(0);
+      for (let i = 0; i < invalidResponses.length; i++) {
+        await openRemoteDesktop("dev-remote-1", "Test host");
+        expect(remoteDesktopPhase()).toBe("error");
+        expect(remoteDesktopError()).toBe(tr("remoteDesktop.error.invalidSession"));
+        expect(remoteDesktopViewerUrl()).toBeNull();
+        expect(closes.length).toBe(i + 1);
+        expect(tunnels).toBe(0);
+      }
     } finally {
       await closeRemoteDesktop();
       installControllerPort(null);
     }
   });
 
-  test("renders full-viewport mobile Remote Desktop overlay with keyboard, files, and unlock actions on phone screens", async () => {
+  test("renders full-viewport mobile Remote Desktop overlay with keyboard and files on phone screens", async () => {
     const app = await open("./fixtures/remoteDesktopMobileApp.tsx", {
       width: 390,
       height: 844,
@@ -857,7 +842,7 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
     for (const width of [390, 320]) {
       await app.setViewport(width, 844);
       let right = 0;
-      for (const key of ["unlock-button", "keyboard-button", "files", "display-menu", "controls-menu", "disconnect"]) {
+      for (const key of ["keyboard-button", "files", "display-menu", "controls-menu", "disconnect"]) {
         const control = app.layout("id:remote-desktop-" + key);
         expect(control).not.toBeNull();
         expect(control!.x).toBeGreaterThanOrEqual(right);
@@ -1114,7 +1099,7 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
       });
       await app.waitFor("id:remote-desktop-controls-menu");
       expect(app.layout("id:remote-desktop-keyboard-button")).toBeNull();
-      expect(Boolean(app.layout("id:remote-desktop-unlock-button"))).toBe(!viewOnly);
+      expect(app.layout("id:remote-desktop-unlock-button")).toBeNull();
       expect(Boolean(app.layout("id:remote-desktop-files"))).toBe(!viewOnly);
       expect(app.layout("id:remote-desktop-disconnect")).not.toBeNull();
       expect(Boolean(app.layout("id:remote-desktop-view-only"))).toBe(viewOnly);
@@ -1396,7 +1381,6 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
             routeTier: "direct_lan",
             codec: "hevc",
             chroma444: false,
-            unlockedAutomatically: openSeqNum === 1,
             displays: [],
           } as T;
         }
