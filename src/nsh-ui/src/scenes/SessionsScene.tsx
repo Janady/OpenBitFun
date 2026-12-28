@@ -9030,7 +9030,7 @@ function AgentPickerTrigger(props: {
       ref={bindTrigger}
       role="button"
       accessibilityLabel={label}
-      tooltip={isFleetAcpChoice(choice()) ? <TooltipBubble text={modeLabel()} /> : undefined}
+      tooltip={isFleetAcpChoice(choice()) ? <TooltipBubble text={choice()?.description || modeLabel()} /> : undefined}
       onMouseEnter={() => props.onHoverChange?.(true)}
       onMouseLeave={() => props.onHoverChange?.(false)}
       onPress={() => {
@@ -9087,7 +9087,7 @@ function AgentPickerTrigger(props: {
           lineHeight: textLineHeight(13, 1.3),
           fontWeight: "400",
           numberOfLines: 1,
-          textOverflow: isFleetAcpChoice(choice()) ? "ellipsis-middle" : "ellipsis",
+          textOverflow: "ellipsis",
         }}
       >
         {modeLabel()}
@@ -9631,6 +9631,7 @@ function MentionHitRow(props: {
         role="button"
         focusable={false}
         accessibilityLabel={`mention-option-${props.hit().name}`}
+        accessibilityDescription={props.hit().prompt?.kind === "acp" ? meta() || undefined : undefined}
         accessibilityState={{ selected: props.selected() }}
         onPress={props.onSelect}
         style={{
@@ -10232,6 +10233,7 @@ function AgentRow(props: {
   onHandoff?: (choice: AgentChoice) => void;
   onChoose?: (modeId: string) => void;
   choice: AgentChoice;
+  deviceSubtitle?: string;
   currentModeId: () => string;
   locked: () => boolean;
   settingsDeviceId: () => string;
@@ -10246,7 +10248,9 @@ function AgentRow(props: {
     props.choice.availability === "needs_setup" || props.choice.availability === "unavailable";
   const running = () => !needsSetup() && props.choice.statusHint === "running";
   const detail = () => {
-    if (isFleetAcpChoice(props.choice)) return label() + "\n" + tr("sessions.fleetAcpWorkspaceHint");
+    if (isFleetAcpChoice(props.choice)) {
+      return [label(), props.choice.description, tr("sessions.fleetAcpWorkspaceHint")].filter(Boolean).join("\n");
+    }
     if (needsSetup() && props.choice.statusHint) return props.choice.statusHint;
     return agentDescription(props.choice).trim();
   };
@@ -10285,7 +10289,8 @@ function AgentRow(props: {
       <ListRowContent
         leading={<Icon name={agentModeIcon(props.choice.id)} size={POPOVER_ICON_SIZE} color={palette().textMuted} />}
         title={label()}
-        titleOverflow={isFleetAcpChoice(props.choice) ? "ellipsis-middle" : "ellipsis"}
+        subtitle={props.deviceSubtitle}
+        subtitleOverflow="ellipsis-middle"
         titleWeight={current() ? selectedRowFontWeight() : "400"}
         trailing={
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 0 }}>
@@ -10373,6 +10378,10 @@ function AgentSubmenuContent(props: {
     rowRects.clear();
   });
   const choices = () => (props.kind() === "builtin" ? props.builtinChoices() : props.externalChoices());
+  // Only add a second line where the name alone cannot distinguish two destinations.
+  const deviceSubtitle = (row: AgentChoice) =>
+    isFleetAcpChoice(row) && choices().some(other => other.id !== row.id && other.label === row.label)
+      ? row.description : undefined;
   const isExternal = () => props.kind() === "external";
   const hasChoices = () => choices().length > 0;
   const tooltipSide = (): Placement => (props.tooltipPlacement?.() === "left" ? "left" : "right");
@@ -10398,6 +10407,7 @@ function AgentSubmenuContent(props: {
               {choice => (
                 <AgentRow
                   choice={choice()}
+                  deviceSubtitle={deviceSubtitle(choice())}
                   currentModeId={props.currentModeId}
                   locked={props.locked}
                   settingsDeviceId={props.settingsDeviceId}

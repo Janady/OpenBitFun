@@ -105,6 +105,7 @@ impl Bridge {
 pub(super) struct Origin {
     depth: u8,
     turn: String,
+    pub(super) fleet_parent: Option<(String, String)>,
     chain: Vec<String>,
 }
 
@@ -112,6 +113,7 @@ impl Origin {
     pub(super) fn root(turn: &str, client: &str) -> Self {
         Self {
             depth: 0,
+            fleet_parent: None,
             turn: turn.into(),
             chain: vec![client.into()],
         }
@@ -350,6 +352,7 @@ impl Turn {
                     .ok_or("Target unavailable or not authorized")?;
                 let executor = Arc::new(Child {
                     depth: self.depth + 1,
+                    fleet_parent: None,
                     service: Arc::downgrade(&service),
                     target: target.into(),
                     chain: self.chain.clone(),
@@ -394,6 +397,7 @@ impl Turn {
 #[derive(Debug)]
 struct Child {
     depth: u8,
+    fleet_parent: Option<(String, String)>,
     service: Weak<AcpClientService>,
     chain: Vec<String>,
     target: String,
@@ -413,19 +417,25 @@ impl ExternalSubagentExecutor for Child {
             .service
             .upgrade()
             .ok_or_else(|| OpenBitFunError::service("ACP host closed".to_owned()))?;
-        let configs = service.load_configs().await?;
-        if self.chain.is_empty() {
-            // The native tool pipeline already authorized this exact client.
-            configs.get(&self.target).filter(|cfg| {
-                cfg.enabled
-                    && cfg.subagent.enabled
-                    && !cfg.readonly
-                    && cfg.permission_mode != AcpClientPermissionMode::AllowOnce
-            })
+        if self.fleet_parent.is_some() {
+            // Only native tool calls can introduce a fleet target. The
+            // provider rechecks subagent access when opening the process.
+            service.fleet_target(&self.target)?;
         } else {
-            authorized(&configs, &self.chain, &self.target)
+            let configs = service.load_configs().await?;
+            if self.chain.is_empty() {
+                // The native tool pipeline already authorized this exact client.
+                configs.get(&self.target).filter(|cfg| {
+                    cfg.enabled
+                        && cfg.subagent.enabled
+                        && !cfg.readonly
+                        && cfg.permission_mode != AcpClientPermissionMode::AllowOnce
+                })
+            } else {
+                authorized(&configs, &self.chain, &self.target)
+            }
+            .ok_or_else(|| OpenBitFunError::tool("ACP delegation revoked".to_owned()))?;
         }
-        .ok_or_else(|| OpenBitFunError::tool("ACP delegation revoked".to_owned()))?;
         let mut chain = self.chain.clone();
         chain.push(self.target.clone());
         let result = tokio::select! {
@@ -433,7 +443,7 @@ impl ExternalSubagentExecutor for Child {
             _ = cancel.cancelled() => Err(OpenBitFunError::cancelled("Delegation cancelled")),
             result = service.prompt_with_origin(
                 &self.target, prompt, Some(workspace), None, session.clone(), None, None,
-                Some(Origin { turn, chain, depth: self.depth }),
+                Some(Origin { turn, chain, depth: self.depth, fleet_parent: self.fleet_parent.clone() }),
             ) => result,
         };
         service.release_openbitfun_session(&session).await;
@@ -449,19 +459,37 @@ impl AcpClientService {
         prompt: String,
         timeout_seconds: Option<u64>,
     ) -> OpenBitFunResult<String> {
+        // Keep workspace tools and their approvals on the submitting turn.
+        // The ACP process still has a distinct child session for cancellation.
+        let fleet_parent = if target.starts_with(fleet::PREFIX) {
+            Some(
+                context
+                    .session_id
+                    .clone()
+                    .zip(context.dialog_turn_id.clone())
+                    .ok_or_else(|| {
+                        OpenBitFunError::tool("Fleet ACP requires an active parent turn")
+                    })?,
+            )
+        } else {
+            None
+        };
         let executor = Arc::new(Child {
+            fleet_parent,
             service: Arc::downgrade(self),
             chain: Vec::new(),
             target: target.into(),
             depth: 1,
         });
-        ExternalDelegationTurn::run_tool(
+        // Keep the coordinator's large child-session future out of the ACP
+        // tool's own state machine. The caller still owns its cancellation.
+        Box::pin(ExternalDelegationTurn::run_tool(
             context,
             format!("acp:{target}"),
             prompt,
             timeout_seconds,
             executor,
-        )
+        ))
         .await
     }
 }

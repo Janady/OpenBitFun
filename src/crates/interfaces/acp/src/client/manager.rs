@@ -1,3 +1,6 @@
+mod catalog;
+use catalog::CatalogAgent;
+pub use catalog::{AcpClientListing, GetAcpClientsRequest};
 mod delegation;
 mod fleet;
 pub use fleet::{FleetAcpDevice, FleetAcpPeers};
@@ -211,6 +214,56 @@ struct AcpPendingPermissionGuard {
 impl Drop for AcpPendingPermissionGuard {
     fn drop(&mut self) {
         self.service.pending_permissions.remove(&self.permission_id);
+    }
+}
+
+/// Dropping a tool future may happen outside call_impl. Only the prompt that
+/// acquired this protocol lock can interrupt its agent. A cancelled waiter
+/// must never stop an earlier call or another agent in the same parent turn.
+struct DirectPromptGuard<'a> {
+    service: &'a AcpClientService,
+    resolved: &'a ResolvedClientSession,
+    remote_id: &'a str,
+    pending: Option<futures::future::BoxFuture<'static, OpenBitFunResult<String>>>,
+}
+
+impl Drop for DirectPromptGuard<'_> {
+    fn drop(&mut self) {
+        let Some(pending) = self.pending.take() else {
+            return;
+        };
+        let client = &self.resolved.client;
+        self.service
+            .cancel_pending_permissions_for_remote_session(&client.id, self.remote_id);
+        if let Some(handle) = client.cancel_handles.get(&self.resolved.session_key) {
+            let _ = handle.cancel();
+        }
+        // Keep the protocol lock and drain late updates until the agent
+        // confirms cancellation or the existing stop grace period expires.
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(pending);
+        }
+    }
+}
+
+/// Only the caller that claimed startup can retire an interrupted handshake.
+/// Waiters on the same client do not own the connection.
+struct ClientStartGuard<'a> {
+    service: &'a Arc<AcpClientService>,
+    connection: Option<&'a Arc<AcpClientConnection>>,
+}
+
+impl Drop for ClientStartGuard<'_> {
+    fn drop(&mut self) {
+        if let (Some(connection), Ok(runtime)) =
+            (self.connection, tokio::runtime::Handle::try_current())
+        {
+            let service = self.service.clone();
+            let connection = connection.clone();
+            runtime.spawn(async move {
+                service.stop_connection_instance(&connection).await;
+            });
+        }
     }
 }
 
@@ -962,15 +1015,15 @@ impl AcpClientService {
                 .collect();
         }
 
-        let (local, peers) = tokio::join!(self.local_mode_sources(), self.fleet_mode_sources());
-        let mut local = local.unwrap_or_default();
-        local.extend(peers);
-        local
+        self.catalog_agents()
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|agent| agent.source)
+            .collect()
     }
 
-    async fn local_mode_sources(
-        self: &Arc<Self>,
-    ) -> OpenBitFunResult<Vec<openbitfun_core::agentic::session_policy::SessionModeSource>> {
+    async fn local_mode_sources(self: &Arc<Self>) -> OpenBitFunResult<Vec<CatalogAgent>> {
         use openbitfun_core::agentic::session_policy::{SessionModeSource, ACP_MODE_PREFIX};
         let clients = self.list_clients().await?;
         let cached_probes = self.local_requirement_probes.read().await.clone();
@@ -1017,14 +1070,17 @@ impl AcpClientService {
                     .filter(|part| !part.is_empty())
                     .collect::<Vec<_>>()
                     .join(" ");
-                SessionModeSource {
-                    id: format!("{ACP_MODE_PREFIX}{}", client.id),
-                    name: client.name,
-                    description,
-                    runtime_kind: Some("acp".to_string()),
-                    client_id: Some(client.id),
-                    availability: Some(availability.to_string()),
-                    status_hint,
+                CatalogAgent {
+                    subagent: client.subagent.enabled,
+                    source: SessionModeSource {
+                        id: format!("{ACP_MODE_PREFIX}{}", client.id),
+                        name: client.name,
+                        description,
+                        runtime_kind: Some("acp".to_string()),
+                        client_id: Some(client.id),
+                        availability: Some(availability.to_string()),
+                        status_hint,
+                    },
                 }
             })
             .collect())
@@ -1240,6 +1296,7 @@ impl AcpClientService {
             client_id,
             workspace_path,
             remote_connection_id,
+            false,
         )
         .await
     }
@@ -1250,6 +1307,7 @@ impl AcpClientService {
         client_id: &str,
         workspace_path: Option<&str>,
         remote_connection_id: Option<&str>,
+        fleet_subagent: bool,
     ) -> OpenBitFunResult<()> {
         let started_at = Instant::now();
         let remote = remote_connection_id.is_some_and(|id| !id.trim().is_empty());
@@ -1275,9 +1333,12 @@ impl AcpClientService {
                 }
             }
 
-            let launch = self
+            let mut launch = self
                 .resolve_start_client_config(client_id, workspace_path, remote_connection_id)
                 .await?;
+            if let StartClientConfig::Fleet(target) = &mut launch {
+                target.subagent = fleet_subagent;
+            }
             let candidate = Arc::new(AcpClientConnection::new(
                 connection_id.to_string(),
                 client_id.to_string(),
@@ -1307,6 +1368,31 @@ impl AcpClientService {
             }
         };
 
+        let mut guard = ClientStartGuard {
+            service: self,
+            connection: Some(&connection),
+        };
+        let result = self
+            .initialize_claimed_client(
+                connection.clone(),
+                workspace_path,
+                remote_connection_id,
+                started_at,
+            )
+            .await;
+        guard.connection = None;
+        result
+    }
+
+    async fn initialize_claimed_client(
+        self: &Arc<Self>,
+        connection: Arc<AcpClientConnection>,
+        workspace_path: Option<&str>,
+        remote_connection_id: Option<&str>,
+        started_at: Instant,
+    ) -> OpenBitFunResult<()> {
+        let client_id = connection.client_id.as_str();
+        let connection_id = connection.id.as_str();
         let transport_started_at = Instant::now();
         let transport_result = self
             .open_transport_for_connection(&connection, workspace_path)
@@ -1820,6 +1906,7 @@ impl AcpClientService {
                     workspace_path.clone(),
                     remote_connection_id.as_deref(),
                     &openbitfun_session_id,
+                    false,
                 )
                 .await?;
             let metadata = resolved.session.metadata_or_lock().await;
@@ -1889,6 +1976,7 @@ impl AcpClientService {
                 request.workspace_path,
                 request.remote_connection_id.as_deref(),
                 &request.session_id,
+                false,
             )
             .await?;
 
@@ -2003,6 +2091,7 @@ impl AcpClientService {
                 request.workspace_path,
                 request.remote_connection_id.as_deref(),
                 &request.session_id,
+                false,
             )
             .await?;
 
@@ -2153,60 +2242,76 @@ impl AcpClientService {
         openbitfun_session_id: String,
         session_storage_path: Option<PathBuf>,
         timeout_seconds: Option<u64>,
-        origin: Option<delegation::Origin>,
+        mut origin: Option<delegation::Origin>,
     ) -> OpenBitFunResult<String> {
+        let fleet_parent = origin.as_mut().and_then(|o| o.fleet_parent.take());
         let mut resolved = self
             .resolve_or_create_client_session(
                 client_id,
                 workspace_path,
                 remote_connection_id.as_deref(),
                 &openbitfun_session_id,
+                fleet_parent.is_some(),
             )
             .await?;
 
-        let mut unconfirmed = None;
-        let run = async {
-            let (mut session, stop_requested, deadline) = self
-                .prepare_prompt_session(
-                    &mut resolved,
-                    &openbitfun_session_id,
-                    remote_connection_id.as_deref(),
-                    session_storage_path.as_deref(),
-                    timeout_seconds,
-                )
-                .await?;
-            if stop_requested.has_changed().unwrap_or(false) {
-                return Err(OpenBitFunError::cancelled(
-                    "ACP prompt cancelled before submission",
-                ));
-            }
-            let active = session
-                .active
-                .as_ref()
-                .ok_or_else(|| OpenBitFunError::service("ACP session was not initialized"))?;
-            let remote_session_id = active.session_id().to_string();
-            let _turn =
-                delegation::activate(self, &session, &resolved, &openbitfun_session_id, origin)
-                    .await?;
-            let prompt = delegation::wire_prompt(&_turn, prompt);
-            let mut prompt = AcpPrompt::start(active, prompt, None, deadline, stop_requested);
+        let (mut session, stop_requested, deadline) = self
+            .prepare_prompt_session(
+                &mut resolved,
+                &openbitfun_session_id,
+                remote_connection_id.as_deref(),
+                session_storage_path.as_deref(),
+                timeout_seconds,
+            )
+            .await?;
+        if stop_requested.has_changed().unwrap_or(false) {
+            return Err(OpenBitFunError::cancelled(
+                "ACP prompt cancelled before submission",
+            ));
+        }
+        let active = session
+            .active
+            .as_ref()
+            .ok_or_else(|| OpenBitFunError::service("ACP session was not initialized"))?;
+        let remote_session_id = active.session_id().to_string();
+        let workspace = match &fleet_parent {
+            Some((parent, turn)) => fleet::activate(&resolved, parent, Some(turn))?,
+            None => None,
+        };
+        let _turn =
+            delegation::activate(self, &session, &resolved, &openbitfun_session_id, origin).await?;
+        let prompt = if workspace.is_some() {
+            format!("{}{prompt}", fleet::GUIDANCE)
+        } else {
+            delegation::wire_prompt(&_turn, prompt)
+        };
+        let mut prompt = AcpPrompt::start(active, prompt, None, deadline, stop_requested);
+        let owner = self.clone();
+        let current = resolved.clone();
+        let remote = remote_session_id.clone();
+        let pending = async move {
             let result = read_turn_to_string(&mut session, &mut prompt).await;
+            owner.cancel_pending_permissions_for_remote_session(&current.client.id, &remote);
             if matches!(result, Err(OpenBitFunError::OutcomeUnknown(_))) {
-                unconfirmed = Some((session, remote_session_id));
+                owner
+                    .detach_unconfirmed_prompt(
+                        &current,
+                        &openbitfun_session_id,
+                        session_storage_path.as_deref(),
+                        &remote,
+                    )
+                    .await?;
             }
             result
         };
-
-        let result = run.await;
-        if let Some((_session_guard, remote_id)) = unconfirmed {
-            self.detach_unconfirmed_prompt(
-                &resolved,
-                &openbitfun_session_id,
-                session_storage_path.as_deref(),
-                &remote_id,
-            )
-            .await?;
-        }
+        let mut guard = DirectPromptGuard {
+            service: self,
+            resolved: &resolved,
+            remote_id: &remote_session_id,
+            pending: Some(pending.boxed()),
+        };
+        let result = guard.pending.as_mut().expect("prompt in progress").await;
+        guard.pending = None;
         result
     }
 
@@ -2264,6 +2369,7 @@ impl AcpClientService {
                         workspace_path,
                         remote_connection.as_deref(),
                         &session_id,
+                        false,
                     )
                     .await;
                 if let Ok(resolved) = &result {
@@ -2513,7 +2619,6 @@ impl AcpClientService {
         remote_session_id: &str,
     ) -> OpenBitFunResult<()> {
         self.cancel_pending_permissions_for_remote_session(&resolved.client.id, remote_session_id);
-        self.cancel_pending_permissions_for_openbitfun_session(openbitfun_session_id);
         self.required_restores
             .insert(resolved.session_key.clone(), remote_session_id.to_string());
         let saved = if let Some(path) = session_storage_path {
@@ -2578,54 +2683,78 @@ impl AcpClientService {
 
         self.executions
             .cancel(&openbitfun_session_id, client_id, expected_turn_id, || {
-                self.cancel_pending_permissions_for_openbitfun_session(&openbitfun_session_id);
+                self.cancel_pending_permissions_for_remote_session(
+                    &connection_id,
+                    &handle.session_id,
+                );
                 handle.cancel().map_err(|error| error.to_string())
             })
             .map_err(OpenBitFunError::service)
+    }
+
+    /// Claim a UI stop only for a turn admitted by ACP. A native agent may
+    /// have several ACP tools running (or idle connections from earlier calls).
+    /// Its runtime must receive the stop so it can cancel the whole batch.
+    pub fn cancel_admitted_dialog_turn(&self, session: &str, turn: &str) -> OpenBitFunResult<bool> {
+        let Some((owner, active_turn)) = self.executions.running_turn(session) else {
+            return Ok(false);
+        };
+        if active_turn != turn {
+            return Ok(false);
+        }
+        if self
+            .executions
+            .cancel_pending(session, Some(&owner), Some(turn))
+        {
+            return Ok(true);
+        }
+        let connection_id = session_client_connection_id(&owner, session);
+        let Some(client) = self.clients.get(&connection_id).map(|c| c.clone()) else {
+            return Ok(false);
+        };
+        let Some(handle) = client
+            .cancel_handles
+            .iter()
+            .find(|entry| entry.openbitfun_session_id == session)
+            .map(|entry| entry.value().clone())
+        else {
+            return Ok(false);
+        };
+        self.executions
+            .cancel(session, &owner, Some(turn), || {
+                self.cancel_pending_permissions_for_remote_session(
+                    &connection_id,
+                    &handle.session_id,
+                );
+                handle.cancel().map_err(|error| error.to_string())
+            })
+            .map_err(OpenBitFunError::service)?;
+        Ok(true)
     }
 
     pub async fn cancel_openbitfun_session(
         self: &Arc<Self>,
         openbitfun_session_id: &str,
     ) -> OpenBitFunResult<bool> {
-        self.cancel_pending_permissions_for_openbitfun_session(openbitfun_session_id);
-        if self
-            .executions
-            .cancel_pending(openbitfun_session_id, None, None)
-        {
-            return Ok(true);
+        if let Some(turn) = self.executions.running_turn_id(openbitfun_session_id) {
+            return self.cancel_admitted_dialog_turn(openbitfun_session_id, &turn);
         }
-        let running = self.executions.running_turn(openbitfun_session_id);
-        if running.is_none() && self.executions.has_session(openbitfun_session_id) {
+        self.cancel_pending_permissions_for_openbitfun_session(openbitfun_session_id);
+        if self.executions.has_session(openbitfun_session_id) {
             return Ok(false);
         }
+        let mut cancelled = false;
         for client in self.clients.iter().map(|entry| entry.value().clone()) {
-            if running
-                .as_ref()
-                .is_some_and(|(owner, _)| owner != &client.client_id)
-            {
-                continue;
-            }
-            let handle = client
+            for handle in client
                 .cancel_handles
                 .iter()
-                .find(|entry| entry.openbitfun_session_id == openbitfun_session_id)
-                .map(|entry| entry.value().clone());
-
-            if let Some(handle) = handle {
-                self.executions
-                    .cancel(
-                        openbitfun_session_id,
-                        &client.client_id,
-                        running.as_ref().map(|(_, turn)| turn.as_str()),
-                        || handle.cancel().map_err(|error| error.to_string()),
-                    )
-                    .map_err(OpenBitFunError::service)?;
-                return Ok(true);
+                .filter(|entry| entry.openbitfun_session_id == openbitfun_session_id)
+            {
+                handle.cancel()?;
+                cancelled = true;
             }
         }
-
-        Ok(false)
+        Ok(cancelled)
     }
 
     fn cancel_pending_permissions_matching(&self, predicate: impl Fn(&PendingPermission) -> bool) {
@@ -2673,6 +2802,7 @@ impl AcpClientService {
         workspace_path: Option<String>,
         remote_connection_id: Option<&str>,
         openbitfun_session_id: &str,
+        fleet_subagent: bool,
     ) -> OpenBitFunResult<(Arc<AcpClientConnection>, PathBuf, String)> {
         if client_id.starts_with(fleet::PREFIX)
             && !workspace_path
@@ -2689,6 +2819,7 @@ impl AcpClientService {
             client_id,
             workspace_path.as_deref(),
             remote_connection_id,
+            fleet_subagent,
         )
         .await?;
         let client = self
@@ -2699,6 +2830,12 @@ impl AcpClientService {
                 OpenBitFunError::service(format!("ACP client is not running: {}", client_id))
             })?;
 
+        if matches!(&client.launch, StartClientConfig::Fleet(target) if target.subagent != fleet_subagent)
+        {
+            return Err(OpenBitFunError::validation(
+                "Cannot change the role of a running ACP session",
+            ));
+        }
         let cwd = workspace_path
             .map(PathBuf::from)
             .or_else(|| std::env::current_dir().ok())
@@ -2713,6 +2850,7 @@ impl AcpClientService {
         workspace_path: Option<String>,
         remote_connection_id: Option<&str>,
         openbitfun_session_id: &str,
+        fleet_subagent: bool,
     ) -> OpenBitFunResult<ResolvedClientSession> {
         let (client, cwd, session_key) = self
             .resolve_client_session(
@@ -2720,6 +2858,7 @@ impl AcpClientService {
                 workspace_path,
                 remote_connection_id,
                 openbitfun_session_id,
+                fleet_subagent,
             )
             .await?;
         let session = client
@@ -2755,6 +2894,7 @@ impl AcpClientService {
                     Some(resolved.cwd.to_string_lossy().into_owned()),
                     remote_connection_id,
                     openbitfun_session_id,
+                    matches!(&resolved.client.launch, StartClientConfig::Fleet(target) if target.subagent),
                 )
                 .await?;
         }
@@ -3156,6 +3296,9 @@ impl AcpClientService {
                 )) as Arc<dyn openbitfun_core::agentic::tools::framework::Tool>
             })
             .collect::<Vec<_>>();
+        if self.fleet_peers.get().is_some() {
+            tools.push(Arc::new(AcpAgentTool::fleet(self.clone())));
+        }
         tools.sort_by(|left, right| left.name().cmp(right.name()));
 
         for tool in tools {

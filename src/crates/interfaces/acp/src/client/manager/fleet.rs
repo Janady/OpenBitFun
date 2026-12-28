@@ -54,6 +54,8 @@ enum Request {
     Open {
         client_id: String,
         workspace_key: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        subagent: bool,
     },
     Write {
         token: String,
@@ -94,6 +96,9 @@ struct WorkspaceCall {
 struct AgentInfo {
     id: String,
     name: String,
+    // An older peer can serve a main session without accepting delegation.
+    #[serde(default)]
+    subagent: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -127,6 +132,12 @@ impl AcpClientService {
         let _ = self.fleet_peers.set(peers);
     }
 
+    pub(in crate::client) fn has_online_acp_peer(&self) -> bool {
+        self.fleet_peers
+            .get()
+            .is_some_and(|peers| peers.devices().iter().any(|d| d.online))
+    }
+
     /// Only called by the same-account mesh host verb, never by a UI command.
     pub async fn handle_fleet_acp(self: &Arc<Self>, mut args: Value) -> Result<Value, String> {
         let request =
@@ -140,10 +151,14 @@ impl AcpClientService {
                 .await
                 .map_err(|_| "Cannot read the ACP configuration on this device.")?
                 .into_iter()
-                .filter(|row| row.availability.as_deref() == Some("ready"))
-                .filter_map(|row| {
-                    let id = row.client_id?;
-                    valid_client(&id).then_some(AgentInfo { id, name: row.name })
+                .filter(|agent| agent.source.availability.as_deref() == Some("ready"))
+                .filter_map(|agent| {
+                    let id = agent.source.client_id?;
+                    valid_client(&id).then_some(AgentInfo {
+                        id,
+                        name: agent.source.name,
+                        subagent: agent.subagent,
+                    })
                 })
                 .collect();
             return Ok(json!(agents));
@@ -151,7 +166,7 @@ impl AcpClientService {
         self.fleet_owner.handle(self, request).await
     }
 
-    pub(super) async fn fleet_mode_sources(&self) -> Vec<SessionModeSource> {
+    pub(super) async fn fleet_mode_sources(&self) -> Vec<CatalogAgent> {
         let Some(peers) = self.fleet_peers.get() else {
             return Vec::new();
         };
@@ -195,14 +210,17 @@ impl AcpClientService {
                     } else {
                         &agent.name
                     };
-                    entries.push(SessionModeSource {
-                        id: format!("{ACP_MODE_PREFIX}{id}"),
-                        name: format!("{name} · {device_name}"),
-                        runtime_kind: Some("acp".into()),
-                        client_id: Some(id),
-                        availability: Some("ready".into()),
-                        status_hint: Some("fleet_acp".into()),
-                        ..Default::default()
+                    entries.push(CatalogAgent {
+                        subagent: agent.subagent,
+                        source: SessionModeSource {
+                            id: format!("{ACP_MODE_PREFIX}{id}"),
+                            name: name.to_owned(),
+                            description: device_name.to_owned(),
+                            runtime_kind: Some("acp".into()),
+                            client_id: Some(id),
+                            availability: Some("ready".into()),
+                            status_hint: Some("fleet_acp".into()),
+                        },
                     });
                 }
                 groups.insert(index, entries);
@@ -243,6 +261,7 @@ impl AcpClientService {
             peers: peers.clone(),
             device_id: device.id,
             client_id: client_id.to_owned(),
+            subagent: false,
             permission_mode: OnceLock::new(),
             supports_stdio: OnceLock::new(),
             workspace_extension: OnceLock::new(),
@@ -256,6 +275,7 @@ pub(super) struct Target {
     peers: Arc<dyn FleetAcpPeers>,
     device_id: String,
     client_id: String,
+    pub(super) subagent: bool,
     pub(super) permission_mode: OnceLock<AcpClientPermissionMode>,
     supports_stdio: OnceLock<bool>,
     workspace_extension: OnceLock<bool>,
@@ -309,6 +329,7 @@ impl Target {
         let request = Request::Open {
             client_id: self.client_id.clone(),
             workspace_key: workspace_key(&session_device, connection_id),
+            subagent: self.subagent,
         };
         let answer = tokio::time::timeout(
             CLIENT_STARTUP_TIMEOUT,

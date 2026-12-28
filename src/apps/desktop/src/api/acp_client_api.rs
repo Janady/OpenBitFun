@@ -5,10 +5,10 @@ use crate::host::HostHandle;
 use crate::host::State;
 use crate::startup_trace::DesktopStartupTrace;
 use openbitfun_acp::client::{
-    AcpAvailableCommand, AcpClientInfo, AcpClientPermissionResponse, AcpClientRequirementProbe,
-    AcpClientStreamEvent, AcpSessionOptions, CreateAcpFlowSessionRecordResponse,
-    SetAcpSessionConfigOptionRequest, SetAcpSessionModelRequest,
-    SubmitAcpPermissionResponseRequest,
+    AcpAvailableCommand, AcpClientInfo, AcpClientListing, AcpClientPermissionResponse,
+    AcpClientRequirementProbe, AcpClientStreamEvent, AcpSessionOptions,
+    CreateAcpFlowSessionRecordResponse, GetAcpClientsRequest, SetAcpSessionConfigOptionRequest,
+    SetAcpSessionModelRequest, SubmitAcpPermissionResponseRequest,
 };
 use openbitfun_core::agentic::image_analysis::ImageContextData;
 use openbitfun_core::service::workspace::WorkspaceInfo;
@@ -334,12 +334,18 @@ pub async fn initialize_acp_clients(
 }
 
 // @backend-command
-pub async fn get_acp_clients(state: State<'_, AppState>) -> Result<Vec<AcpClientInfo>, String> {
+pub async fn get_acp_clients(
+    state: State<'_, AppState>,
+    request: Option<GetAcpClientsRequest>,
+) -> Result<AcpClientListing, String> {
     let service = state
         .acp_client_service
         .as_ref()
         .ok_or_else(|| "ACP client service not initialized".to_string())?;
-    service.list_clients().await.map_err(|e| e.to_string())
+    service
+        .client_listing(request.unwrap_or_default())
+        .await
+        .map_err(|e| e.to_string())
 }
 
 // @backend-command

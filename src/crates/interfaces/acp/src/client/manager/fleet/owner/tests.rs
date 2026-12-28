@@ -190,6 +190,7 @@ async fn configuration_revocation_closes_only_the_affected_agents() {
             client.into(),
             Arc::new(Pipe {
                 client_id: client.into(),
+                subagent: client == "revoked",
                 permission_mode: AcpClientPermissionMode::Ask,
                 readonly: false,
                 endpoint: endpoint.clone(),
@@ -208,19 +209,21 @@ async fn configuration_revocation_closes_only_the_affected_agents() {
     let (disabled, _disabled_input) = add("disabled");
     let (changed, _changed_input) = add("changed");
     let (restricted, _restricted_input) = add("restricted");
+    let (revoked, _revoked_input) = add("revoked");
     assert_eq!(owner.active_count("unchanged"), 1);
     assert_eq!(owner.active_count("removed"), 1);
     drop(input);
     assert_eq!(owner.active_count("removed"), 0);
     let configs = serde_json::from_value(json!({
-        "unchanged": {"command": "agent"},
+        "unchanged": {"command": "agent", "subagent":{"enabled":false}},
+        "revoked": {"command": "agent", "subagent":{"enabled":false}},
         "disabled": {"command": "agent", "enabled": false},
         "restricted": {"command": "agent", "readonly": true},
         "changed": {"command": "agent", "permissionMode": "reject_once"}
     }))
     .unwrap();
     owner.retain_enabled(&configs);
-    for signal in [removed, disabled, changed, restricted] {
+    for signal in [removed, disabled, changed, restricted, revoked] {
         assert!(*signal.borrow());
     }
     assert!(!*unchanged.borrow());

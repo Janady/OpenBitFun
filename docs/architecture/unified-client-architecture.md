@@ -356,10 +356,17 @@ any of them can be the entry, there is no home device, and the user never picks 
   admits other devices.
 - **External ACP agents across devices.** For a local project, the session host includes agents from online
   desktop and CLI peers advertising `fleet_acp_v1` in `get_session_mode_catalog`. The private `fleet_acp`
-  verb accepts only account-device connections. Catalog replies contain client IDs and names. A selection
+  verb accepts only account-device connections. Catalog replies contain client IDs, names and a flag
+  indicating whether the agent accepts delegation. A selection
   binds `acp:fleet:<deviceId>/<clientId>` to the session or its next ACP handoff. The session host owns
   the transcript, model selection, cancellation and permission mailbox. The peer launches its configured
   agent with its own credentials in a separate working directory. SSH sessions retain their SSH catalog.
+  - **ACP mentions.** The session host answers `get_acp_clients({forDelegation: true})` with ready
+    delegation targets. Settings still read the configured clients on the selected device. Only peers
+    advertising delegation for a client appear in mentions, so older peers retain main-session support.
+    The native agent passes the complete `fleet:<deviceId>/<clientId>` reference to `acp__fleet_prompt`.
+    The peer checks delegation access again at launch. Each child has its own ACP session and uses the
+    parent turn's project and permission mailbox. Device names disambiguate matching names in pickers.
   - **Workspace transport.** The peer attaches `openbitfun_workspace` to ACP new, load and resume.
     Agents advertising HTTP MCP receive an authenticated loopback endpoint. Other agents use ACP's
     stdio transport when the peer advertises `workspaceStdio` on open. The peer starts its own

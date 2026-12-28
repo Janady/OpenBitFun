@@ -3570,6 +3570,7 @@ fn command_get_acp_clients(host: &Arc<NativeHost>, args: Value) -> DispatchFutur
     Box::pin(async move {
         let result = crate::get_acp_clients(
             host.command_state("get_acp_clients")?,
+            arg(&args, "request", "get_acp_clients")?,
         ).await;
         CommandResponse(result).finish()
     })

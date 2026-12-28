@@ -35,7 +35,9 @@ Claude Code（用户直接选择的 ACP 主 Agent）
 ## 委派入口和权限
 
 - **直接选用 ACP 主 Agent**。本机绝对工作区路径、宿主已接纳的轮次和 ACP 的 HTTP MCP 能力是派活条件。[客户端桥接](../../src/crates/interfaces/acp/src/client/manager/delegation.rs) 在本机回环地址提供三个工具。会话凭据通过 HTTP 头传递。只有当前轮次可以使用它生成的 `turn_ref`，轮次结束时取消未完成的子任务。
-- **内置主 Agent 选用 ACP**。仍用已注册的 `acp__<client>__prompt`。当该客户端有可委派目标时，普通本地顶层工具调用使用独立的子会话，等待文本返回。子级可以继续派活一次。[协调器](../../src/crates/assembly/core/src/agentic/coordination/coordinator/external_delegation.rs) 复用已有子任务执行、并发许可和结果存储。根为第 0 层，最多两层子任务。嵌套执行拿不到并发名额会直接失败。
+- **内置主 Agent 选用本机 ACP**。使用已注册的 `acp__<client>__prompt`。当该客户端有可委派目标时，普通本地顶层工具调用使用独立的子会话，等待文本返回。子级可以继续派活一次。[协调器](../../src/crates/assembly/core/src/agentic/coordination/coordinator/external_delegation.rs) 复用已有子任务执行、并发许可和结果存储。根为第 0 层，最多两层子任务。嵌套执行拿不到并发名额会直接失败。
+- **内置主 Agent 选用其他设备的 ACP**。在 `@ → ACP` 里选择同账号在线设备上允许委派的智能体。`acp__fleet_prompt` 按引用中的完整标识派发，目标设备在启动前复核权限。文件操作、命令和审批归属发起会话的工作区和轮次。
+- **并行执行**。同一批次中的独立 ACP 调用遵循「子智能体批量调度」，与其他子任务共用「子智能体最大并发数」。同一 ACP 协议会话依次处理请求。取消单个调用只撤销该调用的审批和执行。
 - **授权**。目标须启用并允许作为子 Agent。只读调用者不能派活，自动批准的目标不可选。`reject_once` 调用方只可使用同为 `reject_once` 的目标。授权针对 ACP 协议请求，外部进程仍须由用户信任。子会话隔离对话，共享工作区。
 - **范围**。MCP 目录只列出 ACP 目标。内置 `AgentSpawn` 的统一目录、ACP 调内置、断线重领和远程工作区传输尚未接入。未引入对子任务的中途插话、同级消息或额外调度器。
 

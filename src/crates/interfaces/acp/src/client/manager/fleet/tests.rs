@@ -168,15 +168,18 @@ async fn catalog_is_passive_redacted_and_fails_closed() -> OpenBitFunResult<()> 
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].id, "acp:demo");
     assert_eq!(rows[1].id, format!("acp:{CLIENT}"));
-    assert_eq!(rows[1].name, "Demo · Office");
+    assert_eq!(rows[1].name, "Demo");
     assert_eq!(rows[1].status_hint.as_deref(), Some("fleet_acp"));
-    assert!(rows[1].description.is_empty());
+    assert_eq!(rows[1].description, "Office");
     let catalog = pair
         .owner
         .handle_fleet_acp(json!({"request":{"op":"catalog"}}))
         .await
         .unwrap();
-    assert_eq!(catalog, json!([{"id":"demo", "name":"Demo"}]));
+    assert_eq!(
+        catalog,
+        json!([{"id":"demo", "name":"Demo", "subagent":true}])
+    );
     let record = host
         .create_flow_session_record(temp.path(), "workspace", "/private", CLIENT, None)
         .await?;
@@ -224,6 +227,67 @@ async fn catalog_is_passive_redacted_and_fails_closed() -> OpenBitFunResult<()> 
         vec![json!({"op":"catalog"})]
     );
     assert!(host.clients.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn mentions_are_distinct_from_settings_and_respect_provider_revocation(
+) -> OpenBitFunResult<()> {
+    let temp = tempfile::tempdir()?;
+    let (host, pair) = paired(
+        temp.path(),
+        json!({"name":"Demo","command":"private-command"}),
+    )
+    .await?;
+    let settings = host
+        .client_listing(serde_json::from_value(json!({}))?)
+        .await?;
+    assert_eq!(json!(settings), json!(host.list_clients().await?));
+    assert!(pair.requests.lock().unwrap().is_empty());
+    let mentions = || {
+        host.client_listing(GetAcpClientsRequest {
+            for_delegation: true,
+        })
+    };
+    let rows = json!(mentions().await?);
+    assert_eq!(
+        rows,
+        json!([
+            {"id":"demo","name":"Demo","enabled":true,"toolName":"acp__demo__prompt","showDevice":true},
+            {"id":CLIENT,"name":"Demo","enabled":true,"toolName":"acp__fleet_prompt","deviceName":"Office","showDevice":true}
+        ])
+    );
+    pair.owner
+        .config_service
+        .set_config(
+            CONFIG_PATH,
+            json!({"acpClients":{
+                "demo":{"command":"private-command","subagent":{"enabled":false}}
+            }}),
+        )
+        .await?;
+    let rows = json!(mentions().await?);
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+    assert_eq!(rows[0]["showDevice"], false);
+    assert_eq!(host.mode_catalog_sources(None).await.len(), 2);
+    let error = pair
+        .owner
+        .handle_fleet_acp(json!({"request":{
+            "op":"open","clientId":"demo","workspaceKey":"a".repeat(64),"subagent":true
+        }}))
+        .await
+        .unwrap_err();
+    assert!(
+        error.contains("no longer accepts delegated tasks"),
+        "{error}"
+    );
+    let legacy: AgentInfo = serde_json::from_value(json!({"id":"legacy","name":"Legacy"}))?;
+    assert!(!legacy.subagent);
+    let open = json!({"op":"open","clientId":"demo","workspaceKey":"key"});
+    assert_eq!(
+        json!(serde_json::from_value::<Request>(open.clone())?),
+        open
+    );
     Ok(())
 }
 
@@ -427,5 +491,147 @@ async fn legacy_pi_device_cannot_silently_accept_an_unwired_stdio_server() -> Op
     target.workspace_extension.set(true).unwrap();
     target.select_transport(false, false)?;
     assert!(!target.workspace.stdio.load(Ordering::Acquire));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn interrupted_initialize_releases_the_startup_claim() -> OpenBitFunResult<()> {
+    let root = tempfile::tempdir()?;
+    let marker = root.path().join("started");
+    let script = r#"
+import json, pathlib, sys
+marker = pathlib.Path(sys.argv[1])
+for line in sys.stdin:
+    row = json.loads(line)
+    if row.get('method') == 'initialize':
+        if not marker.exists():
+            marker.touch()
+            continue
+        print(json.dumps(dict(jsonrpc='2.0',id=row['id'],result=dict(protocolVersion=1,agentCapabilities={}))), flush=True)
+"#;
+    let host = service(
+        root.path(),
+        json!({"demo":{
+            "command":"python3","args":["-I","-u","-c",script,marker]
+        }}),
+    )
+    .await?;
+    let start = || host.start_client_for_session("demo", "chat", None, None);
+    let mut first = Box::pin(start());
+    tokio::select! {
+        result = &mut first => panic!("unexpected initialization: {result:?}"),
+        _ = async {
+            while !marker.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        } => {}
+    }
+    drop(first);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !host.clients.is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        start().await
+    })
+    .await
+    .expect("interrupted startup must not block retry")?;
+    host.release_openbitfun_session("chat").await;
+    Ok(())
+}
+
+// Three processes deliberately reuse the same ACP session and permission ids.
+// Their requests must overlap, and cancelling one future must not touch either
+// sibling (or the in-flight call ahead of a waiter on the same connection).
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn independent_acp_calls_overlap_and_cancel_in_isolation() -> OpenBitFunResult<()> {
+    use openbitfun_core::agentic::{
+        tools::{Tool, ToolUseContext},
+        WorkspaceBinding,
+    };
+    let script = r#"
+import json, sys
+def send(**args):
+    print(json.dumps(dict(jsonrpc='2.0', **args)), flush=True)
+for line in sys.stdin:
+    row = json.loads(line)
+    method = row.get('method')
+    if method == 'initialize':
+        send(id=row['id'], result=dict(protocolVersion=1, agentCapabilities={}))
+    elif method == 'session/new':
+        send(id=row['id'], result=dict(sessionId='same'))
+    elif method == 'session/prompt':
+        prompt = row['id']
+        send(id=99, method='session/request_permission', params=dict(sessionId='same',
+            toolCall=dict(toolCallId='same',title='Test action'),
+            options=[dict(optionId='ok',kind='allow_once',name='Allow')]))
+    elif method == 'session/cancel':
+        send(id=prompt, result=dict(stopReason='cancelled'))
+    elif row.get('id') == 99 and 'ok' in line:
+        send(method='session/update',params=dict(sessionId='same',update=dict(
+            sessionUpdate='agent_message_chunk',content=dict(type='text',text=sys.argv[1]))))
+        send(id=prompt, result=dict(stopReason='end_turn'))
+"#;
+    let root = tempfile::tempdir()?;
+    let mut configs = json!({});
+    for id in ["one", "two", "three"] {
+        configs[id] = json!({"command":"python3","args":["-I","-u","-c",script,id]});
+    }
+    let host = service(root.path(), configs.clone()).await?;
+    let mut context = ToolUseContext::for_direct_execution(
+        Some(WorkspaceBinding::new(None, root.path().to_owned())),
+        None,
+        None,
+        None,
+    );
+    context.session_id = Some(uuid::Uuid::new_v4().to_string());
+    let run = |id: &'static str| {
+        let config = serde_json::from_value(configs[id].clone()).unwrap();
+        let tool = AcpAgentTool::new(id.into(), &config, host.clone(), false);
+        let context = context.clone();
+        async move {
+            tool.call_impl(&json!({"prompt":"start","timeout_seconds":15}), &context)
+                .await
+        }
+    };
+    let [first, second, third] = ["one", "two", "three"].map(|id| tokio::spawn(run(id)));
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while host.pending_permissions.len() < 3 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("all three agents must reach approval before any may finish");
+    // A native turn owns all three delegates. A generic stop must continue
+    // to its runtime rather than being consumed by the first ACP connection.
+    assert!(!host.cancel_admitted_dialog_turn(context.session_id.as_deref().unwrap(), "native")?);
+    assert!(run("two").now_or_never().is_none());
+    assert_eq!(host.pending_permissions.len(), 3);
+    first.abort();
+    assert!(first.await.unwrap_err().is_cancelled());
+    let pending: Vec<_> = host
+        .pending_permissions
+        .iter()
+        .map(|r| r.key().clone())
+        .collect();
+    assert_eq!(pending.len(), 2);
+    for permission_id in pending {
+        host.submit_permission_response(SubmitAcpPermissionResponseRequest {
+            permission_id,
+            approve: true,
+            option_id: None,
+        })
+        .await?;
+    }
+    for (expected, task) in [("two", second), ("three", third)] {
+        let result = task.await.unwrap()?;
+        let [openbitfun_agent_tools::ToolResult::Result { data, .. }] = result.as_slice() else {
+            panic!("missing ACP reply");
+        };
+        assert_eq!(data["response"], expected);
+    }
+    host.release_openbitfun_session(context.session_id.as_deref().unwrap())
+        .await;
     Ok(())
 }

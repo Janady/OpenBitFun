@@ -1089,7 +1089,9 @@ async function readAcpMentionCatalog(
   if (device?.hostKind === "cli" && !device.hostCapabilities.includes("acp_client_host_v1")) {
     return { entries: [], notice: "sessions.mentionAcpUnavailable" };
   }
-  const raw = await invokeCommand<unknown>("get_acp_clients", {}, route);
+  // Ask the session owner for its delegation tools. Older hosts ignore the
+  // option and return local settings rows, including disabled clients.
+  const raw = await invokeCommand<unknown>("get_acp_clients", { forDelegation: true }, route);
   if (!Array.isArray(raw)) {
     return { entries: [], notice: "sessions.mentionAcpUnavailable" };
   }
@@ -1104,7 +1106,11 @@ async function readAcpMentionCatalog(
     const toolName = readAcpString(record, ["toolName", "tool_name"]);
     const status = readAcpString(record, ["status"]);
     const command = readAcpString(record, ["command"]);
-    const subtitle = [toolName || id, status === "running" ? tr("common.running") : ""].filter(Boolean).join(" · ");
+    const deviceName = readAcpString(record, ["deviceName", "device_name"]) || device?.name;
+    const subtitle = [
+      record.showDevice === true ? deviceName || unnamedHostLabel() : "",
+      status === "running" ? tr("common.running") : "",
+    ].filter(Boolean).join(" · ");
     entries.push({
       hit: {
         path: `acp:${id}`,
@@ -1117,7 +1123,7 @@ async function readAcpMentionCatalog(
           scope,
         },
       },
-      keywords: ["acp", id, name, toolName, command, status].filter(Boolean),
+      keywords: ["acp", id, name, deviceName ?? "", toolName, command, status].filter(Boolean),
     });
   }
   return { entries };

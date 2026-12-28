@@ -4,8 +4,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use openbitfun_acp::client::{
-    AcpClientPermissionMode, AcpClientStreamEvent, SetAcpSessionConfigOptionRequest,
-    SetAcpSessionModelRequest, SubmitAcpPermissionResponseRequest,
+    AcpClientPermissionMode, AcpClientStreamEvent, GetAcpClientsRequest,
+    SetAcpSessionConfigOptionRequest, SetAcpSessionModelRequest,
+    SubmitAcpPermissionResponseRequest,
 };
 use openbitfun_acp::AcpClientService;
 use openbitfun_core::agentic::image_analysis::ImageContextData;
@@ -299,9 +300,16 @@ pub(crate) async fn initialize_acp_clients() -> Result<Value, String> {
     Ok(Value::Null)
 }
 
-pub(crate) async fn get_acp_clients() -> Result<Value, String> {
+pub(crate) async fn get_acp_clients(args: &Value) -> Result<Value, String> {
+    let request =
+        serde_json::from_value::<Option<GetAcpClientsRequest>>(request_value(args).clone())
+            .map_err(|e| format!("Invalid ACP client listing request: {e}"))?
+            .unwrap_or_default();
     let service = acp_service().await?;
-    let clients = service.list_clients().await.map_err(|e| e.to_string())?;
+    let clients = service
+        .client_listing(request)
+        .await
+        .map_err(|e| e.to_string())?;
     serde_json::to_value(clients).map_err(|e| format!("Failed to serialize ACP clients: {e}"))
 }
 

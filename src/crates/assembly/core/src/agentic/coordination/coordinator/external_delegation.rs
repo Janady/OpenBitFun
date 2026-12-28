@@ -66,6 +66,29 @@ impl ConversationCoordinator {
         })
     }
 
+    /// A direct external tool reuses its own protocol session, so it does
+    /// not pass through the hidden-child scheduler that normally takes a slot.
+    pub async fn acquire_direct_external_slot(
+        &self,
+        context: &ToolUseContext,
+        agent: &str,
+        timeout_seconds: Option<u64>,
+    ) -> OpenBitFunResult<impl Drop + Send> {
+        let deadline = timeout_seconds
+            .filter(|seconds| *seconds > 0)
+            .and_then(|seconds| Instant::now().checked_add(Duration::from_secs(seconds)));
+        let (permits, _) = if context.delegation_policy().nesting_depth > 0 {
+            self.try_nested_external_permit().await?
+        } else {
+            self.acquire_subagent_concurrency_permit(agent, context.cancellation_token(), deadline)
+                .await?
+        };
+        Ok(SubagentConcurrencyPermitGuard::new(
+            permits,
+            agent.to_owned(),
+        ))
+    }
+
     pub(super) async fn try_nested_external_permit(
         &self,
     ) -> OpenBitFunResult<(
@@ -326,6 +349,28 @@ mod tests {
         let child = cancel.child_token();
         drop(turn);
         assert!(child.is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn direct_external_tools_share_and_release_the_subagent_limit() {
+        let coordinator = test_support::test_coordinator().0;
+        let limiter = coordinator.get_subagent_concurrency_limiter().await;
+        let slots = limiter.semaphore.available_permits();
+        let held = limiter
+            .semaphore
+            .clone()
+            .try_acquire_many_owned(slots as u32)
+            .unwrap();
+        let context = ToolUseContext::for_direct_execution(None, None, None, None);
+        let slot = coordinator.acquire_direct_external_slot(&context, "acp:demo", None);
+        tokio::pin!(slot);
+        let mut task = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(std::future::Future::poll(slot.as_mut(), &mut task).is_pending());
+        drop(held);
+        let permit = slot.await.unwrap();
+        assert_eq!(limiter.semaphore.available_permits(), slots - 1);
+        drop(permit);
+        assert_eq!(limiter.semaphore.available_permits(), slots);
     }
 
     #[tokio::test]

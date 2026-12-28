@@ -27,6 +27,14 @@ pub use obf_agent_runtime::host::tools::tool_result_storage;
 pub use obf_agent_runtime::host::tools::tool_snapshot;
 
 #[cfg(feature = "acp-bridge")]
+mod fleet_acp;
+#[cfg(feature = "acp-bridge")]
+pub use fleet_acp::{
+    fleet_acp_tool_definition, fleet_acp_tool_input_schema, validate_fleet_acp_tool_input,
+    FLEET_ACP_TOOL_NAME,
+};
+
+#[cfg(feature = "acp-bridge")]
 pub use acp_tool_bridge::{
     acp_external_agent_tool_input_schema, acp_external_agent_tool_output_schema,
     build_acp_external_agent_tool_definition, build_acp_external_agent_tool_name,

@@ -388,10 +388,13 @@ async fn a_reused_remote_id_does_not_route_permissions_or_stop_to_the_previous_a
             )
             .await
             .is_err());
+        assert!(!session
+            .service
+            .cancel_admitted_dialog_turn(CHAT, "old")
+            .unwrap());
         assert!(session
             .service
-            .cancel_openbitfun_session(CHAT)
-            .await
+            .cancel_admitted_dialog_turn(CHAT, "review")
             .unwrap());
         assert_eq!(second.request().await["method"], "session/cancel");
         second

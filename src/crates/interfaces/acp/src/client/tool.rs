@@ -4,12 +4,14 @@ use async_trait::async_trait;
 use openbitfun_agent_tools::{
     acp_external_agent_tool_input_schema, acp_external_agent_tool_output_schema,
     build_acp_external_agent_tool_definition, build_acp_external_agent_tool_name,
-    build_acp_external_agent_tool_result, render_acp_external_agent_rejected_message,
-    render_acp_external_agent_result_for_assistant, render_acp_external_agent_result_message,
-    render_acp_external_agent_use_message, validate_acp_external_agent_tool_input,
+    build_acp_external_agent_tool_result, fleet_acp_tool_definition, fleet_acp_tool_input_schema,
+    render_acp_external_agent_rejected_message, render_acp_external_agent_result_for_assistant,
+    render_acp_external_agent_result_message, render_acp_external_agent_use_message,
+    validate_acp_external_agent_tool_input, validate_fleet_acp_tool_input,
     AcpExternalAgentToolDefinition, AcpExternalAgentToolDefinitionInput, ToolResult,
     ValidationResult,
 };
+use openbitfun_core::agentic::coordination::get_global_coordinator;
 use openbitfun_core::agentic::tools::framework::{Tool, ToolRenderOptions, ToolUseContext};
 use openbitfun_core::util::errors::{OpenBitFunError, OpenBitFunResult};
 use serde_json::Value;
@@ -19,7 +21,8 @@ use super::manager::AcpClientService;
 
 pub(super) struct AcpAgentTool {
     delegates: bool,
-    client_id: String,
+    // A fleet call takes the exact destination from the selected reference.
+    client_id: Option<String>,
     service: Arc<AcpClientService>,
     definition: AcpExternalAgentToolDefinition,
 }
@@ -34,9 +37,18 @@ impl AcpAgentTool {
         let definition = acp_external_agent_definition_for_config(&client_id, config);
         Self {
             delegates,
-            client_id,
+            client_id: Some(client_id),
             service,
             definition,
+        }
+    }
+
+    pub(super) fn fleet(service: Arc<AcpClientService>) -> Self {
+        Self {
+            delegates: true,
+            client_id: None,
+            service,
+            definition: fleet_acp_tool_definition(),
         }
     }
 
@@ -77,7 +89,11 @@ impl Tool for AcpAgentTool {
     }
 
     fn input_schema(&self) -> Value {
-        acp_external_agent_tool_input_schema()
+        if self.client_id.is_some() {
+            acp_external_agent_tool_input_schema()
+        } else {
+            fleet_acp_tool_input_schema()
+        }
     }
 
     fn output_schema(&self) -> Value {
@@ -96,10 +112,6 @@ impl Tool for AcpAgentTool {
         Some("acp")
     }
 
-    fn is_concurrency_safe(&self, _input: Option<&Value>) -> bool {
-        false
-    }
-
     /// `prompt_agent` applies its own optional `timeout_seconds` contract and
     /// detaches/cancels pending permissions on timeout, so `ToolPipeline` must
     /// not drop the future with a generic fixed deadline.
@@ -107,11 +119,11 @@ impl Tool for AcpAgentTool {
         true
     }
 
-    /// ACP clients are spawned on the host that runs this process and
-    /// `call_impl` never forwards a remote connection id, so the tool cannot
-    /// serve a remote workspace session.
+    /// A fleet client works back on this session host. Neither kind of
+    /// delegation may silently substitute this host for an SSH workspace.
     async fn is_available_in_context(&self, context: Option<&ToolUseContext>) -> bool {
         context.is_none_or(|context| !context.is_remote())
+            && (self.client_id.is_some() || self.service.has_online_acp_peer())
     }
 
     async fn validate_input(
@@ -119,7 +131,11 @@ impl Tool for AcpAgentTool {
         input: &Value,
         _context: Option<&ToolUseContext>,
     ) -> ValidationResult {
-        validate_acp_external_agent_tool_input(input)
+        if self.client_id.is_some() {
+            validate_acp_external_agent_tool_input(input)
+        } else {
+            validate_fleet_acp_tool_input(input)
+        }
     }
 
     fn render_tool_use_message(&self, input: &Value, _options: &ToolRenderOptions) -> String {
@@ -143,6 +159,19 @@ impl Tool for AcpAgentTool {
         input: &Value,
         context: &ToolUseContext,
     ) -> OpenBitFunResult<Vec<ToolResult>> {
+        let client_id = if let Some(id) = &self.client_id {
+            id.as_str()
+        } else {
+            let validation = validate_fleet_acp_tool_input(input);
+            if !validation.result {
+                return Err(OpenBitFunError::tool(
+                    validation.message.unwrap_or_default(),
+                ));
+            }
+            input["client"]
+                .as_str()
+                .ok_or_else(|| OpenBitFunError::tool("Missing ACP client"))?
+        };
         let openbitfun_session_id = context.session_id.clone().ok_or_else(|| {
             OpenBitFunError::tool("ACP tool requires an active OpenBitFun session".to_string())
         })?;
@@ -173,11 +202,19 @@ impl Tool for AcpAgentTool {
                 ));
             }
             self.service
-                .run_delegating_tool(context, &self.client_id, prompt, timeout_seconds)
+                .run_delegating_tool(context, client_id, prompt, timeout_seconds)
                 .await?
         } else {
-            let cancel_workspace_path = workspace_path.clone();
-            let cancel_session_id = openbitfun_session_id.clone();
+            // Delegated children already hold a scheduler permit. Direct
+            // clients (including auto-approved ones) share that same budget.
+            let _permit = match get_global_coordinator() {
+                Some(coordinator) => Some(
+                    coordinator
+                        .acquire_direct_external_slot(context, self.name(), timeout_seconds)
+                        .await?,
+                ),
+                None => None,
+            };
             let wait_cancelled = async {
                 match context.cancellation_token() {
                     Some(token) => token.cancelled().await,
@@ -186,7 +223,7 @@ impl Tool for AcpAgentTool {
             };
             tokio::select! {
                 result = self.service.prompt_agent(
-                    &self.client_id,
+                    client_id,
                     prompt,
                     workspace_path,
                     None,
@@ -195,19 +232,6 @@ impl Tool for AcpAgentTool {
                     timeout_seconds,
                 ) => result?,
                 _ = wait_cancelled => {
-                    let _ = self
-                        .service
-                        .cancel_agent_session(
-                            &self.client_id,
-                            cancel_workspace_path,
-                            cancel_session_id.clone(),
-                            None,
-                        )
-                        .await;
-                    let _ = self
-                        .service
-                        .cancel_openbitfun_session(&cancel_session_id)
-                        .await;
                     return Err(OpenBitFunError::Cancelled(
                         "ACP tool execution cancelled".to_string(),
                     ));
@@ -216,8 +240,7 @@ impl Tool for AcpAgentTool {
         };
 
         Ok(vec![build_acp_external_agent_tool_result(
-            &self.client_id,
-            response,
+            client_id, response,
         )])
     }
 }

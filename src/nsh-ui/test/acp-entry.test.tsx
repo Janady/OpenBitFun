@@ -10,7 +10,8 @@ const WORKSPACE_STDIO_UNAVAILABLE = "fleet_acp_workspace_stdio_unavailable: This
 
 const FLEET_ACP = {
   id: "acp:fleet:worker/claude-code",
-  name: "Claude Code · Studio",
+  name: "Claude Code",
+  description: "Studio",
   clientId: "fleet:worker/claude-code",
   runtimeKind: "acp",
   availability: "ready",
@@ -178,7 +179,7 @@ test("grouped AgentPicker selects an external ACP agent lazily and switches mode
   expect(configSetCalls[0]?.value).toMatchObject({ value: "plan" });
 });
 
-function fleetAcpHost(backend: Backend, sessions: Record<string, unknown>[]) {
+function fleetAcpHost(backend: Backend, sessions: Record<string, unknown>[], workerName = "Studio") {
   return fleetObpHost(backend, {
     fleet: { protocol: 1, cursorState: {}, deviceId: "entry" },
     navigator: { revision: 1, full: true, removedDeviceIds: [], devices: [
@@ -186,7 +187,7 @@ function fleetAcpHost(backend: Backend, sessions: Record<string, unknown>[]) {
       fleetDeviceRow("owner", "Developer host", [{
         workspaceId: "workspace-1", name: "Project", rootPath: "/home/dev/project", sessions,
       }]),
-      fleetDeviceRow("worker", "Studio", []),
+      fleetDeviceRow("worker", workerName, []),
     ] },
   });
 }
@@ -263,15 +264,22 @@ test("the owner refreshes its ACP choices and receives the full peer identity fo
   await app.press("id:sidebar-session-blank");
   await app.waitUntil(() => host.fleetCalls.some(call => call.command === "get_session_mode_catalog"
     && (call.args.request as { sessionId?: string }).sessionId === "blank"));
-  agentModes.push(FLEET_ACP);
+  const custom = { ...FLEET_ACP, id: "acp:fleet:worker/custom", clientId: "fleet:worker/custom", name: "Code · Review" };
+  agentModes.push(FLEET_ACP, custom);
   await app.press("agent-picker");
   await app.hover("label:agent-submenu-external");
   await app.waitFor("label:agent-option-" + FLEET_ACP.id + " >> text:" + FLEET_ACP.name);
   expect(app.shows("label:agent-option-acp:claude-code")).toBe(true);
+  expect(app.shows("label:agent-option-" + FLEET_ACP.id + " >> text:Studio")).toBe(true);
+  expect(app.shows("label:agent-option-" + custom.id + " >> text:Code · Review")).toBe(true);
+  expect(app.shows("label:agent-option-" + custom.id + " >> text:Studio")).toBe(false);
   const hint = "text:The session host checks permissions and runs project tools. The agent’s built-in tools run on the remote device.";
   expect(app.shows(hint)).toBe(true);
   await app.press("label:agent-option-" + FLEET_ACP.id);
   await app.waitFor("label:agent-picker >> text:" + FLEET_ACP.name);
+  await app.waitFor("id:sidebar-session-blank >> text:Claude Code");
+  expect(app.shows("label:agent-picker >> text:Studio")).toBe(false);
+  expect(app.shows("id:sidebar-session-blank >> text:Studio")).toBe(false);
   expect(backend.sessionModeWrites).toEqual([{ sessionId: "blank", workspaceId: "workspace-1", modeId: FLEET_ACP.id }]);
   await app.press("bot-capsule-trigger");
   await app.waitFor("label:acp-model-option-pro");
@@ -288,6 +296,33 @@ test("the owner refreshes its ACP choices and receives the full peer identity fo
   }
   expect(host.fleetCalls.find(call => call.command === "update_session_mode")?.target).toBe("owner");
   expect(host.pageHostCalls).toHaveLength(0);
+});
+
+test("restored ACP sessions keep custom names from old catalogs and hide routing ids when a peer is absent", async () => {
+  const deviceName = "Studio · Desk";
+  const legacyLabel = "Claude · Review · " + deviceName;
+  const saved = [
+    { sessionId: "legacy", sessionName: "From old host", agentType: FLEET_ACP.id },
+    { sessionId: "absent", sessionName: "Offline peer", agentType: "acp:fleet:unreachable/review/bot" },
+  ];
+  const backend = createBackend({
+    agentModes: [...ACP_MODES, { ...FLEET_ACP, name: legacyLabel, description: "" }],
+    sessions: saved.map(row => ({ ...row, workspaceId: "workspace-1", messageCount: 1, lastActiveAt: Date.now() })),
+  });
+  const host = fleetAcpHost(backend, saved.map(row => ({
+    ...fleetSessionRow("owner", "workspace-1", row.sessionId, row.sessionName), agentType: row.agentType,
+  })), deviceName);
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, platform: "web", host: { handlers: host.handlers } });
+  await app.press("id:sidebar-session-legacy");
+  await app.waitFor("label:agent-picker >> text:Claude · Review");
+  await app.waitFor("id:sidebar-session-legacy >> text:Claude · Review");
+  expect(app.shows("label:agent-picker >> text:" + legacyLabel)).toBe(false);
+  expect(app.shows("id:sidebar-session-legacy >> text:" + legacyLabel)).toBe(false);
+  await app.press("id:sidebar-session-absent");
+  await app.waitFor("label:agent-picker >> text:review/bot");
+  await app.waitFor("id:sidebar-session-absent >> text:review/bot");
+  expect(app.shows("label:agent-picker >> text:fleet:unreachable/review/bot")).toBe(false);
+  expect(backend.sessionModeWrites).toHaveLength(0);
 });
 
 test("a missing workspace stdio bridge tells the user which device needs an update without rebinding the ACP", async () => {

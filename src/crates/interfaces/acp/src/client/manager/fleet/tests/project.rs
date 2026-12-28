@@ -126,6 +126,11 @@ async fn edits_the_session_project() -> OpenBitFunResult<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn delegated_agent_edits_the_session_project() -> OpenBitFunResult<()> {
+    check_project("delegated", "delegated_agent_edits_the_session_project").await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn edits_the_session_project_over_stdio() -> OpenBitFunResult<()> {
     // libtest owns main(). Give the inner MCP child the same entry point as
     // the CLI. The CLI integration test checks the exact argv and stdout.
@@ -243,6 +248,7 @@ async fn check_project(mode: &str, test: &str) -> OpenBitFunResult<()> {
         };
         (host, pair, client, "Read source.txt in the project root using a file tool and return only its exact contents. Do not modify anything.")
     } else {
+        let mode = if mode == "delegated" { "http" } else { mode };
         let (host, pair) = paired(
             root.path(),
             json!({"command":"python3", "args":["-I","-u","-c",AGENT,mode,format!("{module}::{test}")]}),
@@ -254,9 +260,6 @@ async fn check_project(mode: &str, test: &str) -> OpenBitFunResult<()> {
         .map_err(OpenBitFunError::service)?;
     let session = "test-project";
     let timeout = if live { 120 } else { 30 };
-    host.admit_dialog_turn(session, "turn", &client, prompt, prompt, None, None)
-        .await
-        .map_err(OpenBitFunError::service)?;
     let mut answer = String::new();
     let permission = async {
         loop {
@@ -268,22 +271,68 @@ async fn check_project(mode: &str, test: &str) -> OpenBitFunResult<()> {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     };
-    let stream = host.prompt_agent_stream(
-        &client,
-        prompt.into(),
-        Some(project.display().to_string()),
-        None,
-        session.into(),
-        Some("turn"),
-        None,
-        Some(timeout),
-        |event| {
-            if let AcpClientStreamEvent::AgentText(text) = event {
-                answer.push_str(&text);
-            }
-            Ok(())
-        },
-    );
+    let stream = async {
+        if mode == "delegated" {
+            use openbitfun_core::agentic::{tools::framework::ToolUseContext, WorkspaceBinding};
+            host.initialize_all().await?;
+            let delegates = json!(
+                host.client_listing(GetAcpClientsRequest {
+                    for_delegation: true
+                })
+                .await?
+            );
+            let row = &delegates[1];
+            assert_eq!(row["id"], client);
+            let tool = get_global_tool_registry()
+                .read()
+                .await
+                .get_tool(row["toolName"].as_str().unwrap())
+                .expect("advertised ACP tool");
+            let mut context = ToolUseContext::for_direct_execution(
+                Some(WorkspaceBinding::new(None, project.clone())),
+                None,
+                None,
+                None,
+            );
+            context.session_id = Some(session.into());
+            context.dialog_turn_id = Some("turn".into());
+            context.tool_call_id = Some("delegate".into());
+            assert!(tool.is_available_in_context(Some(&context)).await);
+            let result = tool
+                .call_impl(
+                    &json!({"client":client,"prompt":prompt,"timeout_seconds":timeout}),
+                    &context,
+                )
+                .await?;
+            let [openbitfun_agent_tools::ToolResult::Result { data, .. }] = result.as_slice()
+            else {
+                panic!("missing ACP result");
+            };
+            assert_eq!(data["client_id"], client);
+            answer = data["response"].as_str().unwrap().to_owned();
+            return Ok(());
+        }
+        host.admit_dialog_turn(session, "turn", &client, prompt, prompt, None, None)
+            .await
+            .map_err(OpenBitFunError::service)?;
+        host.prompt_agent_stream(
+            &client,
+            prompt.into(),
+            Some(project.display().to_string()),
+            None,
+            session.into(),
+            Some("turn"),
+            None,
+            Some(timeout),
+            |event| {
+                if let AcpClientStreamEvent::AgentText(text) = event {
+                    answer.push_str(&text);
+                }
+                Ok(())
+            },
+        )
+        .await
+    };
     tokio::select! {
         result = stream => {
             if let Err(error) = result {
@@ -328,6 +377,11 @@ async fn check_project(mode: &str, test: &str) -> OpenBitFunResult<()> {
     if mode == "local" {
         assert!(!requests.iter().any(|r| r["op"] == "open"));
         return Ok(());
+    }
+    if mode == "delegated" {
+        assert!(requests
+            .iter()
+            .any(|r| r["op"] == "open" && r["subagent"] == true));
     }
     assert!(requests
         .iter()
