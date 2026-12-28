@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { enUSMessages } from "../src/locales/en-US";
 import { composerValue, createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession } from "./support";
 
 const desktop = { width: 1440, height: 900, platform: "macos" as const };
@@ -771,6 +772,11 @@ for (const remote of [false, true]) {
     await app.press("harness-open-session");
     await app.waitFor("text:Composing on B");
     await app.type("composer", "@");
+    if (remote) {
+      await app.press("id:mention-source-acp");
+      await app.waitFor(enUSMessages["sessions.mentionAcpRemote"]);
+      expect(host.fleetCalls.some(call => call.command === "get_acp_clients")).toBe(false);
+    }
     await app.press("id:mention-source-mcp");
     // Remote workspaces read the owner's MCP catalog too; the host filters out
     // servers that cannot run there instead of the composer hiding the source.
@@ -815,6 +821,8 @@ test("the composer references workspaces, devices, models, and enabled ACP agent
   await app.type("composer", "via @");
   await app.press("id:mention-source-acp");
   await app.waitFor("mention-option-OpenCode");
+  await app.waitFor("label:mention-option-OpenCode >> text:Running");
+  expect(app.shows("text:run_opencode_agent")).toBe(false);
   expect(app.shows("mention-option-Codex CLI")).toBe(false);
   await app.press("mention-option-OpenCode");
   await app.waitFor("composer-prompt-reference-acp-OpenCode");
@@ -855,8 +863,211 @@ test("the composer plus menu opens the ACP picker directly", async () => {
   await app.press("composer-plus");
   await app.press("composer-acp");
   await app.waitFor("mention-option-OpenCode");
+  expect(app.shows("id:mention-acp-models-opencode")).toBe(false);
   await app.press("mention-option-OpenCode");
   await app.waitFor("composer-prompt-reference-acp-OpenCode");
+});
+
+const fleetAcp = {
+  id: "fleet:dev-cli/opencode", name: "OpenCode", enabled: true,
+  deviceName: "Build box", toolName: "acp__fleet_prompt",
+};
+
+const localAcpWithModels = {
+  id: "opencode", name: "OpenCode", enabled: true, supportsModelSelection: true,
+  defaultModelId: "fast", toolName: "acp__opencode__prompt",
+};
+
+test("inline ACP offers keyboard model selection for just one reference and keeps default insertion immediate", async () => {
+  const backend = createBackend({ acpClients: [localAcpWithModels] });
+  const base = backend.handlers["openbitfun.invoke"];
+  const requests: unknown[] = [];
+  backend.handlers["openbitfun.invoke"] = data => {
+    const args = data as { action?: string; request?: unknown };
+    if (args.action === "get_acp_delegation_models") {
+      requests.push(args.request);
+      return { ok: true, value: { clientId: "opencode", defaultModelId: "fast", availableModels: [
+        { id: "fast", name: "Fast" }, { id: "review/v2", name: "Review" },
+      ] } };
+    }
+    return base(data);
+  };
+  const app = await open("../App.tsx", { ...desktop, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.type("composer", "Check @opencode");
+  await app.waitFor("id:mention-acp-models-opencode");
+  expect(requests).toHaveLength(0);
+  await app.keyboard.press("right");
+  await app.waitFor("mention-option-Review");
+  expect(requests).toEqual([{ clientId: "opencode", workspaceId: "workspace-1" }]);
+  await app.type("composer", "review");
+  await app.waitFor("mention-option-Review");
+  expect(app.shows("mention-option-Fast")).toBe(false);
+  await app.keyboard.press("left");
+  await app.waitFor("mention-option-OpenCode");
+  expect(composerValue(app)).toBe("Check @opencode");
+  await app.keyboard.press("right");
+  await app.waitFor("mention-option-Review");
+  await app.keyboard.press("down");
+  await app.submit("composer");
+  await app.waitFor("composer-prompt-reference-acp-OpenCode · review/v2");
+  await app.type("composer", "then @");
+  await app.press("id:mention-source-acp");
+  await app.waitFor("mention-option-OpenCode");
+  await app.submit("composer");
+  await app.waitFor("composer-prompt-reference-acp-OpenCode");
+  await app.press("Send");
+  expect(backend.calls.find(call => call.action === "submit_user_message")?.request).toMatchObject({
+    text: 'Check ACP "OpenCode" (client: "opencode", tool: "acp__opencode__prompt", model_id: "review/v2") ' +
+      'then ACP "OpenCode" (client: "opencode", tool: "acp__opencode__prompt")',
+  });
+  await app.waitFor("user-prompt-reference-acp-OpenCode · review/v2");
+});
+
+test("the plus ACP picker searches models within the selected client and keeps quoted ids intact", async () => {
+  const backend = createBackend({ acpClients: [localAcpWithModels] });
+  const base = backend.handlers["openbitfun.invoke"];
+  let reads = 0;
+  const modelId = 'provider/model "large"';
+  backend.handlers["openbitfun.invoke"] = data => {
+    if ((data as { action?: string }).action === "get_acp_delegation_models") {
+      reads++;
+      return { ok: true, value: { clientId: "opencode", availableModels: [
+        { id: "fast", name: "Fast" }, { id: modelId, name: "Reasoning" },
+      ] } };
+    }
+    return base(data);
+  };
+  const app = await open("../App.tsx", { ...desktop, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.press("composer-plus");
+  await app.press("composer-acp");
+  await app.type("mention-query", "opencode");
+  await app.waitFor("id:mention-acp-models-opencode");
+  await app.press("id:mention-acp-models-opencode");
+  await app.waitFor("mention-option-Fast");
+  await app.type("mention-query", "large");
+  await app.waitFor("mention-option-Reasoning");
+  expect(app.shows("mention-option-Fast")).toBe(false);
+  expect(reads).toBe(1);
+  await app.press("mention-option-Reasoning");
+  await app.waitFor(`composer-prompt-reference-acp-OpenCode · ${modelId}`);
+  await app.press("Send");
+  expect(backend.calls.find(call => call.action === "submit_user_message")?.request).toMatchObject({
+    text: `ACP "OpenCode" (client: "opencode", tool: "acp__opencode__prompt", model_id: ${JSON.stringify(modelId)})`,
+  });
+});
+
+test("a late model reply cannot replace choices for another ACP client with the same name", async () => {
+  const { backendConnection, installBackendConnection } = await import("../src/bridge");
+  const { browseMentionAcpModels, closeMention, leaveMentionAcpModels, mentionHits, mentionLoading, openMention } =
+    await import("../src/mentionStore");
+  const { effect } = await import("nsh");
+  const previous = backendConnection();
+  const idle = () => new Promise<void>(resolve => effect(() => { if (!mentionLoading()) resolve(); }));
+  let release!: () => void;
+  const slow = new Promise<void>(resolve => { release = resolve; });
+  let count = 0;
+  installBackendConnection({ ...previous, async invoke(command) {
+    if (command === "get_acp_clients") return [localAcpWithModels, { ...fleetAcp, supportsModelSelection: true }];
+    if (command === "get_acp_delegation_models") {
+      if (++count === 1) {
+        await slow;
+        return { clientId: "opencode", availableModels: [{ id: "late", name: "Late" }] };
+      }
+      return { clientId: fleetAcp.id, availableModels: [{ id: "wanted", name: "Wanted" }] };
+    }
+    return [];
+  } });
+  try {
+    openMention(undefined, "acp");
+    await idle();
+    browseMentionAcpModels(mentionHits()[0]!);
+    expect(mentionLoading()).toBe(true);
+    leaveMentionAcpModels();
+    await idle();
+    browseMentionAcpModels(mentionHits()[1]!);
+    await idle();
+    release();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(mentionHits().map(hit => hit.name)).toEqual(["Wanted"]);
+    expect(mentionHits()[0]?.prompt?.token).toContain('client: "fleet:dev-cli/opencode"');
+  } finally {
+    closeMention();
+    release();
+    installBackendConnection(previous);
+  }
+});
+
+test("the ACP model list handles unavailable agents, retries and empty options without changing the draft", async () => {
+  const backend = createBackend({ acpClients: [localAcpWithModels] });
+  const base = backend.handlers["openbitfun.invoke"];
+  let state: "failed" | "empty" | "unsupported" = "failed";
+  backend.handlers["openbitfun.invoke"] = data => {
+    if ((data as { action?: string }).action === "get_acp_delegation_models") {
+      return state === "empty"
+        ? { ok: true, value: { clientId: "opencode", availableModels: [] } }
+        : { ok: false, error: state === "failed" ? "timeout" : "unknown command: get_acp_delegation_models" };
+    }
+    return base(data);
+  };
+  const app = await open("../App.tsx", { ...desktop, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.type("composer", "Ask @");
+  await app.press("id:mention-source-acp");
+  await app.press("id:mention-acp-models-opencode");
+  await app.waitFor(enUSMessages["sessions.mentionAcpModelsFailed"]);
+  state = "empty";
+  await app.press("mention-retry-catalog");
+  await app.waitFor(enUSMessages["sessions.mentionAcpModelsEmpty"]);
+  await app.submit("composer");
+  expect(backend.actions()).not.toContain("submit_user_message");
+  expect(composerValue(app)).toBe("Ask @");
+  await app.press("mention-acp-models-back");
+  await app.press("mention-option-OpenCode");
+  await app.waitFor("composer-prompt-reference-acp-OpenCode");
+  state = "unsupported";
+  await app.press("composer-plus");
+  await app.press("composer-acp");
+  await app.press("id:mention-acp-models-opencode");
+  await app.waitFor(enUSMessages["sessions.mentionAcpModelsUnavailable"]);
+  expect(app.shows("mention-retry-catalog")).toBe(false);
+});
+
+test("the ACP shortcut distinguishes same-name agents and searches by device without changing the inserted name", async () => {
+  const backend = createBackend({ acpClients: [
+    { id: "opencode", name: "OpenCode", enabled: true, toolName: "acp__opencode__prompt", showDevice: true },
+    { ...fleetAcp, showDevice: true },
+    { id: "hidden", name: "Main only", enabled: true, subagent: { enabled: false } },
+  ] });
+  const app = await open("../App.tsx", { ...desktop, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.press("composer-plus");
+  await app.press("composer-acp");
+  await app.waitFor("id:mention-result-list >> text:Build box");
+  expect(app.count("label:mention-option-OpenCode")).toBe(2);
+  expect(app.shows("mention-option-Main only")).toBe(false);
+  expect(app.shows("id:mention-result-list >> text:acp__fleet_prompt")).toBe(false);
+  await app.type("mention-query", "Build box");
+  await app.waitUntil(() => app.count("label:mention-option-OpenCode") === 1);
+  await app.press("mention-option-OpenCode");
+  await app.waitFor("composer-prompt-reference-acp-OpenCode");
+  await app.press("Send");
+  expect(backend.calls.find(call => call.action === "submit_user_message")?.request).toMatchObject({
+    text: 'ACP "OpenCode" (client: "fleet:dev-cli/opencode", tool: "acp__fleet_prompt")',
+  });
+});
+
+test("an empty ACP catalog and a search with no matches have different guidance", async () => {
+  const backend = createBackend({ acpClients: [] });
+  const app = await open("../App.tsx", { ...desktop, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.type("composer", "@");
+  await app.press("id:mention-source-acp");
+  await app.waitFor(enUSMessages["sessions.mentionAcpEmpty"]);
+  await app.type("composer", "zzmissing");
+  await app.waitFor("No references match “zzmissing”");
+  expect(app.shows(enUSMessages["sessions.mentionAcpEmpty"])).toBe(false);
 });
 
 test("model and ACP mention sources distinguish retryable errors from unavailable hosts", async () => {
@@ -915,6 +1126,17 @@ test("model and ACP mention sources distinguish retryable errors from unavailabl
 
 test("the fleet composer references cross-device workspaces, runtime devices, fleet models, and routes ACP", async () => {
   const { backend } = promptReferenceBackend();
+  const base = backend.handlers["openbitfun.invoke"];
+  backend.handlers["openbitfun.invoke"] = data => {
+    const args = data as { action?: string; request?: { forDelegation?: boolean } };
+    if (args.action === "get_acp_clients") return {
+      ok: true, value: args.request?.forDelegation ? [{ ...fleetAcp, supportsModelSelection: true }] : [],
+    };
+    if (args.action === "get_acp_delegation_models") return { ok: true, value: {
+      clientId: fleetAcp.id, availableModels: [{ id: "flash-300k", name: "Flash" }],
+    } };
+    return base(data);
+  };
   const host = fleetObpHost(backend, {
     fleet: { protocol: 1, cursorState: {}, deviceId: "dev-a" },
     navigator: {
@@ -985,9 +1207,20 @@ test("the fleet composer references cross-device workspaces, runtime devices, fl
   await app.type("composer", "with @");
   await app.press("id:mention-source-acp");
   await app.waitFor("mention-option-OpenCode");
-  expect(host.fleetCalls.find(call => call.command === "get_acp_clients")).toMatchObject({ target: "dev-b" });
-  await app.press("mention-option-OpenCode");
-  await app.waitFor("composer-prompt-reference-acp-OpenCode");
+  expect(host.fleetCalls.find(call => call.command === "get_acp_clients")).toMatchObject({
+    target: "dev-b", args: { request: { forDelegation: true } },
+  });
+  expect(app.shows("id:mention-result-list >> text:Build box")).toBe(false);
+  expect(app.shows("id:mention-result-list >> text:acp__fleet_prompt")).toBe(false);
+  expect(app.shows("id:mention-result-list >> text:fleet:dev-cli/opencode")).toBe(false);
+  expect(host.fleetCalls.some(call => call.command === "get_acp_delegation_models")).toBe(false);
+  await app.press("id:mention-acp-models-fleet:dev-cli/opencode");
+  await app.waitFor("mention-option-Flash");
+  expect(host.fleetCalls.find(call => call.command === "get_acp_delegation_models")).toMatchObject({
+    target: "dev-b", args: { request: { clientId: fleetAcp.id, workspaceId: "ws-b" } },
+  });
+  await app.press("mention-option-Flash");
+  await app.waitFor("composer-prompt-reference-acp-OpenCode · flash-300k");
 
   await app.press("Send");
   expect(host.fleetCalls.find(call => call.command === "submit_user_message")).toMatchObject({
@@ -999,7 +1232,7 @@ test("the fleet composer references cross-device workspaces, runtime devices, fl
           'Run in Workspace "CI repo" (id: "ws-cli", path: "/srv/ci", device: "dev-cli") ' +
           'on Device "Build box" (id: "dev-cli") ' +
           'using Model "Claude Sonnet · Entry" (id: "fleet:dev-a/cfg-a1", model: "claude-sonnet-4") ' +
-          'with ACP "OpenCode" (client: "opencode", tool: "run_opencode_agent")',
+          'with ACP "OpenCode" (client: "fleet:dev-cli/opencode", tool: "acp__fleet_prompt", model_id: "flash-300k")',
       },
     },
   });

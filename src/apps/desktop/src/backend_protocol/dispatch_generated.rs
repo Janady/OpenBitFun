@@ -225,6 +225,7 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("generate_insights", NativeCommandSupport::Native),
     ("generate_session_title", NativeCommandSupport::Native),
     ("get_acp_clients", NativeCommandSupport::Native),
+    ("get_acp_delegation_models", NativeCommandSupport::Native),
     ("get_acp_session_commands", NativeCommandSupport::Native),
     ("get_acp_session_options", NativeCommandSupport::Native),
     ("get_agent_profile_config", NativeCommandSupport::Native),
@@ -643,6 +644,7 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("send_background_command_input", NativeCommandSupport::Native),
     ("send_mcp_app_message", NativeCommandSupport::Native),
     ("send_system_notification", NativeCommandSupport::Adapter),
+    ("set_acp_client_default_model", NativeCommandSupport::Native),
     ("set_acp_client_permission_mode", NativeCommandSupport::Native),
     ("set_acp_session_config_option", NativeCommandSupport::Native),
     ("set_acp_session_model", NativeCommandSupport::Native),
@@ -994,6 +996,7 @@ pub(super) fn dispatch<'a>(
         "generate_insights" => command_generate_insights(host, args),
         "generate_session_title" => command_generate_session_title(host, args),
         "get_acp_clients" => command_get_acp_clients(host, args),
+        "get_acp_delegation_models" => command_get_acp_delegation_models(host, args),
         "get_acp_session_commands" => command_get_acp_session_commands(host, args),
         "get_acp_session_options" => command_get_acp_session_options(host, args),
         "get_agent_profile_config" => command_get_agent_profile_config(host, args),
@@ -1412,6 +1415,7 @@ pub(super) fn dispatch<'a>(
         "send_background_command_input" => command_send_background_command_input(host, args),
         "send_mcp_app_message" => command_send_mcp_app_message(host, args),
         "send_system_notification" => super::native_commands::send_system_notification(host, args),
+        "set_acp_client_default_model" => command_set_acp_client_default_model(host, args),
         "set_acp_client_permission_mode" => command_set_acp_client_permission_mode(host, args),
         "set_acp_session_config_option" => command_set_acp_session_config_option(host, args),
         "set_acp_session_model" => command_set_acp_session_model(host, args),
@@ -3570,6 +3574,18 @@ fn command_get_acp_clients(host: &Arc<NativeHost>, args: Value) -> DispatchFutur
     Box::pin(async move {
         let result = crate::get_acp_clients(
             host.command_state("get_acp_clients")?,
+            arg(&args, "request", "get_acp_clients")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_get_acp_delegation_models(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::get_acp_delegation_models(
+            host.command_state("get_acp_delegation_models")?,
+            arg(&args, "request", "get_acp_delegation_models")?,
         ).await;
         CommandResponse(result).finish()
     })
@@ -7919,6 +7935,17 @@ fn command_send_mcp_app_message(host: &Arc<NativeHost>, args: Value) -> Dispatch
         let result = crate::send_mcp_app_message(
             host.command_state("send_mcp_app_message")?,
             arg(&args, "request", "send_mcp_app_message")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_set_acp_client_default_model(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::set_acp_client_default_model(
+            host.command_state("set_acp_client_default_model")?,
+            arg(&args, "request", "set_acp_client_default_model")?,
         ).await;
         CommandResponse(result).finish()
     })

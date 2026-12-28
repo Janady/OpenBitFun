@@ -749,6 +749,17 @@ fn permission_decision_input(
 
 const SUBAGENT_LAUNCH_TOOL_NAMES: &[&str] = &["Task", "AgentSpawn", "AgentFork"];
 
+/// The SDK's batch policy identifies subagent launches by their built-in
+/// tool names. Classify registered ACP delegates the same way for scheduling
+/// only, keeping their real identity for permissions, execution and results.
+fn batch_policy_name<'a>(name: &'a str, tool: Option<&ToolRef>) -> &'a str {
+    if tool.and_then(|tool| tool.dynamic_provider_id()) == Some("acp") {
+        "AgentSpawn"
+    } else {
+        name
+    }
+}
+
 /// Native hook session facts derived from one tool task.
 fn native_hook_session_facts<'a>(
     context: &'a ToolExecutionContext,
@@ -2035,7 +2046,7 @@ impl ToolPipeline {
                     .map(|tool| tool.is_concurrency_safe(Some(task.effective_arguments())))
                     .unwrap_or(false);
                 let concurrency_safe = tool_call_concurrency_safe_for_batch(
-                    task.effective_tool_name(),
+                    batch_policy_name(task.effective_tool_name(), tool.as_ref()),
                     tool_is_concurrency_safe,
                     subagent_call_count,
                     subagent_batch_execution_policy,
@@ -2752,13 +2763,6 @@ impl ToolPipeline {
             .map(|(_, invocation, _)| invocation.effective_tool_name.clone())
             .collect::<Vec<_>>();
 
-        let subagent_call_count = resolved_tool_calls
-            .iter()
-            .filter(|(_, invocation, _)| {
-                SUBAGENT_LAUNCH_TOOL_NAMES.contains(&invocation.effective_tool_name.as_str())
-            })
-            .count();
-
         // Hold only the small counters while the scheduler runs. Its return path
         // covers success, timeouts, cancellation and failed programs alike.
         #[cfg(feature = "ptc-runtime")]
@@ -2788,14 +2792,16 @@ impl ToolPipeline {
         // are validated only after its new session hooks become visible.
         let mut segments = Vec::new();
         let mut segment = Vec::new();
+        let mut subagent_call_count = 0;
         {
             let registry = self.tool_registry.read().await;
             for (task_id, name) in task_ids.iter().zip(&tool_names) {
                 segment.push(task_id.clone());
-                if registry
-                    .get_tool(name)
-                    .is_some_and(|tool| tool.invalidates_tool_preflight())
-                {
+                let tool = registry.get_tool(name);
+                if SUBAGENT_LAUNCH_TOOL_NAMES.contains(&batch_policy_name(name, tool.as_ref())) {
+                    subagent_call_count += 1;
+                }
+                if tool.is_some_and(|tool| tool.invalidates_tool_preflight()) {
                     segments.push(std::mem::take(&mut segment));
                 }
             }
@@ -5061,6 +5067,147 @@ mod tests {
             test_tool_execution_context(),
             ToolExecutionOptions::default(),
         )
+    }
+
+    struct BatchProbe {
+        name: &'static str,
+        provider: Option<&'static str>,
+        readonly: bool,
+        active: Arc<AtomicUsize>,
+        barrier: Option<Arc<tokio::sync::Barrier>>,
+    }
+
+    #[async_trait]
+    impl Tool for BatchProbe {
+        fn name(&self) -> &str {
+            self.name
+        }
+
+        fn dynamic_provider_id(&self) -> Option<&str> {
+            self.provider
+        }
+
+        async fn description(&self) -> OpenBitFunResult<String> {
+            Ok(self.name.into())
+        }
+
+        fn short_description(&self) -> String {
+            self.name.into()
+        }
+
+        fn input_schema(&self) -> serde_json::Value {
+            json!({"type":"object"})
+        }
+
+        fn is_readonly(&self) -> bool {
+            self.readonly
+        }
+
+        fn permission_intents(
+            &self,
+            _: &serde_json::Value,
+            _: &ToolUseContext,
+        ) -> OpenBitFunResult<Vec<PermissionIntent>> {
+            Ok(Vec::new())
+        }
+
+        async fn call_impl(
+            &self,
+            _: &serde_json::Value,
+            _: &ToolUseContext,
+        ) -> OpenBitFunResult<Vec<ToolResult>> {
+            let previous = self.active.fetch_add(1, Ordering::SeqCst);
+            if let Some(barrier) = &self.barrier {
+                barrier.wait().await;
+            } else {
+                assert_eq!(previous, 0, "unexpected concurrent call to {}", self.name);
+                tokio::task::yield_now().await;
+            }
+            self.active.fetch_sub(1, Ordering::SeqCst);
+            Ok(vec![ToolResult::Result {
+                data: json!({"name":self.name}),
+                result_for_assistant: None,
+                image_attachments: None,
+            }])
+        }
+    }
+
+    #[tokio::test]
+    async fn acp_delegates_obey_subagent_batch_policy() {
+        use SubagentBatchExecutionPolicy::{ForceParallel, SafeOnly, Serial};
+        let local = [
+            "acp__antigravity__prompt",
+            "acp__claude-code__prompt",
+            "acp__codex__prompt",
+        ];
+        let mixed = [local[0], "acp__fleet_prompt", local[2]];
+        // Distinct remote destinations share the same registry entry.
+        let fleet = ["acp__fleet_prompt"; 3];
+        for (names, policy, readonly, allow_parallel, overlap) in [
+            (local, ForceParallel, false, true, true),
+            (mixed, ForceParallel, false, true, true),
+            (fleet, ForceParallel, false, true, true),
+            (local, SafeOnly, true, true, true),
+            (local, SafeOnly, false, true, false),
+            (mixed, Serial, true, true, false),
+            (mixed, ForceParallel, false, false, false),
+            // A similar name from another provider must not boost a lone writable delegate.
+            (
+                [local[0], "Read", "acp__other__prompt"],
+                ForceParallel,
+                false,
+                true,
+                false,
+            ),
+        ] {
+            let pipeline = test_tool_pipeline();
+            let active = Arc::new(AtomicUsize::new(0));
+            let barrier = overlap.then(|| Arc::new(tokio::sync::Barrier::new(names.len())));
+            for (index, name) in names.into_iter().enumerate() {
+                if names[..index].contains(&name) {
+                    continue;
+                }
+                let provider = match name {
+                    "Read" => None,
+                    "acp__other__prompt" => Some("other"),
+                    _ => Some("acp"),
+                };
+                pipeline
+                    .tool_registry
+                    .write()
+                    .await
+                    .register_tool(Arc::new(BatchProbe {
+                        name,
+                        provider,
+                        readonly: readonly || name == "Read",
+                        active: active.clone(),
+                        barrier: barrier.clone(),
+                    }));
+            }
+            let options = ToolExecutionOptions {
+                allow_parallel,
+                subagent_batch_execution_policy: policy,
+                ..Default::default()
+            };
+            let calls = names
+                .iter()
+                .enumerate()
+                .map(|(i, name)| test_tool_call(&format!("call-{i}"), name))
+                .collect();
+            let results = timeout(
+                Duration::from_secs(5),
+                pipeline.execute_tools(calls, test_tool_execution_context(), options),
+            )
+            .await
+            .expect("delegates did not reach the barrier together")
+            .unwrap();
+            assert_eq!(results.len(), names.len());
+            for (result, name) in results.iter().zip(names) {
+                assert!(!result.result.is_error, "{:?}", result.result);
+                assert_eq!(result.effective_tool_name, name);
+                assert_eq!(result.result.result["name"], name);
+            }
+        }
     }
 
     #[cfg(feature = "external-sources")]

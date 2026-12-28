@@ -143,6 +143,13 @@ impl ToolUseContext {
         delegation_policy_from_custom_data(&self.custom_data)
     }
 
+    /// Available only to tools whose invocation receives the current request.
+    pub fn turn_user_request(&self) -> Option<&str> {
+        self.custom_data
+            .get(TURN_USER_REQUEST)
+            .and_then(Value::as_str)
+    }
+
     pub fn workspace_id(&self) -> Option<&str> {
         self.workspace
             .as_ref()
@@ -353,7 +360,13 @@ pub(crate) fn build_tool_use_context_for_task(
     if matches!(
         task.invocation.effective_tool_name.as_str(),
         "Skill" | "Write" | "Edit"
-    ) {
+    ) || (task.effective_tool_name().starts_with("acp__")
+        && task
+            .options
+            .current_user_message
+            .as_deref()
+            .is_some_and(|s| s.contains("ACP \"")))
+    {
         if let Some(request) = &task.options.current_user_message {
             context
                 .custom_data
@@ -1990,6 +2003,23 @@ mod task_context_tests {
             },
             ToolExecutionOptions::default(),
         )
+    }
+
+    #[test]
+    fn acp_prompt_receives_only_the_current_turns_reference() {
+        let mut task = task_with_context_vars();
+        let request =
+            r#"ACP "Demo" (client: "fleet:a/demo", tool: "acp__fleet_prompt", model_id: "m")"#;
+        task.options.current_user_message = Some(request.into());
+        let context =
+            |task: &ToolTask| build_tool_use_context_for_task(task, None, CancellationToken::new());
+        assert_eq!(context(&task).turn_user_request(), None);
+        for tool in ["acp__fleet_prompt", "acp__demo__prompt"] {
+            task.invocation.effective_tool_name = tool.into();
+            assert_eq!(context(&task).turn_user_request(), Some(request));
+        }
+        task.options.current_user_message = Some("follow up".into());
+        assert_eq!(context(&task).turn_user_request(), None);
     }
 
     #[test]

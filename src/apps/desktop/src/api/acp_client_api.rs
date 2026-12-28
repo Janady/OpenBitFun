@@ -5,9 +5,10 @@ use crate::host::HostHandle;
 use crate::host::State;
 use crate::startup_trace::DesktopStartupTrace;
 use openbitfun_acp::client::{
-    AcpAvailableCommand, AcpClientInfo, AcpClientPermissionResponse, AcpClientRequirementProbe,
-    AcpClientStreamEvent, AcpSessionOptions, CreateAcpFlowSessionRecordResponse,
-    SetAcpSessionConfigOptionRequest, SetAcpSessionModelRequest,
+    AcpAvailableCommand, AcpClientInfo, AcpClientListing, AcpClientPermissionResponse,
+    AcpClientRequirementProbe, AcpClientStreamEvent, AcpDelegationModels, AcpSessionOptions,
+    CreateAcpFlowSessionRecordResponse, GetAcpClientsRequest, GetAcpDelegationModelsRequest,
+    SetAcpClientDefaultModelRequest, SetAcpSessionConfigOptionRequest, SetAcpSessionModelRequest,
     SubmitAcpPermissionResponseRequest,
 };
 use openbitfun_core::agentic::image_analysis::ImageContextData;
@@ -334,12 +335,34 @@ pub async fn initialize_acp_clients(
 }
 
 // @backend-command
-pub async fn get_acp_clients(state: State<'_, AppState>) -> Result<Vec<AcpClientInfo>, String> {
+pub async fn get_acp_clients(
+    state: State<'_, AppState>,
+    request: Option<GetAcpClientsRequest>,
+) -> Result<AcpClientListing, String> {
     let service = state
         .acp_client_service
         .as_ref()
         .ok_or_else(|| "ACP client service not initialized".to_string())?;
-    service.list_clients().await.map_err(|e| e.to_string())
+    service
+        .client_listing(request.unwrap_or_default())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+// @backend-command
+pub async fn get_acp_delegation_models(
+    state: State<'_, AppState>,
+    request: GetAcpDelegationModelsRequest,
+) -> Result<AcpDelegationModels, String> {
+    let service = state
+        .acp_client_service
+        .as_ref()
+        .ok_or_else(|| "ACP client service not initialized".to_string())?;
+    let workspace_path = request.workspace_path(&state.workspace_service).await?;
+    service
+        .delegation_models(&request.client_id, workspace_path.as_deref())
+        .await
+        .map_err(|e| e.to_string())
 }
 
 // @backend-command
@@ -1101,6 +1124,21 @@ pub async fn set_acp_client_permission_mode(
         .ok_or_else(|| "ACP client service not initialized".to_string())?;
     service
         .set_client_permission_mode(&request.client_id, request.permission_mode)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+// @backend-command
+pub async fn set_acp_client_default_model(
+    state: State<'_, AppState>,
+    request: SetAcpClientDefaultModelRequest,
+) -> Result<(), String> {
+    let service = state
+        .acp_client_service
+        .as_ref()
+        .ok_or_else(|| "ACP client service not initialized".to_string())?;
+    service
+        .set_client_default_model(&request.client_id, request.model_id.as_deref())
         .await
         .map_err(|e| e.to_string())
 }

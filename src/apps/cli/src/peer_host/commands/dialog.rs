@@ -354,7 +354,7 @@ pub(crate) async fn cancel_dialog_turn(
     let session_id = get_string(request, "sessionId")?;
     let dialog_turn_id = get_string(request, "dialogTurnId")?;
     if let Some(acp_service) = crate::get_acp_client_service() {
-        match acp_service.cancel_openbitfun_session(&session_id).await {
+        match acp_service.cancel_admitted_dialog_turn(&session_id, &dialog_turn_id) {
             Ok(true) => return Ok(json!({ "success": true })),
             Ok(false) => {}
             Err(error) => return Err(format!("Failed to cancel ACP dialog turn: {error}")),
@@ -1238,7 +1238,7 @@ pub(crate) async fn stop_dialog_turn(state: &PeerHostState, args: &Value) -> Res
         .ok_or_else(|| format!("No running turn to stop for session: {session_id}"))?;
 
     if let Some(acp_service) = crate::get_acp_client_service() {
-        match acp_service.cancel_openbitfun_session(&session_id).await {
+        match acp_service.cancel_admitted_dialog_turn(&session_id, &turn_id) {
             Ok(true) => {
                 return Ok(json!({
                     "turnId": turn_id,

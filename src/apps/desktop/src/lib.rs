@@ -821,6 +821,7 @@ backend_commands![
     // permission page view (wave 4)
     api::settings_mutation_api::get_permission_settings,
     add_acp_client_preset,
+    set_acp_client_default_model,
     set_acp_client_permission_mode,
     save_cloud_speech_config,
     get_web_search_credential_status,
@@ -1018,6 +1019,7 @@ backend_commands![
     api::mcp_api::cancel_mcp_remote_oauth,
     initialize_acp_clients,
     get_acp_clients,
+    get_acp_delegation_models,
     probe_acp_client_requirements,
     predownload_acp_client_adapter,
     install_acp_client_cli,

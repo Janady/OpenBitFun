@@ -623,6 +623,44 @@ async fn model_config_selection_refreshes_dependent_options() -> OpenBitFunResul
 }
 
 #[tokio::test]
+async fn dropped_tool_drains_late_updates_before_the_next_prompt() -> OpenBitFunResult<()> {
+    let session = TestSession::new().await?;
+    session.save_history(json!({})).await?;
+    let mut agent = session.connect(None).await;
+    let mut first = Box::pin(session.prompt("cancel me"));
+    let request = tokio::select! {
+        result = &mut first => panic!("unexpected early reply: {result:?}"),
+        request = async {
+            agent.reply("session/new", json!({"result":{"sessionId":"original"}})).await;
+            agent.request().await
+        } => request,
+    };
+    assert_eq!(request["method"], "session/prompt");
+    drop(first);
+    assert_eq!(agent.request().await["method"], "session/cancel");
+    let mut retry = Box::pin(session.prompt("next"));
+    assert!(futures::poll!(retry.as_mut()).is_pending());
+    // A cancelled prompt can still be streaming when the next one arrives.
+    agent
+        .send(json!({
+            "jsonrpc":"2.0", "method":"session/update",
+            "params":{"sessionId":"original","update":{
+                "sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"late"}
+            }}
+        }))
+        .await;
+    agent
+        .send(json!({
+            "jsonrpc":"2.0","id":request["id"],"result":{"stopReason":"cancelled"}
+        }))
+        .await;
+    let (answer, params) = tokio::join!(retry, agent.finish_with_text("fresh", "end_turn"));
+    assert_eq!(params["prompt"][0]["text"], "next");
+    assert_eq!(answer?, "fresh");
+    Ok(())
+}
+
+#[tokio::test]
 async fn queued_prompt_reloads_the_original_history_after_an_unconfirmed_stop(
 ) -> OpenBitFunResult<()> {
     let session = TestSession::new().await?;

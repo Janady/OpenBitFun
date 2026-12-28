@@ -757,10 +757,7 @@ pub async fn stop_dialog_turn(
         .ok_or_else(|| format!("No running turn to stop for session: {session_id}"))?;
 
     if let Some(acp_client_service) = app_state.acp_client_service.as_ref() {
-        match acp_client_service
-            .cancel_openbitfun_session(&session_id)
-            .await
-        {
+        match acp_client_service.cancel_admitted_dialog_turn(&session_id, &turn_id) {
             Ok(true) => {
                 return Ok(StopDialogTurnResponse {
                     turn_id,

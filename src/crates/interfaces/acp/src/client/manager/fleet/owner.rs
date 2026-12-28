@@ -23,6 +23,7 @@ pub(in crate::client::manager) struct Owner {
 
 struct Pipe {
     client_id: String,
+    subagent: bool,
     permission_mode: AcpClientPermissionMode,
     readonly: bool,
     endpoint: Arc<Endpoint>,
@@ -67,6 +68,7 @@ impl Owner {
         self.retain(|pipe| {
             configs.get(&pipe.client_id).is_some_and(|config| {
                 config.enabled
+                    && (!pipe.subagent || config.subagent.enabled)
                     && config.permission_mode == pipe.permission_mode
                     && config.readonly == pipe.readonly
             })
@@ -108,7 +110,8 @@ impl Owner {
             Request::Open {
                 client_id,
                 workspace_key,
-            } => self.open(service, client_id, workspace_key).await,
+                subagent,
+            } => self.open(service, client_id, workspace_key, subagent).await,
             Request::Write {
                 token,
                 seq,
@@ -163,6 +166,7 @@ impl Owner {
         service: &AcpClientService,
         client_id: String,
         workspace_key: String,
+        subagent: bool,
     ) -> Result<Value, String> {
         if !valid_client(&client_id) {
             return Err("A local ACP agent id is required on this device.".into());
@@ -175,8 +179,16 @@ impl Owner {
             .remove(&client_id)
             .filter(|config| config.enabled && !config.command.trim().is_empty())
             .ok_or_else(|| format!("ACP agent '{client_id}' is not enabled on this device."))?;
+        if subagent && !config.subagent.enabled {
+            return Err(format!(
+                "ACP agent '{client_id}' no longer accepts delegated tasks."
+            ));
+        }
         let cwd = workspace(&self.root, &workspace_key).await?;
         let token = uuid::Uuid::new_v4().to_string();
+        let default_model_id = subagent
+            .then(|| config.subagent.default_model_id.clone())
+            .flatten();
         let permission_mode = config.permission_mode;
         let readonly = config.readonly;
         let endpoint = Endpoint::with_integration(Integration::for_client(&client_id, &config));
@@ -197,6 +209,7 @@ impl Owner {
             token.clone(),
             Arc::new(Pipe {
                 client_id: client_id.clone(),
+                subagent,
                 permission_mode,
                 readonly,
                 endpoint: endpoint.clone(),
@@ -246,6 +259,7 @@ impl Owner {
             return Err("ACP settings changed during startup. Reconnect to the agent.".into());
         }
         serde_json::to_value(Opened {
+            default_model_id,
             token,
             permission_mode,
             readonly,

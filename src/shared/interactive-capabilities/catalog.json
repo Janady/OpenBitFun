@@ -13546,18 +13546,20 @@
         },
         {
           "id": "session-model-options",
-          "titleZh": "在 ACP 会话中选择外部智能体暴露的模型与客户端配置项",
-          "titleEn": "Choose models and client-declared configuration options inside ACP sessions",
-          "descriptionZh": "连接成功后，会话内会动态读取该外部智能体自身声明的模型列表与可调开关，无需回到设置页硬编码。",
-          "descriptionEn": "Once connected, ACP sessions dynamically surface the models and options advertised by that external agent.",
+          "titleZh": "选择 ACP 会话模型和配置项，设置委派任务使用的模型",
+          "titleEn": "Choose ACP session options and models for delegated tasks",
+          "descriptionZh": "会话中可选择外部智能体提供的模型和配置项。可在设置中为每个智能体选择默认委派模型，或通过 @ACP 为本次任务指定模型，支持同账号其他设备上的智能体。",
+          "descriptionEn": "ACP sessions show the models and options the agent advertises. Set a default delegation model for each agent in Settings, or use @ACP to choose a model for one task, including on another device on your account.",
           "control": {
             "kind": "open",
             "reasonCode": "unstructuredInteraction",
-            "reasonZh": "“在 ACP 会话中选择外部智能体暴露的模型与客户端配置项”涉及多项联动表单、实时状态检查或用户确认，无法由单一结构化命令静默替代；智能体会直接打开对应设置位置，方便你在界面中确认调整。",
-            "reasonEn": "“Choose models and client-declared configuration options inside ACP sessions” involves linked form fields, live state checks, or explicit confirmation that no single structured command should silently bypass; the Agent opens the exact settings section so you can review and adjust visibly."
+            "reasonZh": "“选择 ACP 会话模型和配置项，设置委派任务使用的模型”需要先读取目标设备上智能体当前提供的选项。打开设置后，可以查看模型列表并确认该智能体的默认委派模型。",
+            "reasonEn": "“Choose ACP session options and models for delegated tasks” requires the current options from the agent on the selected device. Open Settings to review the list and confirm that agent’s default model for delegation."
           },
           "evidence": [
             "command:get_acp_session_options",
+            "command:get_acp_delegation_models",
+            "command:set_acp_client_default_model",
             "command:set_acp_session_model",
             "command:set_acp_session_config_option"
           ]

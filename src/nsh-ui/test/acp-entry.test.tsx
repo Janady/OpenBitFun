@@ -10,7 +10,8 @@ const WORKSPACE_STDIO_UNAVAILABLE = "fleet_acp_workspace_stdio_unavailable: This
 
 const FLEET_ACP = {
   id: "acp:fleet:worker/claude-code",
-  name: "Claude Code · Studio",
+  name: "Claude Code",
+  description: "Studio",
   clientId: "fleet:worker/claude-code",
   runtimeKind: "acp",
   availability: "ready",
@@ -178,7 +179,7 @@ test("grouped AgentPicker selects an external ACP agent lazily and switches mode
   expect(configSetCalls[0]?.value).toMatchObject({ value: "plan" });
 });
 
-function fleetAcpHost(backend: Backend, sessions: Record<string, unknown>[]) {
+function fleetAcpHost(backend: Backend, sessions: Record<string, unknown>[], workerName = "Studio") {
   return fleetObpHost(backend, {
     fleet: { protocol: 1, cursorState: {}, deviceId: "entry" },
     navigator: { revision: 1, full: true, removedDeviceIds: [], devices: [
@@ -186,7 +187,7 @@ function fleetAcpHost(backend: Backend, sessions: Record<string, unknown>[]) {
       fleetDeviceRow("owner", "Developer host", [{
         workspaceId: "workspace-1", name: "Project", rootPath: "/home/dev/project", sessions,
       }]),
-      fleetDeviceRow("worker", "Studio", []),
+      fleetDeviceRow("worker", workerName, []),
     ] },
   });
 }
@@ -216,6 +217,123 @@ test("ACP settings surface the required CLI version without changing preset add 
   expect(app.shows("id:acp-install-custom")).toBe(false);
   expect(app.shows("id:acp-install-legacy")).toBe(false);
   expect(app.shows("id:acp-install-missing >> text:Install CLI")).toBe(true);
+});
+
+test("delegation models are fetched on demand and saved only on the configured agent's device", async () => {
+  const backend = createBackend({ acpProbes: [] });
+  let selected: string | null = null;
+  Object.assign(backend.handlers, wrapInvoke(backend, {
+    get_acp_clients: () => [
+      { id: "pi", name: "Pi", enabled: true, supportsModelSelection: true, subagent: { defaultModelId: selected } },
+      { id: "legacy", name: "Legacy", enabled: true },
+    ],
+    get_acp_delegation_models: () => ({
+      clientId: "pi", defaultModelId: selected, availableModels: [
+        { id: "other", name: "Flash", providerName: "Another" },
+        { id: "flash-300k", name: "Flash", providerName: "My provider" },
+      ],
+    }),
+    set_acp_client_default_model: request => { selected = request.modelId as string | null; return null; },
+  }));
+  const host = fleetAcpHost(backend, []);
+  const app = await open("./fixtures/settingsApp.tsx", { ...DESKTOP, host: { handlers: host.handlers } });
+  await app.press("settings-scope-chip");
+  await app.press("settings-scope-device-worker");
+  await app.press("nav-settings-page-external-agents");
+  const picker = "id:acp-default-model-pi";
+  await app.waitFor(picker);
+  expect(app.shows("id:acp-default-model-legacy")).toBe(false);
+  expect(host.fleetCalls.some(call => call.command === "get_acp_delegation_models")).toBe(false);
+  await app.press(picker);
+  await app.waitFor("text:My provider · flash-300k");
+  expect(host.fleetCalls.find(call => call.command === "get_acp_delegation_models")).toMatchObject({
+    target: "worker", args: { request: { clientId: "pi" } },
+  });
+  await app.press(picker + "-option-flash-300k");
+  await app.waitFor(picker + " >> text:flash-300k");
+  await app.press(picker);
+  await app.press(picker + "-inherit");
+  await app.waitFor(picker + " >> text:Delegation model");
+  expect(host.fleetCalls.filter(call => call.command === "set_acp_client_default_model")).toEqual([
+    { target: "worker", command: "set_acp_client_default_model", args: { request: { clientId: "pi", modelId: "flash-300k" } } },
+    { target: "worker", command: "set_acp_client_default_model", args: { request: { clientId: "pi", modelId: null } } },
+  ]);
+  expect(backend.acpSaves).toEqual([]);
+});
+
+test("ineligible ACP clients only offer clearing a saved delegation model without probing", async () => {
+  const backend = createBackend({ acpProbes: [] });
+  let selected: string | null = "provider/model-unavailable";
+  const writes: unknown[] = [];
+  let reads = 0;
+  Object.assign(backend.handlers, wrapInvoke(backend, {
+    get_acp_clients: () => [
+      { id: "main", name: "Main only", enabled: true, supportsModelSelection: false,
+        canClearDefaultModel: selected !== null, subagent: { enabled: false, defaultModelId: selected } },
+      { id: "disabled", name: "Disabled client", enabled: false, supportsModelSelection: false },
+      { id: "empty", name: "Missing command", enabled: true, command: "", supportsModelSelection: false },
+      { id: "legacy", name: "Older host", enabled: true, subagent: { defaultModelId: "old" } },
+    ],
+    get_acp_delegation_models: () => { ++reads; return null; },
+    set_acp_client_default_model: request => { writes.push(request); selected = null; return null; },
+  }));
+  const host = fleetAcpHost(backend, []);
+  const app = await open("./fixtures/settingsApp.tsx", { ...DESKTOP, width: 375, host: { handlers: host.handlers } });
+  await app.press("settings-compact-page-external-agents");
+  const picker = "id:acp-default-model-main";
+  await app.waitFor(picker);
+  for (const id of ["disabled", "empty", "legacy"]) {
+    expect(app.shows("id:acp-default-model-" + id)).toBe(false);
+  }
+  const control = app.layout(picker)!;
+  expect(control.x + control.width).toBeLessThanOrEqual(375);
+  await app.press(picker);
+  await app.waitFor(picker + "-inherit");
+  expect(app.shows(picker + "-retry")).toBe(false);
+  await app.press(picker + "-inherit");
+  await app.waitUntil(() => !app.shows(picker));
+  expect(reads).toBe(0);
+  expect(writes).toEqual([{ clientId: "main", modelId: null }]);
+  expect(app.shows("id:acp-permission-main")).toBe(true);
+});
+
+test("compact ACP settings can retry discovery and clear a stale model even if the agent is offline", async () => {
+  const backend = createBackend({ acpProbes: [] });
+  const invoke = backend.handlers["openbitfun.invoke"]!;
+  let reads = 0;
+  let selected: string | null = "a-provider-with-a-very-long-name/previously-configured-model";
+  backend.handlers["openbitfun.invoke"] = data => {
+    const args = data as { action: string; request?: { modelId: string | null } };
+    if (args.action === "get_acp_clients") return { ok: true, value: [
+      { id: "pi", name: "Pi", enabled: true, supportsModelSelection: true, subagent: { defaultModelId: selected } },
+    ] };
+    if (args.action === "get_acp_delegation_models") return ++reads === 2
+      ? { ok: true, value: { clientId: "pi", availableModels: [] } }
+      : { ok: false, error: "Agent is offline" };
+    if (args.action === "set_acp_client_default_model") {
+      selected = args.request!.modelId;
+      return { ok: true, value: null };
+    }
+    return invoke(data);
+  };
+  const host = fleetAcpHost(backend, []);
+  const app = await open("./fixtures/settingsApp.tsx", { ...DESKTOP, width: 375, host: { handlers: host.handlers } });
+  await app.press("settings-compact-page-external-agents");
+  const picker = "id:acp-default-model-pi";
+  await app.waitFor(picker);
+  for (const control of [picker, "id:acp-permission-pi"]) {
+    const bounds = app.layout(control)!;
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(375);
+  }
+  await app.press(picker);
+  await app.press(picker + "-retry");
+  await app.waitFor("text:This agent doesn’t offer model selection.");
+  await app.keyboard.press("escape");
+  await app.press(picker);
+  await app.waitFor(picker + "-retry");
+  await app.press(picker + "-inherit");
+  await app.waitFor(picker + " >> text:Delegation model");
+  expect(selected).toBe(null);
 });
 
 test("updating an installed ACP CLI runs and rechecks on the selected device", async () => {
@@ -263,15 +381,22 @@ test("the owner refreshes its ACP choices and receives the full peer identity fo
   await app.press("id:sidebar-session-blank");
   await app.waitUntil(() => host.fleetCalls.some(call => call.command === "get_session_mode_catalog"
     && (call.args.request as { sessionId?: string }).sessionId === "blank"));
-  agentModes.push(FLEET_ACP);
+  const custom = { ...FLEET_ACP, id: "acp:fleet:worker/custom", clientId: "fleet:worker/custom", name: "Code · Review" };
+  agentModes.push(FLEET_ACP, custom);
   await app.press("agent-picker");
   await app.hover("label:agent-submenu-external");
   await app.waitFor("label:agent-option-" + FLEET_ACP.id + " >> text:" + FLEET_ACP.name);
   expect(app.shows("label:agent-option-acp:claude-code")).toBe(true);
+  expect(app.shows("label:agent-option-" + FLEET_ACP.id + " >> text:Studio")).toBe(true);
+  expect(app.shows("label:agent-option-" + custom.id + " >> text:Code · Review")).toBe(true);
+  expect(app.shows("label:agent-option-" + custom.id + " >> text:Studio")).toBe(false);
   const hint = "text:The session host checks permissions and runs project tools. The agent’s built-in tools run on the remote device.";
   expect(app.shows(hint)).toBe(true);
   await app.press("label:agent-option-" + FLEET_ACP.id);
   await app.waitFor("label:agent-picker >> text:" + FLEET_ACP.name);
+  await app.waitFor("id:sidebar-session-blank >> text:Claude Code");
+  expect(app.shows("label:agent-picker >> text:Studio")).toBe(false);
+  expect(app.shows("id:sidebar-session-blank >> text:Studio")).toBe(false);
   expect(backend.sessionModeWrites).toEqual([{ sessionId: "blank", workspaceId: "workspace-1", modeId: FLEET_ACP.id }]);
   await app.press("bot-capsule-trigger");
   await app.waitFor("label:acp-model-option-pro");
@@ -288,6 +413,33 @@ test("the owner refreshes its ACP choices and receives the full peer identity fo
   }
   expect(host.fleetCalls.find(call => call.command === "update_session_mode")?.target).toBe("owner");
   expect(host.pageHostCalls).toHaveLength(0);
+});
+
+test("restored ACP sessions keep custom names from old catalogs and hide routing ids when a peer is absent", async () => {
+  const deviceName = "Studio · Desk";
+  const legacyLabel = "Claude · Review · " + deviceName;
+  const saved = [
+    { sessionId: "legacy", sessionName: "From old host", agentType: FLEET_ACP.id },
+    { sessionId: "absent", sessionName: "Offline peer", agentType: "acp:fleet:unreachable/review/bot" },
+  ];
+  const backend = createBackend({
+    agentModes: [...ACP_MODES, { ...FLEET_ACP, name: legacyLabel, description: "" }],
+    sessions: saved.map(row => ({ ...row, workspaceId: "workspace-1", messageCount: 1, lastActiveAt: Date.now() })),
+  });
+  const host = fleetAcpHost(backend, saved.map(row => ({
+    ...fleetSessionRow("owner", "workspace-1", row.sessionId, row.sessionName), agentType: row.agentType,
+  })), deviceName);
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, platform: "web", host: { handlers: host.handlers } });
+  await app.press("id:sidebar-session-legacy");
+  await app.waitFor("label:agent-picker >> text:Claude · Review");
+  await app.waitFor("id:sidebar-session-legacy >> text:Claude · Review");
+  expect(app.shows("label:agent-picker >> text:" + legacyLabel)).toBe(false);
+  expect(app.shows("id:sidebar-session-legacy >> text:" + legacyLabel)).toBe(false);
+  await app.press("id:sidebar-session-absent");
+  await app.waitFor("label:agent-picker >> text:review/bot");
+  await app.waitFor("id:sidebar-session-absent >> text:review/bot");
+  expect(app.shows("label:agent-picker >> text:fleet:unreachable/review/bot")).toBe(false);
+  expect(backend.sessionModeWrites).toHaveLength(0);
 });
 
 test("a missing workspace stdio bridge tells the user which device needs an update without rebinding the ACP", async () => {

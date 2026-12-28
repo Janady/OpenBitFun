@@ -3277,8 +3277,7 @@ pub async fn cancel_dialog_turn(
 ) -> Result<(), String> {
     if let Some(acp_client_service) = app_state.acp_client_service.as_ref() {
         match acp_client_service
-            .cancel_openbitfun_session(&request.session_id)
-            .await
+            .cancel_admitted_dialog_turn(&request.session_id, &request.dialog_turn_id)
         {
             Ok(true) => return Ok(()),
             Ok(false) => {}

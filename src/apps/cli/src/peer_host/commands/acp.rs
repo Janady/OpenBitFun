@@ -4,8 +4,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use openbitfun_acp::client::{
-    AcpClientPermissionMode, AcpClientStreamEvent, SetAcpSessionConfigOptionRequest,
-    SetAcpSessionModelRequest, SubmitAcpPermissionResponseRequest,
+    AcpClientPermissionMode, AcpClientStreamEvent, GetAcpClientsRequest,
+    GetAcpDelegationModelsRequest, SetAcpClientDefaultModelRequest,
+    SetAcpSessionConfigOptionRequest, SetAcpSessionModelRequest,
+    SubmitAcpPermissionResponseRequest,
 };
 use openbitfun_acp::AcpClientService;
 use openbitfun_core::agentic::image_analysis::ImageContextData;
@@ -299,10 +301,33 @@ pub(crate) async fn initialize_acp_clients() -> Result<Value, String> {
     Ok(Value::Null)
 }
 
-pub(crate) async fn get_acp_clients() -> Result<Value, String> {
+pub(crate) async fn get_acp_clients(args: &Value) -> Result<Value, String> {
+    let request =
+        serde_json::from_value::<Option<GetAcpClientsRequest>>(request_value(args).clone())
+            .map_err(|e| format!("Invalid ACP client listing request: {e}"))?
+            .unwrap_or_default();
     let service = acp_service().await?;
-    let clients = service.list_clients().await.map_err(|e| e.to_string())?;
+    let clients = service
+        .client_listing(request)
+        .await
+        .map_err(|e| e.to_string())?;
     serde_json::to_value(clients).map_err(|e| format!("Failed to serialize ACP clients: {e}"))
+}
+
+pub(crate) async fn get_acp_delegation_models(
+    state: &PeerHostState,
+    args: &Value,
+) -> Result<Value, String> {
+    let request: GetAcpDelegationModelsRequest =
+        serde_json::from_value(request_value(args).clone())
+            .map_err(|e| format!("Invalid ACP delegation models request: {e}"))?;
+    let workspace_path = request.workspace_path(&state.workspace_service).await?;
+    let models = acp_service()
+        .await?
+        .delegation_models(&request.client_id, workspace_path.as_deref())
+        .await
+        .map_err(|e| e.to_string())?;
+    serde_json::to_value(models).map_err(|e| format!("Failed to serialize ACP models: {e}"))
 }
 
 pub(crate) async fn probe_acp_client_requirements(args: &Value) -> Result<Value, String> {
@@ -358,6 +383,18 @@ pub(crate) async fn stop_acp_client(args: &Value) -> Result<Value, String> {
         .map_err(|e| format!("Invalid ACP client request: {e}"))?;
     service
         .stop_client(&request.client_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(Value::Null)
+}
+
+pub(crate) async fn set_acp_client_default_model(args: &Value) -> Result<Value, String> {
+    let request: SetAcpClientDefaultModelRequest =
+        serde_json::from_value(request_value(args).clone())
+            .map_err(|e| format!("Invalid ACP default model request: {e}"))?;
+    acp_service()
+        .await?
+        .set_client_default_model(&request.client_id, request.model_id.as_deref())
         .await
         .map_err(|e| e.to_string())?;
     Ok(Value::Null)
