@@ -14,6 +14,7 @@
 </p>
 
 <p>
+  <a href="https://github.com/openBitFun/OpenBitFun/stargazers"><img src="https://img.shields.io/github/stars/openBitFun/OpenBitFun?style=flat-square&logo=github&logoColor=white&label=Stars&labelColor=273244&color=F59E0B" alt="GitHub Stars" /></a>
   <a href="https://github.com/openBitFun/OpenBitFun/releases"><img src="https://img.shields.io/github/v/release/openBitFun/OpenBitFun?include_prereleases&style=flat-square&logo=github&logoColor=white&label=Release&labelColor=273244&color=0EA5E9" alt="Release" /></a>
   <a href="https://openbitfun.com/zh"><img src="https://img.shields.io/badge/Website-openbitfun.com-8B5CF6?style=flat-square&labelColor=273244" alt="Website" /></a>
   <a href="./docs/architecture/nsh-frontend.md"><img src="https://img.shields.io/badge/Rust-NSH%20Native-F97316?style=flat-square&logo=rust&logoColor=white&labelColor=273244" alt="Rust & NSH Native" /></a>
@@ -34,6 +35,10 @@
   <a href="https://docs.openbitfun.com/zh/"><b>使用文档</b></a> &nbsp;·&nbsp;
   <a href="#加入社区"><b>加入社群</b></a> &nbsp;·&nbsp;
   <a href="./CONTRIBUTING_CN.md"><b>参与共建</b></a>
+</p>
+
+<p>
+  <sub>如果 OpenBitFun 对你有帮助，欢迎点亮右上角 <a href="https://github.com/openBitFun/OpenBitFun"><b>⭐ Star</b></a>，让更多开发者发现这个项目。</sub>
 </p>
 
 </div>
@@ -216,6 +221,14 @@ Git 看板、PPT 工作台、效率表单——说出想法，Agent 就能做出
 </table>
 
 ## Star 历史
+
+如果 OpenBitFun 对你的开发工作流有帮助，欢迎点一颗 ⭐ Star —— 这不仅能帮助更多开发者发现项目，也是对我们持续开源迭代的最大鼓励。
+
+<p>
+  <a href="https://github.com/openBitFun/OpenBitFun">
+    <img src="https://img.shields.io/github/stars/openBitFun/OpenBitFun?style=for-the-badge&logo=github&logoColor=white&label=Star%20OpenBitFun&labelColor=273244&color=F59E0B" alt="在 GitHub 上为 OpenBitFun 点 Star" />
+  </a>
+</p>
 
 <a href="https://www.star-history.com/?repos=openBitFun%2FOpenBitFun&amp;type=date&amp;legend=top-left">
   <picture>
