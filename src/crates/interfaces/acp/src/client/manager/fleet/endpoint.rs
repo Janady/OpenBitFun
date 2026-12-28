@@ -1,5 +1,7 @@
 //! A loopback MCP server for one agent process. Only the session host can
-//! answer workspace requests. No loopback address or HTTP credential goes to it.
+//! answer workspace requests. Local addresses and credentials stay on the peer.
+
+mod stdio;
 
 use super::WorkspaceCall;
 use agent_client_protocol::schema::{HttpHeader, McpServer, McpServerHttp};
@@ -22,14 +24,15 @@ use tokio_util::sync::CancellationToken;
 const NAME: &str = "openbitfun_workspace";
 const HEADER: &str = "x-openbitfun-workspace";
 const MAX_PENDING: usize = 16;
+const MAX_REQUEST: usize = 1024 * 1024;
 const CLOSED: &str = "Workspace tool connection closed.";
 
 pub(super) struct Endpoint {
-    url: String,
+    bound: tokio::sync::OnceCell<(bool, Value)>,
     state: Arc<Server>,
 }
 
-// HTTP tasks hold this state, never the Endpoint that owns their lifetime.
+// Transport tasks hold this state, never the Endpoint that owns their lifetime.
 struct Server {
     key: String,
     queue: Mutex<Queue>,
@@ -78,8 +81,8 @@ struct Waiter<'a> {
 
 impl Drop for Waiter<'_> {
     fn drop(&mut self) {
-        // Hyper drops the handler on disconnect, including while awaiting an
-        // answer. Free the queue slot before another request can start.
+        // A disconnected HTTP request or cancelled stdio call can be dropped
+        // while waiting for an answer. Free its queue slot right away.
         let mut queue = self.server.queue();
         self.receiver.close();
         queue.discard_expired();
@@ -129,41 +132,63 @@ impl Server {
 }
 
 impl Endpoint {
-    pub(super) async fn bind() -> Result<Arc<Self>, String> {
-        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-            .await
-            .map_err(|error| format!("Cannot start workspace MCP server: {error}"))?;
-        let url = format!(
-            "http://{}/mcp",
-            listener.local_addr().map_err(|e| e.to_string())?
-        );
+    pub(super) fn new() -> Arc<Self> {
         let state = Arc::new(Server {
             key: uuid::Uuid::new_v4().to_string(),
             queue: Mutex::default(),
             ready: Notify::new(),
             stop: CancellationToken::new(),
         });
-        let app = Router::new()
-            .route("/mcp", post(handle))
-            .layer(DefaultBodyLimit::max(1024 * 1024))
-            .with_state(state.clone());
-        let shutdown = state.stop.clone();
-        tokio::spawn(async move {
-            if let Err(error) = axum::serve(listener, app)
-                .with_graceful_shutdown(shutdown.cancelled_owned())
-                .await
-            {
-                log::warn!("Workspace MCP server stopped: {error}");
-            }
-        });
-        Ok(Arc::new(Self { url, state }))
+        Arc::new(Self {
+            bound: Default::default(),
+            state,
+        })
     }
 
-    pub(super) fn server(&self) -> Value {
-        json!(McpServer::Http(
-            McpServerHttp::new(NAME, &self.url)
-                .headers(vec![HttpHeader::new(HEADER, &self.state.key)])
-        ))
+    // Negotiate first, then bind just one transport for this child. Session
+    // load/resume and retries must use the same endpoint and credentials.
+    pub(super) async fn server(&self, stdio: bool) -> Result<&Value, String> {
+        if self.state.stop.is_cancelled() {
+            return Err(CLOSED.into());
+        }
+        let (selected, config) = self
+            .bound
+            .get_or_try_init(|| async {
+                let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+                    .await
+                    .map_err(|error| format!("Cannot start workspace MCP server: {error}"))?;
+                let config = if stdio {
+                    stdio::start(listener, self.state.clone())?
+                } else {
+                    let url = format!(
+                        "http://{}/mcp",
+                        listener.local_addr().map_err(|e| e.to_string())?
+                    );
+                    let app = Router::new()
+                        .route("/mcp", post(handle))
+                        .layer(DefaultBodyLimit::max(MAX_REQUEST))
+                        .with_state(self.state.clone());
+                    let shutdown = self.state.stop.clone();
+                    tokio::spawn(async move {
+                        if let Err(error) = axum::serve(listener, app)
+                            .with_graceful_shutdown(shutdown.cancelled_owned())
+                            .await
+                        {
+                            log::warn!("Workspace MCP server stopped: {error}");
+                        }
+                    });
+                    json!(McpServer::Http(
+                        McpServerHttp::new(NAME, url)
+                            .headers(vec![HttpHeader::new(HEADER, &self.state.key)])
+                    ))
+                };
+                Ok::<_, String>((stdio, config))
+            })
+            .await?;
+        if *selected != stdio {
+            return Err("The workspace transport changed during this session.".into());
+        }
+        Ok(config)
     }
 
     pub(super) fn set_turn(&self, turn: Option<String>) {
@@ -237,19 +262,24 @@ async fn handle(State(state): State<Arc<Server>>, request: Request) -> Response 
     }
     // A delayed request body must not inherit a subsequent turn's authority.
     let turn = state.queue().turn.clone();
-    let Json(mut request) = tokio::select! {
+    let Json(request) = tokio::select! {
         _ = state.stop.cancelled() => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
         parsed = Json::<Value>::from_request(request, &()) => match parsed {
             Ok(request) => request,
             Err(error) => return error.status().into_response(),
         },
     };
+    match dispatch(&state, turn, request).await {
+        Some(reply) => Json(reply).into_response(),
+        None => StatusCode::ACCEPTED.into_response(),
+    }
+}
+
+async fn dispatch(state: &Server, turn: Option<String>, mut request: Value) -> Option<Value> {
     if request["jsonrpc"] != "2.0" || !request["method"].is_string() {
         return rpc_error(Value::Null, -32600, "Invalid request");
     }
-    let Some(id) = request.get("id").cloned() else {
-        return StatusCode::ACCEPTED.into_response();
-    };
+    let id = request.get("id")?.clone();
     if !id.is_string() && !id.is_number() {
         return rpc_error(Value::Null, -32600, "Invalid request");
     }
@@ -277,11 +307,11 @@ async fn handle(State(state): State<Arc<Server>>, request: Request) -> Response 
         }
         _ => return rpc_error(id, -32601, "Method not found"),
     };
-    Json(json!({"jsonrpc":"2.0", "id":id, "result":result})).into_response()
+    Some(json!({"jsonrpc":"2.0", "id":id, "result":result}))
 }
 
-fn rpc_error(id: Value, code: i32, message: &str) -> Response {
-    Json(json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})).into_response()
+fn rpc_error(id: Value, code: i32, message: &str) -> Option<Value> {
+    Some(json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}}))
 }
 
 #[cfg(test)]

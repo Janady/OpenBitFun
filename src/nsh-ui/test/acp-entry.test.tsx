@@ -5,7 +5,8 @@ import { createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSessi
 const DESKTOP = { width: 1280, height: 820, platform: "macos" as const };
 const APP = "../App.tsx";
 
-const WORKSPACE_UNSUPPORTED = "fleet_acp_workspace_unsupported: This agent cannot use the current project because it does not support HTTP MCP.";
+const LEGACY_WORKSPACE_UNSUPPORTED = "fleet_acp_workspace_unsupported: This agent cannot use the current project because it does not support HTTP MCP.";
+const WORKSPACE_STDIO_UNAVAILABLE = "fleet_acp_workspace_stdio_unavailable: This device cannot start the workspace stdio bridge. Update OpenBitFun on the agent device.";
 
 const FLEET_ACP = {
   id: "acp:fleet:worker/claude-code",
@@ -214,7 +215,7 @@ test("the owner refreshes its ACP choices and receives the full peer identity fo
   await app.hover("label:agent-submenu-external");
   await app.waitFor("label:agent-option-" + FLEET_ACP.id + " >> text:" + FLEET_ACP.name);
   expect(app.shows("label:agent-option-acp:claude-code")).toBe(true);
-  const hint = "text:Remote agents access this project via MCP with permissions set by the session host. Their built-in tools run on the remote device.";
+  const hint = "text:The session host checks permissions and runs project tools. The agent’s built-in tools run on the remote device.";
   expect(app.shows(hint)).toBe(true);
   await app.press("label:agent-option-" + FLEET_ACP.id);
   await app.waitFor("label:agent-picker >> text:" + FLEET_ACP.name);
@@ -236,7 +237,7 @@ test("the owner refreshes its ACP choices and receives the full peer identity fo
   expect(host.pageHostCalls).toHaveLength(0);
 });
 
-test("a remote ACP without HTTP MCP reports the project access error when the user connects", async () => {
+test("a missing workspace stdio bridge tells the user which device needs an update without rebinding the ACP", async () => {
   const backend = createBackend({
     agentModes: [...ACP_MODES, FLEET_ACP],
     sessions: [{ sessionId: "peer", workspaceId: "workspace-1", sessionName: "Peer agent",
@@ -247,7 +248,7 @@ test("a remote ACP without HTTP MCP reports the project access error when the us
     const { action, request } = args as { action: string; request?: { observeOnly?: boolean } };
     if (action !== "get_acp_session_options") return invoke(args);
     if (request?.observeOnly === false) {
-      return { ok: false, error: "Service error: " + WORKSPACE_UNSUPPORTED };
+      return { ok: false, error: "Service error: " + WORKSPACE_STDIO_UNAVAILABLE };
     }
     return { ok: true, value: { agentDisconnected: true, availableModels: [], configOptions: [] } };
   };
@@ -259,21 +260,26 @@ test("a remote ACP without HTTP MCP reports the project access error when the us
   await app.waitFor("label:agent-picker >> text:" + FLEET_ACP.name);
   await app.press("bot-capsule-trigger");
   await app.press("acp-options-connect");
-  await app.waitFor("text:This agent can’t access the current project because it doesn’t support HTTP MCP. Choose another agent.");
+  await app.waitFor("text:The workspace stdio bridge couldn’t start. Update OpenBitFun on the device running the agent.");
   expect(app.shows("id:acp-options-popover")).toBe(true);
   expect(app.shows("label:agent-picker >> text:" + FLEET_ACP.name)).toBe(true);
   expect(backend.sessionModeWrites).toHaveLength(0);
 });
 
-test("the fleet ACP workspace refusal is localized by code even inside host error wrappers", () => {
+test("fleet ACP workspace errors distinguish older hosts from a missing stdio bridge inside protocol wrappers", () => {
   const previous = currentLocale();
   try {
+    currentLocale.set("en-US");
+    expect(localizeHostError(LEGACY_WORKSPACE_UNSUPPORTED)).toBe("This agent can’t access the current project with this version of OpenBitFun. Update OpenBitFun or choose another agent.");
     currentLocale.set("zh-CN");
-    expect(localizeHostError(WORKSPACE_UNSUPPORTED)).toBe("该智能体不支持 HTTP MCP，无法访问当前项目。请选择其他智能体。");
+    expect(localizeHostError(LEGACY_WORKSPACE_UNSUPPORTED)).toBe("当前版本的 OpenBitFun 无法让该智能体访问此项目。请更新 OpenBitFun 或选择其他智能体。");
+    expect(localizeHostError(WORKSPACE_STDIO_UNAVAILABLE)).toBe("工作区 stdio 桥接服务无法启动。请在运行智能体的设备上更新 OpenBitFun。");
     currentLocale.set("zh-TW");
-    const wrapped = "Service error: ACP protocol error: Internal error: " + JSON.stringify({ details: WORKSPACE_UNSUPPORTED });
-    expect(localizeHostError(new Error(wrapped))).toBe("此智能體不支援 HTTP MCP，無法存取目前的專案。請選擇其他智能體。");
+    const wrapped = (details: string) => new Error("Service error: ACP protocol error: Internal error: " + JSON.stringify({ details }));
+    expect(localizeHostError(wrapped(LEGACY_WORKSPACE_UNSUPPORTED))).toBe("目前的 OpenBitFun 版本無法讓此智能體存取專案。請更新 OpenBitFun 或選擇其他智能體。");
+    expect(localizeHostError(wrapped(WORKSPACE_STDIO_UNAVAILABLE))).toBe("無法啟動工作區的 stdio 橋接服務。請在執行智能體的裝置上更新 OpenBitFun。");
     expect(localizeHostError("fleet_acp_workspace_unsupported_extra: test")).toBe("fleet_acp_workspace_unsupported_extra: test");
+    expect(localizeHostError("fleet_acp_workspace_stdio_unavailable_extra: test")).toBe("fleet_acp_workspace_stdio_unavailable_extra: test");
   } finally {
     currentLocale.set(previous);
   }

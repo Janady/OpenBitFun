@@ -1361,7 +1361,18 @@ impl AcpClientService {
                         .and_then(|s| s.get("supported"))
                         .and_then(serde_json::Value::as_bool)
                         == Some(true);
-                    let _ = cx_tx.send((cx, initialize_response.agent_capabilities, steering));
+                    let workspace_bridge = initialize_response
+                        .meta
+                        .as_ref()
+                        .and_then(|meta| meta.get("openbitfunWorkspaceV1"))
+                        .and_then(serde_json::Value::as_bool)
+                        == Some(true);
+                    let _ = cx_tx.send((
+                        cx,
+                        initialize_response.agent_capabilities,
+                        steering,
+                        workspace_bridge,
+                    ));
                     let _ = shutdown_rx.await;
                     Ok(())
                 })
@@ -1388,7 +1399,7 @@ impl AcpClientService {
             "ACP startup phase completed: client_id={} connection_id={} phase=initialize duration_ms={} succeeded={}",
             client_id, connection_id, elapsed_ms_u64(initialize_started_at), matches!(&initialized, Ok(Ok(_)))
         );
-        let (cx, agent_capabilities, steering) = match initialized {
+        let (cx, agent_capabilities, steering, workspace_bridge) = match initialized {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => {
                 connect_task.abort();
@@ -1413,16 +1424,14 @@ impl AcpClientService {
                 return Err(startup_timeout_error(client_id, "initialize"));
             }
         };
-        if matches!(connection.launch, StartClientConfig::Fleet(_))
-            && !agent_capabilities.mcp_capabilities.http
-        {
-            // Stop the peer immediately, including when the trigger was only
-            // opening model settings and no turn will ever be submitted.
-            connect_task.abort();
-            self.stop_connection_instance(&connection).await;
-            return Err(OpenBitFunError::service(
-                "fleet_acp_workspace_unsupported: This agent cannot use the current project because it does not support HTTP MCP."
-            ));
+        if let StartClientConfig::Fleet(target) = &connection.launch {
+            if let Err(error) =
+                target.select_transport(agent_capabilities.mcp_capabilities.http, workspace_bridge)
+            {
+                connect_task.abort();
+                self.stop_connection_instance(&connection).await;
+                return Err(error);
+            }
         }
         let mut status = connection.status.write().await;
         if *status != AcpClientStatus::Starting {

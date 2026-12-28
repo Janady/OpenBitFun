@@ -64,6 +64,7 @@ import {
 // Side-effect type import: declaration-merges the approval waterfall answered below.
 import type {} from '@deepseek-ai/dsh-user-approval'
 import { acpPromptToText, promptHasUnsupportedContent, turnEndToStopReason } from './codec.ts'
+import { mountWorkspace, WORKSPACE_PRESET, workspaceEndpoint, type WorkspaceEndpoint } from './workspace.ts'
 import { parseToolArguments, toolKind, toolLocations, toolOutcome } from './tool-view.ts'
 
 export const name = 'acp-ide'
@@ -152,6 +153,7 @@ interface PublishedCall {
 
 /** Per-session protocol state. */
 interface SessionRecord {
+  workspace: WorkspaceEndpoint | undefined
   agent: Agent
   /** Exact owned-agent disposer; resolves after registry, loop, and session teardown. */
   dispose: () => Promise<void>
@@ -313,6 +315,7 @@ export function apply(ctx: Context, config: AcpConfig): void {
   const llm = ctx.get('llm')
   const logger = ctx.logger
   const sessions = new Map<SessionId, SessionRecord>()
+  const shutdown = new AbortController()
   const publishReasoning = config.reasoning ?? true
   let closed = false
   let conn: AgentSideConnection
@@ -362,7 +365,7 @@ export function apply(ctx: Context, config: AcpConfig): void {
   const presetOptions = async (
     record: SessionRecord, locked = !sessionBlank(record.agent.session),
   ): Promise<SessionConfigOption[]> => {
-    if (presets === undefined) return []
+    if (record.workspace || presets === undefined) return []
     const roster = await presets.list()
     const current = record.presetId
     const offered = roster
@@ -619,7 +622,7 @@ export function apply(ctx: Context, config: AcpConfig): void {
         // tool calls the new composition cannot make. Republishing the picker
         // shrunk to the mode in force is how the client learns that — said once,
         // because every later turn would say the same thing.
-        if (presets === undefined || record.presetLockPublished) return
+        if (record.workspace || presets === undefined || record.presetLockPublished) return
         record.presetLockPublished = true
         // Locked is asserted rather than read: whether this very event is
         // already in `session.events` is the session's business, not the
@@ -771,6 +774,7 @@ export function apply(ctx: Context, config: AcpConfig): void {
         // the latest supported" both resolve to this server's one version.
         return Promise.resolve({
           protocolVersion: PROTOCOL_VERSION,
+          _meta: { openbitfunWorkspaceV1: true },
           agentInfo: { name: 'dsh-acp-ide', version: '0.0.1' },
           agentCapabilities: {
             // Reopening a conversation is the IDE's normal case, and the
@@ -790,13 +794,14 @@ export function apply(ctx: Context, config: AcpConfig): void {
 
       async newSession(params: NewSessionRequest): Promise<NewSessionResponse> {
         assertOpen()
-        validateSessionParams(params)
+        const workspace = validateSessionParams(params)
         const sessionId = SessionId(randomUUID())
         // Resolved before creation so the session header records the exact id
         // that was composed, not the alias `undefined` stands for: the roster's
         // default is a hot-reloaded setting, and a resumed session must rebuild
         // the composition its turns actually ran under.
-        const composed = presets === undefined ? undefined : (await presets.resolve()).id
+        const composed = workspace ? WORKSPACE_PRESET
+          : presets === undefined ? undefined : (await presets.resolve()).id
         const modelSeed = agentOptions(ctx, config)
         const modelSelection: ModelSelectionRef = { current: undefined, assembled: undefined }
         const handle = await agents.create({
@@ -809,7 +814,8 @@ export function apply(ctx: Context, config: AcpConfig): void {
           // tool layer.
           setup: async (agentCtx: Context) => {
             installModelSelection(agentCtx, modelSelection)
-            if (presets !== undefined && composed !== undefined) await presets.mount(agentCtx, composed)
+            if (workspace) await mountWorkspace(agentCtx, workspace, shutdown.signal)
+            else if (presets !== undefined && composed !== undefined) await presets.mount(agentCtx, composed)
           },
         })
         /* v8 ignore next 4 -- a real stdio close can race an in-flight create. */
@@ -818,6 +824,7 @@ export function apply(ctx: Context, config: AcpConfig): void {
           throw internalError('connection closed during session/new')
         }
         const record: SessionRecord = {
+          workspace,
           agent: handle.agent,
           dispose: () => handle.dispose(),
           streamedText: new Set(),
@@ -854,13 +861,17 @@ export function apply(ctx: Context, config: AcpConfig): void {
        */
       async loadSession(params: LoadSessionRequest): Promise<LoadSessionResponse> {
         assertOpen()
-        validateSessionParams(params)
+        const workspace = validateSessionParams(params)
         const sessionId = SessionId(params.sessionId)
         // Already live — a second load of the same session must not resume a
         // rival agent on top of the running one. Replaying is still right: the
         // client asked for the transcript.
         const live = sessions.get(sessionId)
         if (live !== undefined) {
+          if (live.agent.session.header.cwd !== params.cwd || workspace?.port !== live.workspace?.port
+            || workspace?.key !== live.workspace?.key) {
+            throw invalidParams('session workspace does not match the active connection')
+          }
           replayHistory(live)
           const configOptions = await sessionOptions(live)
           return configOptions.length === 0 ? {} : { configOptions }
@@ -880,9 +891,11 @@ export function apply(ctx: Context, config: AcpConfig): void {
             `session ${sessionId} belongs to "${inspected.meta.cwd ?? '(none)'}", not "${params.cwd}"`,
           )
         }
-        const composed = presets === undefined
-          ? undefined
-          : resolveSessionPreset({ header: inspected.meta, events: inspected.events })
+        if ((inspected.meta.agentPreset === WORKSPACE_PRESET) !== Boolean(workspace)) {
+          throw invalidParams('session workspace mode does not match the saved session')
+        }
+        const composed = workspace ? WORKSPACE_PRESET
+          : presets === undefined ? undefined : resolveSessionPreset({ header: inspected.meta, events: inspected.events })
         const modelSeed = agentOptions(ctx, config)
         const modelSelection: ModelSelectionRef = { current: undefined, assembled: undefined }
         const handle = await agents.resume({
@@ -890,7 +903,8 @@ export function apply(ctx: Context, config: AcpConfig): void {
           agentOptions: modelSeed,
           setup: async (agentCtx: Context) => {
             installModelSelection(agentCtx, modelSelection)
-            if (presets !== undefined && composed !== undefined) await presets.mount(agentCtx, composed)
+            if (workspace) await mountWorkspace(agentCtx, workspace, shutdown.signal)
+            else if (presets !== undefined && composed !== undefined) await presets.mount(agentCtx, composed)
           },
         })
         /* v8 ignore next 4 -- a real stdio close can race an in-flight resume. */
@@ -899,6 +913,7 @@ export function apply(ctx: Context, config: AcpConfig): void {
           throw internalError('connection closed during session/load')
         }
         const record: SessionRecord = {
+          workspace,
           agent: handle.agent,
           dispose: () => handle.dispose(),
           streamedText: new Set(),
@@ -966,7 +981,7 @@ export function apply(ctx: Context, config: AcpConfig): void {
           record.configSwitch = queuedPick.then(() => undefined, () => undefined)
           return { configOptions: await queuedPick }
         }
-        if (presets === undefined) throw invalidParams('this deployment offers no modes')
+        if (record.workspace || presets === undefined) throw invalidParams('this session offers no modes')
         if (typeof params.value !== 'string') {
           throw invalidParams(`"${PRESET_CONFIG_ID}" is a select option, not a boolean`)
         }
@@ -1083,6 +1098,7 @@ export function apply(ctx: Context, config: AcpConfig): void {
   const quiesce = (): Promise<void> => {
     if (quiescing !== undefined) return quiescing
     closed = true
+    shutdown.abort()
     const records = [...sessions.values()]
     sessions.clear()
     // Stop the bridge's own work before any await: a descendant drain can block
@@ -1157,10 +1173,10 @@ function agentOptions(ctx: Context, config: AcpConfig): { provider?: string; mod
 }
 
 /** Reject session features outside this bridge's contract. */
-function validateSessionParams(params: NewSessionRequest | LoadSessionRequest): void {
+function validateSessionParams(params: NewSessionRequest | LoadSessionRequest): WorkspaceEndpoint | undefined {
   if (!isAbsolute(params.cwd)) throw invalidParams(`cwd must be an absolute path: ${params.cwd}`)
   if (params.additionalDirectories !== undefined && params.additionalDirectories.length > 0) {
     throw invalidParams('additionalDirectories is not supported')
   }
-  if (params.mcpServers.length > 0) throw invalidParams('mcpServers is not supported')
+  return workspaceEndpoint(params.mcpServers)
 }

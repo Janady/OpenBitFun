@@ -360,9 +360,16 @@ any of them can be the entry, there is no home device, and the user never picks 
   binds `acp:fleet:<deviceId>/<clientId>` to the session or its next ACP handoff. The session host owns
   the transcript, model selection, cancellation and permission mailbox. The peer launches its configured
   agent with its own credentials in a separate working directory. SSH sessions retain their SSH catalog.
-  - **Project access.** The peer attaches a per-process loopback HTTP MCP server named
-    `openbitfun_workspace` to ACP new, load and resume. Agents without HTTP MCP support receive an
-    explicit unsupported error before session creation. The session host offers project listing, search,
+  - **Workspace transport.** The peer attaches `openbitfun_workspace` to ACP new, load and resume.
+    Agents advertising HTTP MCP receive an authenticated loopback endpoint. Other agents use ACP's
+    stdio transport when the peer advertises `workspaceStdio` on open. The peer starts its own
+    desktop or CLI executable in helper mode through the agent's MCP configuration. The helper
+    authenticates to a process-local listener and forwards newline-delimited JSON-RPC. The peer
+    generates the launch command and credentials locally. Older hosts without a helper report that
+    the agent device needs an update. The bundled DSH profile advertises `_meta.openbitfunWorkspaceV1`
+    and accepts only the OpenBitFun loopback endpoint. In these sessions DSH exposes the session
+    device's tools and disables its local tools and presets.
+  - **Project access.** The session host offers project listing, search,
     reads, edits and commands through its existing tool pipeline. It resolves the workspace, checks
     permissions and owns execution. The agent device cannot supply another root or change the session.
     Each admitted prompt has a fresh reference that expires at the end of that turn. Read-only agents

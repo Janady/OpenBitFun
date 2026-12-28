@@ -527,6 +527,23 @@ pub extern "C" fn obf_backend_abi_version() -> u32 {
     catch_unwind(AssertUnwindSafe(|| BACKEND_ABI_VERSION)).unwrap_or(0)
 }
 
+/// Optional ABI v1 extension. Only a runner with the early stdio entrypoint
+/// opts in. Re-executing an older runner would open a second desktop window.
+#[no_mangle]
+pub extern "C" fn obf_backend_enable_acp_workspace_stdio() {
+    let _ = catch_unwind(openbitfun_acp::enable_workspace_stdio);
+}
+
+/// Run in a dedicated helper process with protocol-only stdin/stdout.
+/// Never bootstrap the desktop host, log credentials or unwind across the ABI.
+#[no_mangle]
+pub extern "C" fn obf_backend_serve_acp_workspace_stdio() -> i32 {
+    match catch_unwind(openbitfun_acp::serve_workspace_stdio) {
+        Ok(Ok(())) => BACKEND_STATUS_OK,
+        _ => BACKEND_STATUS_ERROR,
+    }
+}
+
 /// Starts the backend once: builds its runtime and bootstraps it in the
 /// background. `callback` receives the host info JSON
 /// (`{version, platform, dataDir, fleet?: {protocol, deviceId}}`) or the

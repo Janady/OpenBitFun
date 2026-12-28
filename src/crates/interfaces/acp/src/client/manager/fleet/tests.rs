@@ -4,6 +4,33 @@ use openbitfun_core::service::config::ConfigManagerSettings;
 const CLIENT: &str = "fleet:laptop/demo";
 
 #[test]
+fn legacy_http_messages_need_no_stdio_fields() {
+    let mut opened = json!(Opened {
+        token: "link".into(),
+        permission_mode: Default::default(),
+        readonly: false,
+        workspace_stdio: true,
+    });
+    assert_eq!(
+        opened.as_object_mut().unwrap().remove("workspaceStdio"),
+        Some(json!(true))
+    );
+    assert!(
+        !serde_json::from_value::<Opened>(opened)
+            .unwrap()
+            .workspace_stdio
+    );
+    let legacy = json!({
+        "op":"write", "token":"link", "seq":1,
+        "frame":{"jsonrpc":"2.0","id":1,"method":"session/new","params":{}}
+    });
+    let parsed: Request = serde_json::from_value(legacy.clone()).unwrap();
+    assert!(matches!(parsed, Request::Write { stdio: false, .. }));
+    // The previous release rejects even a false-valued unknown field.
+    assert_eq!(json!(parsed), legacy);
+}
+
+#[test]
 fn workspace_follows_the_session_host_and_connection() {
     let key = workspace_key("desktop", "session");
     assert_eq!(key, workspace_key("desktop", "session"));
@@ -306,8 +333,7 @@ done
 
 #[cfg(unix)]
 #[tokio::test]
-async fn agent_without_workspace_transport_does_not_start_an_empty_session() -> OpenBitFunResult<()>
-{
+async fn old_host_without_stdio_does_not_start_an_empty_session() -> OpenBitFunResult<()> {
     let temp = tempfile::tempdir()?;
     let script = r#"
 while IFS= read -r line; do
@@ -333,7 +359,7 @@ done
     assert!(
         error
             .to_string()
-            .contains("fleet_acp_workspace_unsupported"),
+            .contains("fleet_acp_workspace_stdio_unavailable"),
         "{error}"
     );
     assert!(!peer

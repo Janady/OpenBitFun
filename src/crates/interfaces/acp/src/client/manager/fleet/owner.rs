@@ -33,6 +33,7 @@ struct Pipe {
 struct Write {
     seq: u64,
     frame: Value,
+    stdio: bool,
     turn: Option<String>,
     reply: oneshot::Sender<Result<(), String>>,
 }
@@ -111,6 +112,7 @@ impl Owner {
                 token,
                 seq,
                 frame,
+                stdio,
                 turn,
             } => {
                 let pipe = self.pipe(&token)?;
@@ -119,6 +121,7 @@ impl Owner {
                     .send(Write {
                         seq,
                         frame,
+                        stdio,
                         turn,
                         reply,
                     })
@@ -171,7 +174,7 @@ impl Owner {
         let token = uuid::Uuid::new_v4().to_string();
         let permission_mode = config.permission_mode;
         let readonly = config.readonly;
-        let endpoint = Endpoint::bind().await?;
+        let endpoint = Endpoint::new();
         let (streams, mut child, _) = service
             .start_local_transport(&client_id, &client_id, &config, Some(&cwd))
             .await
@@ -226,6 +229,7 @@ impl Owner {
             token,
             permission_mode,
             readonly,
+            workspace_stdio: crate::workspace_stdio::executable().is_some(),
         })
         .map_err(|error| error.to_string())
     }
@@ -293,7 +297,12 @@ async fn workspace(root: &Path, key: &str) -> Result<String, String> {
 
 // Only the endpoint generated here may be attached to the agent.
 // Never let a caller supply a local launch command or choose a path on this device.
-fn encode_frame(mut frame: Value, cwd: &str, server: &Value) -> Result<Vec<u8>, String> {
+async fn encode_frame(
+    mut frame: Value,
+    cwd: &str,
+    endpoint: &Endpoint,
+    stdio: bool,
+) -> Result<Vec<u8>, String> {
     if frame["jsonrpc"] != "2.0" {
         return Err("Invalid ACP JSON-RPC frame.".into());
     }
@@ -310,6 +319,7 @@ fn encode_frame(mut frame: Value, cwd: &str, server: &Value) -> Result<Vec<u8>, 
                     .as_object_mut()
                     .ok_or("Missing ACP session parameters.")?;
                 params.insert("cwd".into(), json!(cwd));
+                let server = endpoint.server(stdio).await?;
                 params.insert("mcpServers".into(), Value::Array(vec![server.clone()]));
             }
             Some(
@@ -346,7 +356,6 @@ async fn write_frames(
 ) {
     let mut seq = 0;
     let mut previous = Vec::new();
-    let server = endpoint.server();
     while let Some(write) = writes.recv().await {
         let turn = match write.frame["method"].as_str() {
             Some("session/prompt") => Some(write.turn),
@@ -356,7 +365,7 @@ async fn write_frames(
             ) => Some(None),
             _ => None,
         };
-        let bytes = match encode_frame(write.frame, cwd, &server) {
+        let bytes = match encode_frame(write.frame, cwd, endpoint, write.stdio).await {
             Ok(bytes) => bytes,
             Err(error) => {
                 let _ = write.reply.send(Err(error));

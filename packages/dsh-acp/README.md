@@ -33,6 +33,27 @@ model your dsh providers advertise as the `model` session config option,
 grouped by provider, starting on the default above. Picking one applies from
 the next message and lasts that session — it does not rewrite your dsh default.
 
+## Using DeepSeek Harness on another device
+
+Select the DeepSeek Harness entry for another online device on your OpenBitFun
+account. That device runs dsh with its own model and credentials. The project
+stays on the device hosting the session, which also executes tools and requests
+approvals. File contents and command output returned by the tools are available
+to the selected agent and its model.
+
+For these sessions the bridge exposes only the tools offered by the session
+host. A read-only session gets `LS`, `Glob`, `Grep` and `Read`. A writable
+session can also use `Write`, `Edit`, `ExecCommand`, `WriteStdin` and
+`ExecControl`. Dsh's local presets, filesystem tools, shell and subagents stay
+disabled for that session. The model picker remains available.
+
+The bridge advertises `_meta.openbitfunWorkspaceV1` during ACP initialization.
+It accepts one authenticated `openbitfun_workspace` HTTP endpoint on IPv4
+loopback, supplied by OpenBitFun for `session/new` or `session/load`. It rejects
+other MCP servers and redirects. The endpoint and its credential stay in
+memory. Reopening a saved workspace session requires a fresh connection, and a
+failed connection never switches the session to local tools.
+
 ## How OpenBitFun launches it
 
 OpenBitFun runs `dsh --profile openbitfun-acp`. A dsh profile is just a directory under
@@ -136,6 +157,7 @@ tree alone.
 | --- | --- |
 | `src/app.ts` | the cordis plugin: config schema and ACP stdio transport |
 | `src/bridge.ts` | session lifecycle, prompts, tool calls, permissions |
+| `src/workspace.ts` | scoped tool registration and transport for the session device |
 | `src/codec.ts` | harness events ⇄ ACP notifications |
 | `src/tool-view.ts` | how a tool call is titled and rendered |
 | `cordis.yml` | the composition; the profile patch is generated from it |

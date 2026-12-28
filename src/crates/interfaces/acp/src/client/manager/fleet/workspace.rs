@@ -18,6 +18,7 @@ pub(in crate::client::manager) const GUIDANCE: &str = concat!(
 
 #[derive(Default)]
 pub(super) struct Workspace {
+    pub(super) stdio: AtomicBool,
     current: std::sync::Mutex<Weak<Turn>>,
 }
 

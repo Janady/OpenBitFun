@@ -20,8 +20,8 @@ async fn response_body(response: Response) -> Value {
 
 #[tokio::test]
 async fn loopback_requires_its_own_header_and_rejects_origins() {
-    let endpoint = Endpoint::bind().await.unwrap();
-    let other = Endpoint::bind().await.unwrap();
+    let endpoint = Endpoint::new();
+    let other = Endpoint::new();
     let state = State(endpoint.state.clone());
     let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize"});
     let mut missing = request(&endpoint.state, init.clone());
@@ -50,8 +50,10 @@ async fn loopback_requires_its_own_header_and_rejects_origins() {
 
 #[tokio::test]
 async fn advertised_http_server_passes_mcp_results_through() {
-    let endpoint = Endpoint::bind().await.unwrap();
-    let server = endpoint.server();
+    let endpoint = Endpoint::new();
+    let server = endpoint.server(false).await.unwrap();
+    assert!(endpoint.server(true).await.is_err());
+    assert_eq!(endpoint.server(false).await.unwrap(), server);
     assert_eq!(server["type"], "http");
     assert_eq!(server["name"], "openbitfun_workspace");
     let url = server["url"].as_str().unwrap();
@@ -89,7 +91,7 @@ async fn advertised_http_server_passes_mcp_results_through() {
 
 #[tokio::test(start_paused = true)]
 async fn polls_replay_until_reply_and_only_the_last_ack_is_retryable() {
-    let endpoint = Endpoint::bind().await.unwrap();
+    let endpoint = Endpoint::new();
     let start = tokio::time::Instant::now();
     assert!(endpoint.poll(0).await.unwrap().is_none());
     assert!(start.elapsed() >= Duration::from_secs(10));
@@ -130,7 +132,7 @@ async fn polls_replay_until_reply_and_only_the_last_ack_is_retryable() {
 
 #[tokio::test]
 async fn changing_turn_cancels_queued_and_delivered_calls_but_preserves_discovery() {
-    let endpoint = Endpoint::bind().await.unwrap();
+    let endpoint = Endpoint::new();
     let state = &endpoint.state;
     assert!(state.enqueue("tools/call", json!({}), None).is_err());
     endpoint.set_turn(Some("old".into()));
@@ -165,7 +167,7 @@ async fn changing_turn_cancels_queued_and_delivered_calls_but_preserves_discover
 
 #[tokio::test]
 async fn dropped_http_requests_release_capacity_and_cannot_be_replayed_as_work() {
-    let endpoint = Endpoint::bind().await.unwrap();
+    let endpoint = Endpoint::new();
     let state = &endpoint.state;
     let pending: Vec<_> = (0..MAX_PENDING)
         .map(|_| state.enqueue("tools/list", json!({}), None).unwrap())
@@ -191,7 +193,7 @@ async fn dropped_http_requests_release_capacity_and_cannot_be_replayed_as_work()
 
 #[tokio::test]
 async fn shutdown_wakes_polls_and_drops_pending_senders() {
-    let endpoint = Endpoint::bind().await.unwrap();
+    let endpoint = Endpoint::new();
     let (poll, ()) = tokio::join!(endpoint.poll(0), async {
         tokio::task::yield_now().await;
         endpoint.close();
@@ -201,7 +203,7 @@ async fn shutdown_wakes_polls_and_drops_pending_senders() {
         .state
         .enqueue("tools/list", json!({}), None)
         .is_err());
-    let endpoint = Endpoint::bind().await.unwrap();
+    let endpoint = Endpoint::new();
     let state = endpoint.state.clone();
     let mut pending = state.enqueue("tools/list", json!({}), None).unwrap();
     drop(endpoint);

@@ -1,4 +1,4 @@
-//! A real ACP subprocess invokes the injected HTTP MCP endpoint. Use an isolated
+//! A real ACP subprocess invokes the negotiated MCP endpoint. Use an isolated
 //! process for the product coordinator, workspace catalog and permission manager.
 use super::*;
 use crate::client::execution::tests::Journal;
@@ -21,18 +21,27 @@ use openbitfun_core::service::{
 };
 
 const AGENT: &str = r#"
-import json, os, sys, http.client, urllib.parse
+import json, os, sys, http.client, urllib.parse, subprocess
+mode = sys.argv[1]
 
 def send(**args):
     print(json.dumps(dict(jsonrpc='2.0', **args)), flush=True)
 
 def mcp(method, **params):
+    body = json.dumps(dict(jsonrpc='2.0',id=1,method=method,params=params))
+    if mode == 'stdio':
+        helper.stdin.write(body+'\n')
+        helper.stdin.flush()
+        for reply in helper.stdout:
+            if reply.startswith('{'):
+                return json.loads(reply)['result']
+        raise RuntimeError('Workspace stdio closed before replying')
     url = urllib.parse.urlsplit(server['url'])
     assert url.hostname == '127.0.0.1'
     conn = http.client.HTTPConnection(url.hostname, url.port, timeout=15)
     headers = {h['name']:h['value'] for h in server['headers']}
     headers['Content-Type'] = 'application/json'
-    conn.request('POST', url.path, json.dumps(dict(jsonrpc='2.0',id=1,method=method,params=params)), headers)
+    conn.request('POST', url.path, body, headers)
     result = json.load(conn.getresponse())
     conn.close()
     return result['result']
@@ -48,10 +57,26 @@ for line in sys.stdin:
     params = row['params']
     try:
         if method == 'initialize':
-            result = dict(protocolVersion=1,agentCapabilities=dict(mcpCapabilities=dict(http=True)))
+            result = dict(protocolVersion=1,agentCapabilities={})
+            if mode == 'http':
+                result['agentCapabilities']['mcpCapabilities'] = dict(http=True)
+            elif mode == 'dsh':
+                result['_meta'] = dict(openbitfunWorkspaceV1=True)
         elif method == 'session/new':
             server, = params['mcpServers']
             assert server['name'] == 'openbitfun_workspace'
+            if mode == 'stdio':
+                assert 'type' not in server and 'url' not in server
+                assert server['args'] == ['__openbitfun-acp-workspace-mcp']
+                env = {v['name']:v['value'] for v in server['env']}
+                assert set(env) == {'OPENBITFUN_WORKSPACE_MCP_KEY', 'OPENBITFUN_WORKSPACE_MCP_PORT'}
+                # current_exe is a libtest executable. Select the production
+                # helper through its test entry point and skip libtest's banner.
+                helper = subprocess.Popen([server['command'], '--exact', sys.argv[2], '--nocapture', '--format=terse'],
+                    env={**os.environ, **env, 'OBF_MCP_TEST_SHIM':'1'},
+                    stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+            else:
+                assert server['type'] == 'http'
             assert not os.path.exists('source.txt')
             mcp('initialize')
             names = {t['name'] for t in mcp('tools/list')['tools']}
@@ -82,17 +107,38 @@ for line in sys.stdin:
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn edits_the_session_project() -> OpenBitFunResult<()> {
+    check_project("http", "edits_the_session_project").await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn edits_the_session_project_over_stdio() -> OpenBitFunResult<()> {
+    // libtest owns main(). Give the inner MCP child the same entry point as
+    // the CLI. The CLI integration test checks the exact argv and stdout.
+    if std::env::var_os("OBF_MCP_TEST_SHIM").is_some() {
+        return crate::serve_workspace_stdio().map_err(OpenBitFunError::service);
+    }
+    check_project("stdio", "edits_the_session_project_over_stdio").await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn bundled_workspace_does_not_require_general_mcp_support() -> OpenBitFunResult<()> {
+    check_project(
+        "dsh",
+        "bundled_workspace_does_not_require_general_mcp_support",
+    )
+    .await
+}
+
+async fn check_project(mode: &str, test: &str) -> OpenBitFunResult<()> {
     const CHILD: &str = "OBF_FLEET_ACP_FIXTURE";
+    let module = module_path!().split_once("::").unwrap().1;
     let root = tempfile::tempdir()?;
     if std::env::var_os(CHILD).is_none() {
-        let test = format!(
-            "{}::edits_the_session_project",
-            module_path!().split_once("::").unwrap().1
-        );
+        let test = format!("{module}::{test}");
         let output =
             openbitfun_core::util::process_manager::create_tokio_command(std::env::current_exe()?)
                 .args(["--exact", &test, "--nocapture"])
-                .env(CHILD, "1")
+                .env(CHILD, mode)
                 .env("OPENBITFUN_E2E_STORAGE_GUARD", "1")
                 .env("OPENBITFUN_USER_ROOT", root.path().join("user"))
                 .env("OPENBITFUN_HOME", root.path().join("home"))
@@ -105,6 +151,9 @@ async fn edits_the_session_project() -> OpenBitFunResult<()> {
             String::from_utf8_lossy(&output.stderr)
         );
         return Ok(());
+    }
+    if mode == "stdio" {
+        crate::enable_workspace_stdio();
     }
     initialize_global_config().await?;
     let project = root.path().join("project");
@@ -148,7 +197,7 @@ async fn edits_the_session_project() -> OpenBitFunResult<()> {
 
     let (host, pair) = paired(
         root.path(),
-        json!({"command":"python3", "args":["-I","-u","-c",AGENT]}),
+        json!({"command":"python3", "args":["-I","-u","-c",AGENT,mode,format!("{module}::{test}")]}),
     )
     .await?;
     host.configure_execution_journal(Arc::new(Journal::default()))
@@ -206,8 +255,9 @@ async fn edits_the_session_project() -> OpenBitFunResult<()> {
     host.release_openbitfun_session(session).await;
     let requests = pair.requests.lock().unwrap();
     assert!(requests.iter().any(|r| r["op"] == "workspaceReply"));
-    assert!(!json!(*requests)
-        .to_string()
-        .contains("x-openbitfun-workspace"));
+    let wire = json!(*requests).to_string();
+    assert!(!wire.contains("x-openbitfun-workspace"));
+    assert!(!wire.contains("OPENBITFUN_WORKSPACE_MCP_KEY"));
+    assert!(!wire.contains(crate::WORKSPACE_STDIO_COMMAND));
     Ok(())
 }

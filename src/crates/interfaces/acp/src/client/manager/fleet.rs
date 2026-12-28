@@ -56,6 +56,8 @@ enum Request {
         token: String,
         seq: u64,
         frame: Value,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        stdio: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn: Option<String>,
     },
@@ -97,6 +99,8 @@ struct Opened {
     token: String,
     permission_mode: AcpClientPermissionMode,
     readonly: bool,
+    #[serde(default)]
+    workspace_stdio: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -232,6 +236,7 @@ impl AcpClientService {
             device_id: device.id,
             client_id: client_id.to_owned(),
             permission_mode: OnceLock::new(),
+            supports_stdio: OnceLock::new(),
             workspace: Arc::default(),
         }))
     }
@@ -242,6 +247,7 @@ pub(super) struct Target {
     device_id: String,
     client_id: String,
     pub(super) permission_mode: OnceLock<AcpClientPermissionMode>,
+    supports_stdio: OnceLock<bool>,
     workspace: Arc<Workspace>,
 }
 
@@ -256,6 +262,23 @@ fn workspace_key(session_device: &str, connection_id: &str) -> String {
 }
 
 impl Target {
+    /// The bundled DSH bridge accepts just this workspace endpoint, not
+    /// arbitrary HTTP MCP servers. Other agents default to ACP's stdio.
+    pub(super) fn select_transport(
+        &self,
+        http: bool,
+        bundled_workspace: bool,
+    ) -> OpenBitFunResult<()> {
+        let stdio = !http && !bundled_workspace;
+        if stdio && self.supports_stdio.get() != Some(&true) {
+            return Err(OpenBitFunError::service(
+                crate::workspace_stdio::UNAVAILABLE,
+            ));
+        }
+        self.workspace.stdio.store(stdio, Ordering::Release);
+        Ok(())
+    }
+
     pub(super) async fn open(
         &self,
         connection_id: &str,
@@ -279,6 +302,7 @@ impl Target {
         .map_err(OpenBitFunError::service)?;
         let opened: Opened = serde_json::from_value(answer)?;
         let _ = self.permission_mode.set(opened.permission_mode);
+        let _ = self.supports_stdio.set(opened.workspace_stdio);
         Ok(agent_client_protocol::DynConnectTo::new(Link {
             peers: self.peers.clone(),
             device_id: self.device_id.clone(),
@@ -356,10 +380,15 @@ impl Link {
                     }
                     _ => None,
                 };
+                let stdio = matches!(
+                    frame["method"].as_str(),
+                    Some("session/new" | "session/load" | "session/resume")
+                ) && self.workspace.stdio.load(Ordering::Acquire);
                 self.exchange(Request::Write {
                     token: self.token.clone(),
                     seq,
                     frame,
+                    stdio,
                     turn,
                 })
                 .await?;
