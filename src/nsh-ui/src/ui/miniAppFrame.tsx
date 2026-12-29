@@ -1008,7 +1008,7 @@ export function MiniAppAuxPane() {
     <View
       testID="miniapp-aux-pane"
       accessibilityLabel="miniapp-aux-pane"
-      style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: "column", backgroundColor: palette().canvas }}
+      style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: "column" }}
     >
       <If
         when={openSpace() && spaceSession() && spaceHostMode() === "aux" ? { current: openSpace()!, session: spaceSession()! } : null}

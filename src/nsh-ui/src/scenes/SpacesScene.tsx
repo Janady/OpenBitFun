@@ -442,7 +442,7 @@ function InstalledSpaceDetails(props: {
   return (
     <View
       accessibilityLabel="space-installed-details"
-      style={{ flex: 1, minHeight: 0, flexDirection: "column", backgroundColor: palette().canvas }}
+      style={{ flex: 1, minHeight: 0, flexDirection: "column" }}
     >
       <LibraryDetailHeader
         showDeviceScope
@@ -1067,8 +1067,9 @@ export function SpacesScene(props: { embedded?: boolean; artwork: ArtworkFlight 
 
   return (
     <View
+      testID="spaces-scene"
       onLayout={trackStudioWidth}
-      style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: "column", backgroundColor: palette().canvas }}
+      style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: "column" }}
     >
       <If when={spacePageOpen()}>
         <SpacePage permissionLabel={localizePermission} />

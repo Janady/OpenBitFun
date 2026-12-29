@@ -1476,8 +1476,10 @@ test("terminal scene attaches the shells the host already runs for the workspace
     .toEqual([{ sessionId: "agent-term-1" }]);
   await app.waitFor("terminal-1 %");
 
+  expect(app.shows("terminal-viewport")).toBe(true);
   await app.press("×");
   await app.waitFor("No active shell");
+  expect(app.shows("terminal-viewport")).toBe(false);
 });
 
 test("terminal follows the saved default shell and changing renderer settings reuses the running shell", async () => {

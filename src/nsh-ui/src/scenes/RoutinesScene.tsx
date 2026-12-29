@@ -1507,7 +1507,7 @@ export function RoutinesScene() {
   cleanup(subscribeRoutinesChanged());
 
   return (
-    <View style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: palette().canvas }}>
+    <View testID="task-board-scene" style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
       <CaptionDragStrip />
       <View
         onLayout={event => {

@@ -440,7 +440,6 @@ function CompanionsRail(props: { enter: ReturnType<typeof createGroupEntrance>; 
         minHeight: 0,
         borderRightWidth: studioCompact() ? 0 : 1,
         borderColor: palette().borderSubtle,
-        backgroundColor: palette().canvas,
       }}
     >
       <View
@@ -1081,7 +1080,7 @@ function PersonaStudioPane(props: { artwork: ArtworkFlight }) {
     { value: "source" as MarkdownDocumentMode, label: tr("doc.source"), accessibilityLabel: "persona-source" },
   ];
   return (
-    <View style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: palette().canvas }}>
+    <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
       <If
         when={selectedAssistant()}
         else={
@@ -1207,7 +1206,6 @@ function PersonaStudioPane(props: { artwork: ArtworkFlight }) {
                         paddingHorizontal: studioGutter(),
                         paddingTop: space.lg,
                         paddingBottom: space.sm,
-                        backgroundColor: palette().canvas,
                         alignItems: "center",
                       }}
                     >
@@ -1301,7 +1299,6 @@ function PersonaStudioPane(props: { artwork: ArtworkFlight }) {
                         style={{
                           paddingHorizontal: studioGutter(),
                           paddingBottom: space.sm,
-                          backgroundColor: palette().canvas,
                           alignItems: "center",
                         }}
                       >
@@ -1336,7 +1333,7 @@ function PersonaStudioPane(props: { artwork: ArtworkFlight }) {
                     </If>
 
                     {/* Flush-aligned Editor & Preview Canvas */}
-                    <View style={{ flex: 1, minHeight: 0, backgroundColor: palette().canvas }}>
+                    <View style={{ flex: 1, minHeight: 0 }}>
                       <If
                         when={personaDocumentMode() === "preview"}
                         else={
@@ -1663,8 +1660,9 @@ export function AssistantsScene(props: { embedded?: boolean; artwork: ArtworkFli
 
   return (
     <View
+      testID="assistants-scene"
       onLayout={trackStudioWidth}
-      style={{ flex: 1, minHeight: 0, flexDirection: "row", backgroundColor: palette().canvas }}
+      style={{ flex: 1, minHeight: 0, flexDirection: "row" }}
     >
       {/* Regular: list rail beside the studio. Compact: the list is the landing, the studio replaces it. */}
       <If when={!listDetailFlow() || !compactDetailOpen() || !selectedAssistant()}>

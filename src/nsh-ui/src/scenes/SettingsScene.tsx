@@ -9764,7 +9764,7 @@ export function SettingsScene(props: { dockedNavigation?: boolean; shellBackButt
     <View
       testID="settings-scene"
       onLayout={trackSettingsWidth}
-      style={{ flex: 1, minHeight: 0, flexDirection: "row", backgroundColor: activeSkin() ? "transparent" : palette().canvas }}
+      style={{ flex: 1, minHeight: 0, flexDirection: "row" }}
     >
       <If when={!settingsCompact() && !props.dockedNavigation}>
         <View

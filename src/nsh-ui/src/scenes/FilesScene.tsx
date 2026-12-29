@@ -245,7 +245,7 @@ import {
   StackBackButton,
   WORKBENCH_TOUCH_MIN,
 } from "../ui/workbenchLayout";
-import { paneSelectionFill, paneSelectionText, toolCanvas, toolRowStyle } from "../ui/skinStyle";
+import { paneSelectionFill, paneSelectionText, toolRowStyle } from "../ui/skinStyle";
 import { createContextMenuTrigger, touchAwareHoverStyle } from "../ui/touchInteraction";
 
 /** A directory that has not been read yet needs one row so that it can expand. */
@@ -1721,7 +1721,6 @@ function FileTree(props: {
         flexShrink: props.stacked ? 1 : 0,
         overflow: "hidden",
         flexDirection: "column",
-        backgroundColor: toolCanvas(),
       }}
     >
       <View style={{ paddingHorizontal: space.md, paddingBottom: compactLayout() ? space.xs : space.sm, gap: compactLayout() ? 0 : space.xs }}>
@@ -3791,7 +3790,7 @@ function Preview(props: { compact?: boolean; stacked?: boolean; onBack?: () => v
         minHeight: 0,
         overflow: "hidden",
         flexDirection: "column",
-        backgroundColor: openFile() ? palette().canvas : toolCanvas(),
+        backgroundColor: openFile() ? palette().canvas : undefined,
       }}
     >
       <View
@@ -4247,7 +4246,7 @@ export function FilesScene(props: { compact?: boolean } = {}) {
   return (
     <View
       onLayout={sceneWidth.onLayout}
-      style={{ flex: 1, minHeight: 0, minWidth: 0, flexDirection: "column", backgroundColor: toolCanvas() }}
+      style={{ flex: 1, minHeight: 0, minWidth: 0, flexDirection: "column" }}
     >
       <If when={!props.compact}>
         <ToolPaneHeader />
@@ -4269,7 +4268,6 @@ export function FilesScene(props: { compact?: boolean } = {}) {
               minHeight: 0,
               minWidth: 0,
               flexDirection: "row",
-              backgroundColor: toolCanvas(),
             }}
           >
             <If when={explorerOpen()}>
@@ -4294,7 +4292,7 @@ export function FilesScene(props: { compact?: boolean } = {}) {
           </View>
         }
       >
-        <View style={{ flex: 1, minHeight: 0, minWidth: 0, backgroundColor: toolCanvas() }}>
+        <View style={{ flex: 1, minHeight: 0, minWidth: 0 }}>
           <If
             when={filesStackDetail() && Boolean(openFile())}
             else={
