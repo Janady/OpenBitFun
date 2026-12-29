@@ -13421,12 +13421,12 @@
       "scenariosZh": [
         "习惯在同一个 OpenBitFun 窗口里对比原生智能体与 Claude Code / Codex / OpenCode 的解法：在“本机”页签启用对应预设、点一下“预下载 ACP”并完成探测，回到聊天输入框就能直接切换外部执行模式。",
         "在无外网或网络较慢的环境使用 Claude Code / Codex ACP：提前在网络通畅时点击“预下载 ACP”，避免首次发起会话时卡在 `npx` 拉包。",
-        "连上 SSH 开发机后想直接调用服务器上装好的 `opencode` 或 `dsh`：切到“SSH”页签点击刷新探测，勾选需要的远端智能体并隐藏不用的条目。"
+        "打开 SSH 工作区的会话，在输入框的智能体菜单里刷新 SSH 智能体，按主机名选择已安装的 OpenCode 或 DeepSeek Harness。"
       ],
       "scenariosEn": [
         "Running Claude Code, Codex, or OpenCode side-by-side inside OpenBitFun: enable the preset on the Local tab, click Predownload ACP if needed, run Probe to confirm readiness, and pick it right from the chat composer.",
         "Avoiding first-turn `npx` download delays for Claude Code or Codex: click Predownload ACP ahead of time while on a fast connection.",
-        "Using ACP agents already installed on a remote Linux dev box: open the SSH tab while connected to that workspace, refresh detection, and hide any unused entries."
+        "In an SSH workspace, refresh the composer’s agent menu and use the host label to pick an installed agent."
       ],
       "items": [
         {
@@ -13502,10 +13502,10 @@
         },
         {
           "id": "remote-detection",
-          "titleZh": "在“SSH”页签探测远程工作区服务器上的可用 ACP 智能体并查看不支持原因",
-          "titleEn": "Detect available ACP agents on SSH remote hosts on the SSH tab with explicit unsupported reasons",
-          "descriptionZh": "连接 SSH 远程工作区时直接检测远端机器环境，支持刷新探测与按需隐藏条目，绝不拿本机安装的 CLI 冒充远端能力。",
-          "descriptionEn": "Inspects the remote SSH host directly when a remote workspace is active, lets you refresh or hide entries, and never confuses local binaries with remote availability.",
+          "titleZh": "在会话里选择 SSH 工作区的 ACP 智能体",
+          "titleEn": "Choose an ACP agent for an SSH workspace",
+          "descriptionZh": "在会话的智能体菜单刷新 SSH 主机上的可用智能体。通过 @ACP 可单次委派并选择目标支持的模型和思考强度。",
+          "descriptionEn": "Refresh agents on the SSH host in the composer. Use @ACP to delegate a single task with a supported model and reasoning level.",
           "destination": {
             "kind": "settings",
             "pageId": "tools.acp",
@@ -13514,12 +13514,13 @@
           "control": {
             "kind": "open",
             "reasonCode": "unstructuredInteraction",
-            "reasonZh": "“在“SSH”页签探测远程工作区服务器上的可用 ACP 智能体并查看不支持原因”涉及多项联动表单、实时状态检查或用户确认，无法由单一结构化命令静默替代；智能体会直接打开对应设置位置，方便你在界面中确认调整。",
-            "reasonEn": "“Detect available ACP agents on SSH remote hosts on the SSH tab with explicit unsupported reasons” involves linked form fields, live state checks, or explicit confirmation that no single structured command should silently bypass; the Agent opens the exact settings section so you can review and adjust visibly."
+            "reasonZh": "在会话里选择 SSH 工作区的 ACP 智能体时，需要你在输入框的智能体菜单中核对主机名和安装状态。",
+            "reasonEn": "Choose an ACP agent for an SSH workspace after checking the host name and installation status in the composer’s agent menu."
           },
           "evidence": [
-            "source:src/nsh-ui/src/acpStore.ts#remote",
-            "source:src/nsh-ui/src/locales/zh-CN.ts#\"settings.acp.probing\""
+            "command:probe_acp_client_requirements",
+            "command:get_acp_clients",
+            "source:src/nsh-ui/src/acpStore.ts#probeSshAcpClients"
           ]
         },
         {
@@ -13629,7 +13630,7 @@
       ],
       "agentExamplesEn": [
         "Open ACP settings so I can connect Claude Code",
-        "Take me to the SSH tab in ACP settings to check remote agents"
+        "Show me the ACP agents for the current SSH workspace"
       ],
       "relatedIds": [
         "feature.ecosystem-compatibility",

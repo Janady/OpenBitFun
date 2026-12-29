@@ -1916,24 +1916,25 @@ pub(crate) async fn get_session_mode_catalog(
 
     if !is_assistant {
         if let Ok(acp_service) = super::acp::acp_service().await {
-            let mut effective_remote_conn = remote_connection_id.clone();
-            if effective_remote_conn.is_none() {
-                if let Some(wid) = workspace_id.as_deref() {
-                    if let Some(ws) = state.workspace_service.get_workspace(wid).await {
-                        if ws.workspace_kind
-                            == openbitfun_core::service::workspace::WorkspaceKind::Remote
-                        {
-                            effective_remote_conn =
-                                ws.remote_ssh_connection_id().map(str::to_owned);
-                        }
-                    }
-                }
+            let catalog_workspace = workspace_id
+                .as_deref()
+                .or_else(|| loaded_session.as_ref()?.config.workspace_id.as_deref())
+                .or_else(|| persisted_metadata.as_ref()?.workspace_id.as_deref());
+            match openbitfun_acp::AcpClientService::catalog_connection(
+                &state.workspace_service,
+                catalog_workspace,
+                remote_connection_id.as_deref(),
+                remote_ssh_host.as_deref(),
+            )
+            .await
+            {
+                Ok(connection) => rows.extend(
+                    acp_service
+                        .mode_catalog_sources(connection.as_deref())
+                        .await,
+                ),
+                Err(error) => tracing::warn!("ACP modes unavailable for this workspace: {error}"),
             }
-            rows.extend(
-                acp_service
-                    .mode_catalog_sources(effective_remote_conn.as_deref())
-                    .await,
-            );
         }
     }
 

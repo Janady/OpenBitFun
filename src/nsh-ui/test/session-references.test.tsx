@@ -878,6 +878,94 @@ const localAcpWithModels = {
   defaultModelId: "fast", toolName: "acp__opencode__prompt",
 };
 
+for (const [supported, connectionId] of [[false, "ssh-dev"], [true, "   "], [true, "ssh-dev"]] as const) {
+  const available = supported && !!connectionId.trim();
+  test(`SSH ACP checks the entry device's own capability (${supported}) and connection (${!!connectionId.trim()})`, async () => {
+    const backend = createBackend({ acpClients: [localAcpWithModels] });
+    const host = fleetObpHost(backend, {
+      fleet: { protocol: 1, cursorState: {}, deviceId: "dev-b" },
+      navigator: { revision: 1, full: true, removedDeviceIds: [], devices: [
+        fleetDeviceRow("dev-b", "Entry", [{
+          workspaceId: "ws-b", name: "Repo", rootPath: "/repo", kind: "remote_ssh", connectionId,
+          connectionName: "Build server", sessions: [fleetSessionRow("dev-b", "ws-b", "s-b1", "SSH session")],
+        }], { isClientDevice: true, hostCapabilities: supported ? ["ssh_acp_delegation_v1"] : [] }),
+      ] },
+    });
+    const app = await open("./fixtures/sessionApp.tsx", { ...desktop, host: { handlers: host.handlers } });
+    await app.waitFor("text:ready");
+    await app.press("harness-open-session");
+    await app.waitFor("text:SSH session");
+    await app.type("composer", "@");
+    await app.press("id:mention-source-acp");
+    await app.waitFor(available ? "id:mention-result-list >> text:Build server" : enUSMessages["sessions.mentionAcpRemote"]);
+    expect(app.shows("id:refresh-ssh-acp")).toBe(available);
+    expect(backend.calls.filter(call => call.action === "get_acp_clients").map(call => call.request))
+      .toEqual(available ? [{ forDelegation: true, workspaceId: "ws-b" }] : []);
+  });
+}
+
+for (const agent of [localAcpWithModels, fleetAcp]) {
+  test(`SSH ACP delegates via the workspace owner with a model and effort for ${agent.id}`, async () => {
+    const backend = createBackend({ acpClients: [localAcpWithModels, { ...fleetAcp, supportsModelSelection: true }] });
+    const base = backend.handlers["openbitfun.invoke"];
+    backend.handlers["openbitfun.invoke"] = data => {
+      const args = data as { action?: string; request?: { modelId?: string } };
+      if (args.action !== "get_acp_delegation_models") return base(data);
+      return { ok: true, value: {
+        clientId: agent.id, supportsThoughtLevelQuery: true, currentModelId: args.request?.modelId ?? "fast",
+        availableModels: [{ id: "review", name: "Review" }],
+        thoughtLevel: { type: "select", options: [{ value: "high", name: "High" }] },
+      } };
+    };
+    const host = fleetObpHost(backend, {
+      fleet: { protocol: 1, cursorState: {}, deviceId: "dev-a" },
+      navigator: { revision: 1, full: true, removedDeviceIds: [], devices: [
+        fleetDeviceRow("dev-a", "Entry", [], { isClientDevice: true }),
+        fleetDeviceRow("dev-b", "Desktop runtime", [{
+          workspaceId: "ws-b", name: "Work tree", rootPath: "/home/b/repo", kind: "remote_ssh",
+          connectionName: "Build server", connectionId: "ssh-dev", sshHost: "build.example.com",
+          sessions: [fleetSessionRow("dev-b", "ws-b", "s-b1", "Composing on B")],
+        }], { hostKind: "cli", hostCapabilities: ["acp_client_host_v1", "ssh_acp_delegation_v1"] }),
+      ] },
+    });
+    const app = await open("./fixtures/sessionApp.tsx", { ...desktop, host: { handlers: host.handlers } });
+    await app.waitFor("text:ready");
+    await app.press("harness-open-session");
+    await app.waitFor("text:Composing on B");
+    await app.type("composer", "Check @");
+    await app.press("id:mention-source-acp");
+    await app.waitFor("id:mention-result-list >> text:Build server");
+    expect(app.shows("id:mention-result-list >> text:Build box")).toBe(true);
+    expect(app.shows("id:mention-result-list >> text:Desktop runtime")).toBe(false);
+    expect(host.fleetCalls.some(call => call.command === "probe_acp_client_requirements")).toBe(false);
+    await app.press("id:refresh-ssh-acp");
+    await app.waitUntil(() => host.fleetCalls.filter(call => call.command === "get_acp_clients").length === 2);
+    expect(host.fleetCalls.find(call => call.command === "probe_acp_client_requirements")).toMatchObject({
+      target: "dev-b", args: { request: { remoteConnectionId: "ssh-dev", forceRefresh: true } },
+    });
+    for (const call of host.fleetCalls.filter(call => call.command === "get_acp_clients")) {
+      expect(call).toMatchObject({ target: "dev-b", args: { request: { forDelegation: true, workspaceId: "ws-b" } } });
+    }
+    await app.press("id:mention-acp-models-" + agent.id);
+    await app.waitFor("id:mention-acp-levels-review");
+    expect(app.shows("id:refresh-ssh-acp")).toBe(false);
+    await app.press("id:mention-acp-levels-review");
+    await app.press("mention-option-High");
+    await app.waitFor("composer-prompt-reference-acp-OpenCode · review · high");
+    expect(host.fleetCalls.filter(call => call.command === "get_acp_delegation_models")
+      .map(call => [call.target, call.args.request])).toEqual([
+      ["dev-b", { clientId: agent.id, workspaceId: "ws-b" }],
+      ["dev-b", { clientId: agent.id, workspaceId: "ws-b", modelId: "review" }],
+    ]);
+    await app.press("Send");
+    expect(host.fleetCalls.find(call => call.command === "submit_user_message")).toMatchObject({
+      target: "dev-b", args: { request: {
+        text: `Check ACP "OpenCode" (client: "${agent.id}", tool: "${agent.toolName}", model_id: "review", thought_level: "high")`,
+      } },
+    });
+  });
+}
+
 test("inline ACP offers keyboard model selection for just one reference and keeps default insertion immediate", async () => {
   const backend = createBackend({ acpClients: [localAcpWithModels] });
   const base = backend.handlers["openbitfun.invoke"];

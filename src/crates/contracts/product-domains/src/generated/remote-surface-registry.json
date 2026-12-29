@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "digest": "fnv1a64:f0291fcd086ea496",
+  "digest": "fnv1a64:a3a0c46a787f0b9e",
   "capabilities": {
     "ids": [
       "model_routing_v1",
@@ -57,6 +57,7 @@
       "session_reference_browse_v1",
       "acp_client_host_v1",
       "fleet_acp_v1",
+      "ssh_acp_delegation_v1",
       "user_question_response",
       "user_question_interaction_v1",
       "ssh_none_auth_v1",
@@ -125,6 +126,7 @@
       "session_reference_browse_v1",
       "acp_client_host_v1",
       "fleet_acp_v1",
+      "ssh_acp_delegation_v1",
       "user_question_response",
       "user_question_interaction_v1",
       "ssh_none_auth_v1",
@@ -172,6 +174,7 @@
       "session_reference_browse_v1",
       "acp_client_host_v1",
       "fleet_acp_v1",
+      "ssh_acp_delegation_v1",
       "chat_mcp_catalog_v1",
       "workspace_icon_v1",
       "workspace_id_references_v1",
@@ -1427,7 +1430,7 @@
     {
       "id": "create_acp_flow_session",
       "surface": "tauri_command",
-      "remoteWorkspace": "LegacyUnaudited",
+      "remoteWorkspace": "RemoteRouted",
       "peer": {
         "kind": "proxied"
       },
@@ -2827,7 +2830,7 @@
     {
       "id": "get_acp_clients",
       "surface": "tauri_command",
-      "remoteWorkspace": "LegacyUnaudited",
+      "remoteWorkspace": "RemoteRouted",
       "peer": {
         "kind": "proxied"
       },
@@ -2838,7 +2841,7 @@
     {
       "id": "get_acp_delegation_models",
       "surface": "tauri_command",
-      "remoteWorkspace": "RemoteUnsupported",
+      "remoteWorkspace": "RemoteRouted",
       "peer": {
         "kind": "proxied"
       },
@@ -2849,7 +2852,7 @@
     {
       "id": "get_acp_session_commands",
       "surface": "tauri_command",
-      "remoteWorkspace": "LegacyUnaudited",
+      "remoteWorkspace": "RemoteRouted",
       "peer": {
         "kind": "proxied"
       },
@@ -2860,7 +2863,7 @@
     {
       "id": "get_acp_session_options",
       "surface": "tauri_command",
-      "remoteWorkspace": "LegacyUnaudited",
+      "remoteWorkspace": "RemoteRouted",
       "peer": {
         "kind": "proxied"
       },
@@ -4738,7 +4741,7 @@
     {
       "id": "install_acp_client_cli",
       "surface": "tauri_command",
-      "remoteWorkspace": "LegacyUnaudited",
+      "remoteWorkspace": "RemoteRouted",
       "peer": {
         "kind": "proxied"
       },
@@ -6109,7 +6112,7 @@
     {
       "id": "probe_acp_client_requirements",
       "surface": "tauri_command",
-      "remoteWorkspace": "LegacyUnaudited",
+      "remoteWorkspace": "RemoteRouted",
       "peer": {
         "kind": "proxied"
       },
@@ -7720,7 +7723,7 @@
     {
       "id": "set_acp_session_model",
       "surface": "tauri_command",
-      "remoteWorkspace": "LegacyUnaudited",
+      "remoteWorkspace": "RemoteRouted",
       "peer": {
         "kind": "proxied"
       },
@@ -8452,7 +8455,7 @@
     {
       "id": "start_acp_dialog_turn",
       "surface": "tauri_command",
-      "remoteWorkspace": "LegacyUnaudited",
+      "remoteWorkspace": "RemoteRouted",
       "peer": {
         "kind": "proxied"
       },
@@ -10679,7 +10682,9 @@
     {
       "id": "get_acp_clients",
       "route": {
-        "kind": "by_target"
+        "kind": "by_owner",
+        "entity": "workspace",
+        "path": "request.workspaceId"
       }
     },
     {

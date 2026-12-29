@@ -13,6 +13,7 @@ import {
   type AcpDelegationModels,
 } from "./api";
 import { addFileAttachment, addSessionReference, toRelativeWorkspacePath, type FileAttachment } from "./attachmentStore";
+import { sshAcpWorkspace } from "./agentModeStore";
 import { fleetActive, invokeCommand, invokeRawCommand } from "./bridge";
 import { localDeviceId } from "./devicePrefsStore";
 import { isRuntimeFleetDevice, isSidebarFleetDevice, remoteWorkspaceHost } from "./deviceTree";
@@ -201,7 +202,8 @@ function mentionMode(): string {
 }
 
 function mentionCatalogScope(): string {
-  return JSON.stringify([owner.deviceId(), owner.workspaceId(), owner.remoteWorkspace(), mentionMode()]);
+  return JSON.stringify([owner.deviceId(), owner.workspaceId(), owner.remoteWorkspace(), mentionMode(),
+    mentionSshAcpWorkspace()?.connectionId]);
 }
 
 export function openMention(target = primaryMentionOwner, source: MentionSource = "sources"): void {
@@ -1147,10 +1149,15 @@ function readAcpString(record: Record<string, unknown>, keys: string[]): string 
   return "";
 }
 
+export function mentionSshAcpWorkspace() {
+  return owner.remoteWorkspace() ? sshAcpWorkspace(owner.deviceId(), owner.workspaceId()) : null;
+}
+
 async function readAcpMentionCatalog(
   scope: string,
   deviceId: string,
   route: ReturnType<typeof mentionRoute>,
+  ssh: ReturnType<typeof sshAcpWorkspace>,
 ): Promise<MentionCatalog> {
   const device = fleetDeviceById(deviceId);
   if (device?.hostKind === "cli" && !device.hostCapabilities.includes("acp_client_host_v1")) {
@@ -1158,10 +1165,14 @@ async function readAcpMentionCatalog(
   }
   // Ask the session owner for its delegation tools. Older hosts ignore the
   // option and return local settings rows, including disabled clients.
-  const raw = await invokeCommand<unknown>("get_acp_clients", { forDelegation: true }, route);
+  const raw = await invokeCommand<unknown>("get_acp_clients", {
+    forDelegation: true,
+    ...(ssh ? { workspaceId: ssh.workspaceId } : {}),
+  }, route);
   if (!Array.isArray(raw)) {
     return { entries: [], notice: "sessions.mentionAcpUnavailable" };
   }
+  const hostName = ssh ? remoteWorkspaceHost(ssh) || tr("ssh.remoteHost") : device?.name || unnamedHostLabel();
   const entries: MentionCatalog["entries"] = [];
   for (const row of raw) {
     if (!row || typeof row !== "object") continue;
@@ -1173,7 +1184,7 @@ async function readAcpMentionCatalog(
     const toolName = readAcpString(record, ["toolName", "tool_name"]);
     const status = readAcpString(record, ["status"]);
     const command = readAcpString(record, ["command"]);
-    const deviceName = readAcpString(record, ["deviceName", "device_name"]) || device?.name || unnamedHostLabel();
+    const deviceName = readAcpString(record, ["deviceName", "device_name"]) || hostName;
     const subtitle = [
       readAcpString(record, ["defaultModelId"]),
       status === "running" ? tr("common.running") : "",
@@ -1266,7 +1277,6 @@ function readMentionCatalog(source: PromptSource): Promise<MentionCatalog> {
   const mode = mentionMode();
   const route = mentionRoute();
   const current = () => mentionOpen() && mentionOwnerCurrent() && scope === mentionCatalogScope();
-  const remote = owner.remoteWorkspace();
   let promise: Promise<MentionCatalog>;
   if (source === "mcp") {
     promise = readMcpMentionCatalog(scope, mode, workspaceId, route);
@@ -1274,9 +1284,10 @@ function readMentionCatalog(source: PromptSource): Promise<MentionCatalog> {
     promise = readModelsMentionCatalog(scope, deviceId);
   } else if (source === "acp") {
     const target = mentionAcpModelTarget();
-    promise = remote
+    const ssh = mentionSshAcpWorkspace();
+    promise = owner.remoteWorkspace() && !ssh
       ? Promise.resolve<MentionCatalog>({ entries: [], notice: "sessions.mentionAcpRemote" })
-      : target ? readAcpModelCatalog(target) : readAcpMentionCatalog(scope, deviceId, route);
+      : target ? readAcpModelCatalog(target) : readAcpMentionCatalog(scope, deviceId, route, ssh);
   } else {
     promise = readSlashSkills(current, mode, workspaceId, owner.workspaceRoot(), false, route, true)
       .then(skills => ({
@@ -1390,6 +1401,13 @@ async function searchCatalogMentions(source: PromptSource, query: string): Promi
 
 export function retryMentionCatalog(): void {
   mentionCatalogs.delete(mentionCatalogKey(mentionResultSource(), mentionCatalogScope()));
+  setMentionQuery(mentionQuery());
+}
+
+/** A forced SSH probe can also change models and effort options for an existing id. */
+export function refreshSshAcpMentions(): void {
+  if (!mentionOpen() || !mentionOwnerCurrent() || mentionResultSource() !== "acp" || mentionAcpModelTarget()) return;
+  mentionCatalogs.clear();
   setMentionQuery(mentionQuery());
 }
 

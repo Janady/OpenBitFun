@@ -21,8 +21,8 @@ Connect external agents over ACP, manage their adapters and permissions, and sel
   - Running Claude Code, Codex, or OpenCode side-by-side inside OpenBitFun: enable the preset on the Local tab, click Predownload ACP if needed, run Probe to confirm readiness, and pick it right from the chat composer.
 - 在无外网或网络较慢的环境使用 Claude Code / Codex ACP：提前在网络通畅时点击“预下载 ACP”，避免首次发起会话时卡在 `npx` 拉包。
   - Avoiding first-turn `npx` download delays for Claude Code or Codex: click Predownload ACP ahead of time while on a fast connection.
-- 连上 SSH 开发机后想直接调用服务器上装好的 `opencode` 或 `dsh`：切到“SSH”页签点击刷新探测，勾选需要的远端智能体并隐藏不用的条目。
-  - Using ACP agents already installed on a remote Linux dev box: open the SSH tab while connected to that workspace, refresh detection, and hide any unused entries.
+- 打开 SSH 工作区的会话，在输入框的智能体菜单里刷新 SSH 智能体，按主机名选择已安装的 OpenCode 或 DeepSeek Harness。
+  - In an SSH workspace, refresh the composer’s agent menu and use the host label to pick an installed agent.
 
 ## 完整功能清单 / Everything included
 
@@ -38,10 +38,10 @@ Connect external agents over ACP, manage their adapters and permissions, and sel
   - Install supported external-agent CLIs or click Predownload ACP to cache adapters
   - 说明：可从设置安装受支持的智能体 CLI，并提前下载 Pi、Claude Code 和 Codex 的 ACP 适配器。
   - Why & how: Install supported agent CLIs and predownload the ACP adapters for Pi, Claude Code, and Codex from Settings.
-- **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 在“SSH”页签探测远程工作区服务器上的可用 ACP 智能体并查看不支持原因
-  - Detect available ACP agents on SSH remote hosts on the SSH tab with explicit unsupported reasons
-  - 说明：连接 SSH 远程工作区时直接检测远端机器环境，支持刷新探测与按需隐藏条目，绝不拿本机安装的 CLI 冒充远端能力。
-  - Why & how: Inspects the remote SSH host directly when a remote workspace is active, lets you refresh or hide entries, and never confuses local binaries with remote availability.
+- **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 在会话里选择 SSH 工作区的 ACP 智能体
+  - Choose an ACP agent for an SSH workspace
+  - 说明：在会话的智能体菜单刷新 SSH 主机上的可用智能体。通过 @ACP 可单次委派并选择目标支持的模型和思考强度。
+  - Why & how: Refresh agents on the SSH host in the composer. Use @ACP to delegate a single task with a supported model and reasoning level.
 - **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 在“高级 JSON”页签直接查看、添加自定义命令与保存 ACP 配置
   - View, add custom commands, and save raw ACP configuration on the Advanced JSON tab
   - 说明：适合接入预设之外的自研 ACP 兼容智能体，或为启动命令自定义特定参数、工作目录与环境变量。
@@ -92,7 +92,7 @@ Connect external agents over ACP, manage their adapters and permissions, and sel
 - “打开 ACP 设置，我想把本地装好的 Claude Code 接进来”
   - “Open ACP settings so I can connect Claude Code”
 - “带我看看当前 SSH 远程服务器上探测到了哪些 ACP 智能体”
-  - “Take me to the SSH tab in ACP settings to check remote agents”
+  - “Show me the ACP agents for the current SSH workspace”
 
 ## 实用贴士 / Good to know
 

@@ -555,11 +555,13 @@ pub async fn get_session_mode_catalog(
         remote_ssh_host.as_deref(),
     )
     .await;
+    let mut catalog_workspace = workspace_id.clone();
     if !is_assistant {
         if let Some(session) = session_id
             .as_deref()
             .and_then(|sid| coordinator.get_session_manager().get_session(sid))
         {
+            catalog_workspace = catalog_workspace.or_else(|| session.config.workspace_id.clone());
             is_assistant = is_assistant_workspace(
                 &state.workspace_service,
                 session.config.workspace_id.as_deref(),
@@ -569,6 +571,7 @@ pub async fn get_session_mode_catalog(
             )
             .await;
         } else if let Some(metadata) = persisted_metadata.as_ref() {
+            catalog_workspace = catalog_workspace.or_else(|| metadata.workspace_id.clone());
             is_assistant = is_assistant_workspace(
                 &state.workspace_service,
                 metadata.workspace_id.as_deref(),
@@ -581,22 +584,21 @@ pub async fn get_session_mode_catalog(
     }
     if !is_assistant {
         if let Some(acp_service) = state.acp_client_service.as_ref() {
-            let mut effective_remote_conn = remote_connection_id.clone();
-            if effective_remote_conn.is_none() {
-                if let Some(wid) = workspace_id.as_deref() {
-                    if let Some(ws) = state.workspace_service.get_workspace(wid).await {
-                        if ws.workspace_kind == WorkspaceKind::Remote {
-                            effective_remote_conn =
-                                ws.remote_ssh_connection_id().map(str::to_owned);
-                        }
-                    }
-                }
+            match openbitfun_acp::AcpClientService::catalog_connection(
+                &state.workspace_service,
+                catalog_workspace.as_deref(),
+                remote_connection_id.as_deref(),
+                remote_ssh_host.as_deref(),
+            )
+            .await
+            {
+                Ok(connection) => rows.extend(
+                    acp_service
+                        .mode_catalog_sources(connection.as_deref())
+                        .await,
+                ),
+                Err(error) => warn!("ACP modes unavailable for this workspace: {error}"),
             }
-            rows.extend(
-                acp_service
-                    .mode_catalog_sources(effective_remote_conn.as_deref())
-                    .await,
-            );
         }
     }
     let preference = flow_chat_preference(&state).await;

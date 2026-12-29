@@ -788,13 +788,21 @@ fn native_hook_session_facts<'a>(
 
 /// A host-provided guard can further constrain an isolated set of built-ins.
 /// Check the effective arguments again at dispatch after approval edits.
-type BuiltinGuard =
-    fn(&str, &serde_json::Value, &ToolUseContext) -> OpenBitFunResult<Vec<PermissionIntent>>;
+#[async_trait::async_trait]
+pub(in crate::agentic) trait BuiltinGuard: Send + Sync {
+    async fn check(
+        &self,
+        name: &str,
+        args: &serde_json::Value,
+        context: &ToolUseContext,
+        dispatch: bool,
+    ) -> OpenBitFunResult<Vec<PermissionIntent>>;
+}
 
 /// Tool pipeline
 #[derive(Clone)]
 pub struct ToolPipeline {
-    builtin_guard: Option<BuiltinGuard>,
+    builtin_guard: Option<Arc<dyn BuiltinGuard>>,
     tool_registry: Arc<TokioRwLock<ToolRegistry>>,
     state_manager: Arc<ToolStateManager>,
     cancellation_tokens: ToolCancellationTokenStore,
@@ -1370,7 +1378,7 @@ impl ToolPipeline {
     pub(in crate::agentic) fn with_restricted_builtins(
         &self,
         registry: Arc<TokioRwLock<ToolRegistry>>,
-        guard: BuiltinGuard,
+        guard: Arc<dyn BuiltinGuard>,
     ) -> Self {
         Self {
             tool_registry: registry,
@@ -1408,8 +1416,12 @@ impl ToolPipeline {
                     .map(|_| "Confirm the interrupted tool call before dispatch".to_owned())
             });
         let mut intents = intents;
-        if let Some(guard) = self.builtin_guard {
-            intents.extend(guard(&tool_name, task.effective_arguments(), &context)?);
+        if let Some(guard) = &self.builtin_guard {
+            intents.extend(
+                guard
+                    .check(&tool_name, task.effective_arguments(), &context, false)
+                    .await?,
+            );
         }
         if intents.is_empty() {
             if fresh_approval_reason.is_none() {
@@ -3483,11 +3495,22 @@ impl ToolPipeline {
         }
 
         let tool_context = self.build_tool_use_context(task, cancellation_token);
-        if let Some(guard) = self.builtin_guard {
-            guard(tool.name(), task.effective_arguments(), &tool_context)?;
-        }
-
         let execution_future = async {
+            if let Some(guard) = &self.builtin_guard {
+                // Include remote path inspection in the tool deadline. The
+                // admitting turn may have ended while awaiting the provider.
+                guard
+                    .check(tool.name(), task.effective_arguments(), &tool_context, true)
+                    .await?;
+                if tool_context
+                    .cancellation_token()
+                    .is_some_and(CancellationToken::is_cancelled)
+                {
+                    return Err(OpenBitFunError::Cancelled(
+                        "Tool execution was cancelled".to_string(),
+                    ));
+                }
+            }
             if let Some(call) = &task.options.native_call {
                 if tool.journals_background_delivery() {
                     return super::types::NATIVE_WAIT_DELIVERY

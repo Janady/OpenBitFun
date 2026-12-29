@@ -145,6 +145,7 @@ pub(crate) async fn list_agent_tool_names() -> Result<Value, String> {
     let names: Vec<String> = get_all_registered_tools()
         .await
         .into_iter()
+        .filter(|tool| tool.visible_in_global_catalog())
         .map(|tool| tool.name().to_string())
         .collect();
     serde_json::to_value(names).map_err(|error| error.to_string())

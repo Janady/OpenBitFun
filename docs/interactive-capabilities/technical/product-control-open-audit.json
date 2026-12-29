@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "a46f30b85a953c6d71b4df372c4c68c46942a53bd270791bb907f209ed59c8b5",
+  "catalogDigest": "9bf4f75a024668aa70e561141d233354fdcf8752db1b161f4dcef8ed53d8cd5f",
   "count": 152,
   "reasonCounts": {
     "externalAuth": 3,
@@ -2525,19 +2525,20 @@
     {
       "capabilityId": "setting.tools.acp",
       "itemId": "remote-detection",
-      "titleZh": "在“SSH”页签探测远程工作区服务器上的可用 ACP 智能体并查看不支持原因",
-      "titleEn": "Detect available ACP agents on SSH remote hosts on the SSH tab with explicit unsupported reasons",
+      "titleZh": "在会话里选择 SSH 工作区的 ACP 智能体",
+      "titleEn": "Choose an ACP agent for an SSH workspace",
       "reasonCode": "unstructuredInteraction",
-      "reasonZh": "“在“SSH”页签探测远程工作区服务器上的可用 ACP 智能体并查看不支持原因”涉及多项联动表单、实时状态检查或用户确认，无法由单一结构化命令静默替代；智能体会直接打开对应设置位置，方便你在界面中确认调整。",
-      "reasonEn": "“Detect available ACP agents on SSH remote hosts on the SSH tab with explicit unsupported reasons” involves linked form fields, live state checks, or explicit confirmation that no single structured command should silently bypass; the Agent opens the exact settings section so you can review and adjust visibly.",
+      "reasonZh": "在会话里选择 SSH 工作区的 ACP 智能体时，需要你在输入框的智能体菜单中核对主机名和安装状态。",
+      "reasonEn": "Choose an ACP agent for an SSH workspace after checking the host name and installation status in the composer’s agent menu.",
       "presentationTarget": {
         "kind": "settings",
         "pageId": "tools.acp",
         "viewId": "ssh"
       },
       "evidence": [
-        "source:src/nsh-ui/src/acpStore.ts#remote",
-        "source:src/nsh-ui/src/locales/zh-CN.ts#\"settings.acp.probing\""
+        "command:probe_acp_client_requirements",
+        "command:get_acp_clients",
+        "source:src/nsh-ui/src/acpStore.ts#probeSshAcpClients"
       ]
     },
     {

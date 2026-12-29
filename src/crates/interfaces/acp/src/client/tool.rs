@@ -16,8 +16,31 @@ use openbitfun_core::agentic::tools::framework::{Tool, ToolRenderOptions, ToolUs
 use openbitfun_core::util::errors::{OpenBitFunError, OpenBitFunResult};
 use serde_json::Value;
 
-use super::config::AcpClientConfig;
-use super::manager::{before_direct_deadline, AcpClientService};
+use super::config::{AcpClientConfig, AcpClientPermissionMode};
+use super::delegation_request::validate_remote_workspace;
+use super::manager::{before_direct_deadline, delegation, AcpClientService};
+
+/// A prompt may echo the remote root but cannot redirect the session's tools
+/// to another folder, connection or the host running OpenBitFun.
+fn remote_tool_connection<'a>(
+    context: &'a ToolUseContext,
+    requested_path: Option<&str>,
+) -> OpenBitFunResult<Option<&'a str>> {
+    let Some(workspace) = context.workspace.as_ref().filter(|w| w.is_remote()) else {
+        return Ok(None);
+    };
+    let connection = workspace
+        .connection_id()
+        .ok_or_else(|| OpenBitFunError::tool("Remote ACP requires an SSH connection ID."))?;
+    let root = workspace.root_path().to_str();
+    validate_remote_workspace(root, connection).map_err(OpenBitFunError::tool)?;
+    if requested_path.is_some() && requested_path != root {
+        return Err(OpenBitFunError::tool(
+            "Remote ACP tasks inherit the current workspace",
+        ));
+    }
+    Ok(Some(connection))
+}
 
 fn direct_tool_deadline(seconds: Option<u64>) -> OpenBitFunResult<Option<tokio::time::Instant>> {
     seconds
@@ -32,6 +55,7 @@ fn direct_tool_deadline(seconds: Option<u64>) -> OpenBitFunResult<Option<tokio::
 
 pub(super) struct AcpAgentTool {
     delegates: bool,
+    remote_only: bool,
     // A fleet call takes the exact destination from the selected reference.
     client_id: Option<String>,
     service: Arc<AcpClientService>,
@@ -48,15 +72,28 @@ impl AcpAgentTool {
         let definition = acp_external_agent_definition_for_config(&client_id, config);
         Self {
             delegates,
+            remote_only: false,
             client_id: Some(client_id),
             service,
             definition,
         }
     }
 
+    pub(super) fn remote_preset(
+        client_id: String,
+        config: &AcpClientConfig,
+        service: Arc<AcpClientService>,
+    ) -> Self {
+        Self {
+            remote_only: true,
+            ..Self::new(client_id, config, service, false)
+        }
+    }
+
     pub(super) fn fleet(service: Arc<AcpClientService>) -> Self {
         Self {
             delegates: true,
+            remote_only: false,
             client_id: None,
             service,
             definition: fleet_acp_tool_definition(),
@@ -130,6 +167,10 @@ impl Tool for AcpAgentTool {
         Some("acp")
     }
 
+    fn visible_in_global_catalog(&self) -> bool {
+        !self.remote_only
+    }
+
     /// `prompt_agent` applies its own optional `timeout_seconds` contract and
     /// detaches/cancels pending permissions on timeout, so `ToolPipeline` must
     /// not drop the future with a generic fixed deadline.
@@ -137,11 +178,26 @@ impl Tool for AcpAgentTool {
         true
     }
 
-    /// A fleet client works back on this session host. Neither kind of
-    /// delegation may silently substitute this host for an SSH workspace.
     async fn is_available_in_context(&self, context: Option<&ToolUseContext>) -> bool {
-        context.is_none_or(|context| !context.is_remote())
-            && (self.client_id.is_some() || self.service.has_online_acp_peer())
+        if let Some(context) = context.filter(|ctx| ctx.is_remote()) {
+            let Ok(Some(connection)) = remote_tool_connection(context, None) else {
+                return false;
+            };
+            if let Some(id) = &self.client_id {
+                return self
+                    .service
+                    .delegation_configs(Some(connection))
+                    .await
+                    .is_ok_and(|configs| {
+                        configs
+                            .get(id)
+                            .is_some_and(AcpClientConfig::can_query_delegation_models)
+                    });
+            }
+        } else if self.remote_only {
+            return false;
+        }
+        self.client_id.is_some() || self.service.has_online_acp_peer()
     }
 
     async fn validate_input(
@@ -200,15 +256,18 @@ impl Tool for AcpAgentTool {
             .ok_or_else(|| OpenBitFunError::tool("prompt is required".to_string()))?
             .to_string();
 
-        let workspace_path = input
-            .get("workspace_path")
-            .and_then(|value| value.as_str())
-            .map(|value| value.to_string())
-            .or_else(|| {
-                context
-                    .workspace_root()
-                    .map(|path| path.to_string_lossy().to_string())
-            });
+        let requested_path = input["workspace_path"].as_str();
+        let remote_connection = remote_tool_connection(context, requested_path)?;
+        if self.remote_only && remote_connection.is_none() {
+            return Err(OpenBitFunError::tool(
+                "This ACP preset is only available in a remote workspace",
+            ));
+        }
+        let workspace_path = requested_path.map(str::to_owned).or_else(|| {
+            context
+                .workspace_root()
+                .map(|path| path.to_string_lossy().to_string())
+        });
         let timeout_seconds = input
             .get("timeout_seconds")
             .and_then(|value| value.as_u64());
@@ -227,8 +286,27 @@ impl Tool for AcpAgentTool {
         } else {
             proposed
         };
-        let response = if self.delegates {
-            if workspace_path.as_deref().map(std::path::Path::new) != context.workspace_root() {
+        // A preset can exist exclusively on the SSH host. Compute the same
+        // scheduling policy against the connection's eligible targets.
+        let delegates = if let (Some(connection), Some(id)) = (remote_connection, &self.client_id) {
+            let configs = self.service.delegation_configs(Some(connection)).await?;
+            let config = configs
+                .get(id)
+                .filter(|c| c.can_query_delegation_models())
+                .ok_or_else(|| {
+                    OpenBitFunError::tool(format!(
+                        "ACP client '{id}' is unavailable in this remote workspace"
+                    ))
+                })?;
+            config.permission_mode != AcpClientPermissionMode::AllowOnce
+                && delegation::has_targets(&configs, id)
+        } else {
+            self.delegates
+        };
+        let response = if delegates {
+            if remote_connection.is_none()
+                && workspace_path.as_deref().map(std::path::Path::new) != context.workspace_root()
+            {
                 return Err(OpenBitFunError::tool(
                     "Delegating ACP tasks inherit the current workspace".to_string(),
                 ));
@@ -262,6 +340,7 @@ impl Tool for AcpAgentTool {
                     client_id,
                     prompt,
                     workspace_path,
+                    remote_connection.map(str::to_owned),
                     openbitfun_session_id,
                     deadline,
                     selection,
@@ -296,7 +375,7 @@ impl Tool for AcpModelCatalogTool {
     async fn description(&self) -> OpenBitFunResult<String> {
         Ok(concat!(
             "Discover ACP agents, models and reasoning effort for delegation. ",
-            "Call with {} to match agent name and device_name (null means this host) and copy client and tool. ",
+            "Call with {} to match agent name and device_name (null means the workspace host) and copy client and tool. ",
             "With client, match the requested model by name or ID in available_models. ",
             "With client and model_id, read that model's thought_level.options. ",
             "Match natural language effort by name, then pass its exact value as thought_level together with ",
@@ -317,9 +396,15 @@ impl Tool for AcpModelCatalogTool {
         Some("acp-catalog")
     }
 
+    fn visible_in_global_catalog(&self) -> bool {
+        self.has_local || self.service.has_online_acp_peer()
+    }
+
     async fn is_available_in_context(&self, context: Option<&ToolUseContext>) -> bool {
-        context.is_none_or(|ctx| !ctx.is_remote())
-            && (self.has_local || self.service.has_online_acp_peer())
+        if let Some(context) = context.filter(|ctx| ctx.is_remote()) {
+            return matches!(remote_tool_connection(context, None), Ok(Some(_)));
+        }
+        self.visible_in_global_catalog()
     }
 
     fn render_result_for_assistant(&self, output: &Value) -> String {
@@ -341,28 +426,22 @@ impl Tool for AcpModelCatalogTool {
                 validation.message.unwrap_or_default(),
             ));
         }
-        if context.is_remote() {
-            return Err(OpenBitFunError::tool(
-                "ACP delegation is unavailable for remote workspaces",
-            ));
-        }
+        let remote_connection = remote_tool_connection(context, None)?;
         let data = if let Some(id) = input["client"].as_str() {
             let cwd = context
                 .workspace_root()
                 .and_then(|p| p.to_str())
-                .ok_or_else(|| {
-                    OpenBitFunError::tool("ACP model discovery requires a local workspace")
-                })?;
+                .ok_or_else(|| OpenBitFunError::tool("ACP model discovery requires a workspace"))?;
             let model_id = input["model_id"].as_str();
             let models = self
                 .service
-                .delegation_models_for(id, Some(cwd), model_id)
+                .delegation_models_in_workspace(id, Some(cwd), remote_connection, model_id)
                 .await?;
             let mut result = models.tool_catalog(model_id);
             result["client"] = serde_json::json!(id);
             result
         } else {
-            self.service.delegation_targets().await?
+            self.service.delegation_targets(remote_connection).await?
         };
         Ok(vec![ToolResult::Result {
             result_for_assistant: Some(self.render_result_for_assistant(&data)),
@@ -377,7 +456,6 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
-    use crate::client::config::AcpClientPermissionMode;
 
     #[tokio::test(start_paused = true)]
     async fn direct_tool_time_spent_queued_counts_toward_setup() {

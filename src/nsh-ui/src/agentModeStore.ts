@@ -17,7 +17,7 @@ import {
   type WorkspaceRecord,
 } from "./api";
 import { currentLocale, tr } from "./i18n";
-import { fleetDeviceById } from "./fleetStore";
+import { fleetDeviceById, fleetWorkspaceByKey } from "./fleetStore";
 import { acpClientIdOf, isAcpAgentType } from "./shared/acpIdentity";
 import { isAssistantWorkspace } from "./shared/workspaceUtils";
 import {
@@ -64,6 +64,14 @@ export interface AgentChoice {
 }
 
 export { acpClientIdOf, isAcpAgentType };
+
+/** A legacy owner ignores workspaceId in get_acp_clients and returns its own
+ * installations. Require the workspace owner's capability, even on this device. */
+export function sshAcpWorkspace(deviceId: string, workspaceId: string | null | undefined) {
+  if (!workspaceId || !fleetDeviceById(deviceId)?.hostCapabilities.includes("ssh_acp_delegation_v1")) return null;
+  const workspace = fleetWorkspaceByKey({ deviceId, workspaceId });
+  return workspace?.kind === "remote_ssh" && workspace.connectionId?.trim() ? workspace : null;
+}
 
 export function acpClientIdForExternalEcosystem(ecosystemId: string | null | undefined): string | null {
   switch ((ecosystemId ?? "").trim().toLowerCase()) {
