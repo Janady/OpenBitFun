@@ -2,7 +2,6 @@
 //! The workspace owner receives destination paths and bytes.
 use super::local_copy::PasteFilesRequest;
 use super::upload::{self, PasteOperation, PasteTargetRequest, WorkspaceUploadRequest};
-use crate::service::config::MAX_SKIN_VIDEO_BYTES;
 use crate::service::fleet::FleetControlHost;
 use crate::service_agent_runtime::CoreServiceAgentRuntime;
 use anyhow::{bail, Context, Result};
@@ -867,16 +866,25 @@ fn safe_attachment_segment(raw: &str) -> String {
         })
         .collect();
     let trimmed = cleaned.trim_start_matches('.');
-    let mut end = trimmed.len().min(180);
+    if trimmed.is_empty() {
+        return "attachment".to_string();
+    }
+    const SEGMENT_BYTES: usize = 180;
+    if trimmed.len() <= SEGMENT_BYTES {
+        return trimmed.to_owned();
+    }
+    // Keep the extension when shortening a staged name. The attachment URI
+    // is the only filename the agent has for identifying an MP4 or WebM.
+    let suffix = trimmed
+        .rfind('.')
+        .map(|index| &trimmed[index..])
+        .filter(|extension| extension.len() + 4 <= SEGMENT_BYTES)
+        .unwrap_or_default();
+    let mut end = SEGMENT_BYTES - suffix.len();
     while !trimmed.is_char_boundary(end) {
         end -= 1;
     }
-    let slice = &trimmed[..end];
-    if slice.is_empty() {
-        "attachment".to_string()
-    } else {
-        slice.to_string()
-    }
+    format!("{}{suffix}", &trimmed[..end])
 }
 
 fn inline_image_mime_for_extension(name: &str) -> Option<&'static str> {
@@ -956,7 +964,7 @@ fn relative_posix_path(source: &Path, workspace_root: Option<&Path>) -> Option<S
 /// Stage controller-local files, folders, or images for a session composer.
 ///
 /// - Same-machine local workspace: verifies existence, real file/folder kind,
-///   dimensions, and workspace-relative path without copying bytes. Small
+///   dimensions, and workspace-relative path without copying bytes. Local
 ///   video attachments use the same private runtime snapshots as peer uploads.
 /// - Fleet peer or remote SSH/Docker workspace: reads images into inline data
 ///   URLs and streams files/folders in 768 KiB SHA-256-verified chunks into
@@ -1115,7 +1123,7 @@ pub async fn stage_controller_attachments(
         // Keep ordinary local files and directories as zero-copy references.
         let stage_local_video = local_workspace_root.is_some()
             && meta.is_file()
-            && (1..=MAX_SKIN_VIDEO_BYTES as u64).contains(&meta.len())
+            && meta.len() > 0
             && source
                 .extension()
                 .and_then(|ext| ext.to_str())
@@ -1209,7 +1217,7 @@ pub async fn stage_controller_attachments(
             .iter()
             .try_fold(0u64, |sum, entry| sum.checked_add(entry.bytes))
         {
-            Some(total) if total <= MAX_CONTROLLER_ATTACHMENT_BYTES => total,
+            Some(total) if stage_local_video || total <= MAX_CONTROLLER_ATTACHMENT_BYTES => total,
             _ => {
                 response.failed.push(FailedFile {
                     path: source_str,
@@ -1633,16 +1641,18 @@ mod tests {
         assert!(local.files[1].relative_path.is_none());
         assert!(!local.files[1].staged);
 
-        // 4. The same-machine picker can authorize a bounded video snapshot.
+        // 4. The same-machine picker can authorize a streaming video snapshot.
         // Its media container is validated later, when the skin is imported.
         let mp4 = controller_dir.path().join("sky.MP4");
         let webm = controller_dir.path().join("clouds 2.webm");
-        let large = controller_dir.path().join("full-movie.mp4");
+        let large = controller_dir
+            .path()
+            .join(format!("{}.mp4", "云".repeat(62)));
         std::fs::write(&mp4, b"mp4 attachment").unwrap();
         std::fs::write(&webm, b"webm attachment").unwrap();
         std::fs::File::create(&large)
             .unwrap()
-            .set_len(MAX_SKIN_VIDEO_BYTES as u64 + 1)
+            .set_len(MAX_CONTROLLER_ATTACHMENT_BYTES + 1)
             .unwrap();
         let videos = |workspace_id: String| StageControllerAttachmentsRequest {
             source_paths: vec![mp4.clone(), webm.clone(), large.clone()],
@@ -1677,7 +1687,12 @@ mod tests {
                 std::fs::read(source).unwrap()
             );
         }
-        assert!(!local.files[2].staged);
+        assert!(local.files[2].staged);
+        assert!(local.files[2].path.ends_with(".mp4"));
+        assert_eq!(
+            local.files[2].size_bytes,
+            MAX_CONTROLLER_ATTACHMENT_BYTES + 1
+        );
         let unbound = stage_controller_attachments(&peer, videos(String::new()), |_, _, _| {})
             .await
             .unwrap();

@@ -17,6 +17,7 @@ pub struct CustomTheme {
     pub can_delete: bool,
     pub can_set_media: bool,
     pub can_set_workspace_media: bool,
+    pub can_import_local_media: bool,
     pub palette: BTreeMap<&'static str, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skin: Option<Skin>,
@@ -538,6 +539,7 @@ impl CustomTheme {
             can_delete: true,
             can_set_media: true,
             can_set_workspace_media: true,
+            can_import_local_media: true,
             palette,
             skin,
         })

@@ -4,8 +4,8 @@
   "title": "OpenBitFun Playbook",
   "origin": "https://playbook.openbitfun.com",
   "source": "src/shared/interactive-capabilities/catalog.json",
-  "digest": "2cd6f9938724227583f88ada9355902663d5abcde3db2936297a94d1f6f4e621",
-  "ownerDigest": "ebc6c0dd07ce379651baedb1332e3298ca138573b3118ee76f3f178103afa10d",
+  "digest": "ed4214fe21757662a74b89024438aae9e04ca1a2916a72ad1cff22a5b4fbfceb",
+  "ownerDigest": "168b040153068bb4666cbe55d69140e31763acd08427f4392906e8b87efd1682",
   "searchAcceptance": [
     {
       "id": "native-office-generation",
@@ -16772,7 +16772,7 @@
                         "type": "string"
                       },
                       "src": {
-                        "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG or WebP up to 4 MiB and 12 MP. MP4 and WebM up to 32 MiB, subject to client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
+                        "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
                         "maxLength": 2048,
                         "type": "string"
                       }
@@ -16928,7 +16928,7 @@
                     "type": "string"
                   },
                   "src": {
-                    "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG or WebP up to 4 MiB and 12 MP. MP4 and WebM up to 32 MiB, subject to client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
+                    "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
                     "maxLength": 2048,
                     "type": "string"
                   }
@@ -17039,7 +17039,7 @@
                         "type": "string"
                       },
                       "src": {
-                        "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG or WebP up to 4 MiB and 12 MP. MP4 and WebM up to 32 MiB, subject to client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
+                        "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
                         "maxLength": 2048,
                         "type": "string"
                       }
@@ -17165,7 +17165,7 @@
                     "type": "string"
                   },
                   "src": {
-                    "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG or WebP up to 4 MiB and 12 MP. MP4 and WebM up to 32 MiB, subject to client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
+                    "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
                     "maxLength": 2048,
                     "type": "string"
                   }
@@ -17251,7 +17251,7 @@
                 "type": "string"
               },
               "src": {
-                "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG or WebP up to 4 MiB and 12 MP. MP4 and WebM up to 32 MiB, subject to client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
+                "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
                 "maxLength": 2048,
                 "type": "string"
               }
@@ -39464,7 +39464,7 @@
                             "type": "string"
                           },
                           "src": {
-                            "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG or WebP up to 4 MiB and 12 MP. MP4 and WebM up to 32 MiB, subject to client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
+                            "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
                             "maxLength": 2048,
                             "type": "string"
                           }
@@ -39620,7 +39620,7 @@
                         "type": "string"
                       },
                       "src": {
-                        "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG or WebP up to 4 MiB and 12 MP. MP4 and WebM up to 32 MiB, subject to client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
+                        "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
                         "maxLength": 2048,
                         "type": "string"
                       }
@@ -39731,7 +39731,7 @@
                             "type": "string"
                           },
                           "src": {
-                            "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG or WebP up to 4 MiB and 12 MP. MP4 and WebM up to 32 MiB, subject to client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
+                            "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
                             "maxLength": 2048,
                             "type": "string"
                           }
@@ -39857,7 +39857,7 @@
                         "type": "string"
                       },
                       "src": {
-                        "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG or WebP up to 4 MiB and 12 MP. MP4 and WebM up to 32 MiB, subject to client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
+                        "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
                         "maxLength": 2048,
                         "type": "string"
                       }
@@ -39909,7 +39909,7 @@
                     "type": "string"
                   },
                   "src": {
-                    "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG or WebP up to 4 MiB and 12 MP. MP4 and WebM up to 32 MiB, subject to client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
+                    "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
                     "maxLength": 2048,
                     "type": "string"
                   }

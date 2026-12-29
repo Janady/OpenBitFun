@@ -746,6 +746,7 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("test_ai_config_connection", NativeCommandSupport::Native),
     ("test_ai_connection", NativeCommandSupport::Native),
     ("test_image_generation_service", NativeCommandSupport::Native),
+    ("theme_media_local", NativeCommandSupport::Native),
     ("theme_media_transfer", NativeCommandSupport::Native),
     ("toggle_main_window_fullscreen", NativeCommandSupport::Adapter),
     ("touch_session_activity", NativeCommandSupport::Native),
@@ -1518,6 +1519,7 @@ pub(super) fn dispatch<'a>(
         "test_ai_config_connection" => command_test_ai_config_connection(host, args),
         "test_ai_connection" => command_test_ai_connection(host, args),
         "test_image_generation_service" => command_test_image_generation_service(host, args),
+        "theme_media_local" => command_theme_media_local(host, args),
         "theme_media_transfer" => command_theme_media_transfer(host, args),
         "toggle_main_window_fullscreen" => super::native_commands::toggle_main_window_fullscreen(host, args),
         "touch_session_activity" => command_touch_session_activity(host, args),
@@ -9035,6 +9037,17 @@ fn command_test_image_generation_service(host: &Arc<NativeHost>, args: Value) ->
     Box::pin(async move {
         let result = crate::test_image_generation_service(
             arg(&args, "request", "test_image_generation_service")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_theme_media_local(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::theme_media_local(
+            host.command_state("theme_media_local")?,
+            arg(&args, "request", "theme_media_local")?,
         ).await;
         CommandResponse(result).finish()
     })

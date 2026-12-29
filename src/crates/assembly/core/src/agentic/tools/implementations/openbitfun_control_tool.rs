@@ -66,13 +66,10 @@ impl OpenBitFunControlTool {
         media_edit: bool,
     ) -> OpenBitFunResult<()> {
         use crate::agentic::image_analysis::attachments;
-        use crate::service::config::{
-            types::custom_theme::{CustomTheme, Media},
-            MAX_SKIN_IMAGE_BYTES, MAX_SKIN_VIDEO_BYTES,
-        };
+        use crate::service::config::types::custom_theme::{CustomTheme, Media};
         // Resolve and validate all regions before publishing any assets.
         // A single uploaded wallpaper can be shared by more than one region.
-        let mut uploads = std::collections::BTreeMap::<String, (String, Vec<u8>)>::new();
+        let mut uploads = std::collections::BTreeMap::<String, (String, std::path::PathBuf)>::new();
         let paths: &[&str] = if media_edit {
             &["/media"]
         } else {
@@ -98,14 +95,8 @@ impl OpenBitFunControlTool {
             }
             if !uploads.contains_key(src) {
                 let asset = match media["kind"].as_str() {
-                    Some("video") => {
-                        attachments::read_skin_video_attachment(src, context, MAX_SKIN_VIDEO_BYTES)
-                            .await?
-                    }
-                    Some("image") => {
-                        attachments::read_skin_attachment(src, context, MAX_SKIN_IMAGE_BYTES)
-                            .await?
-                    }
+                    Some("video") => attachments::read_skin_video_attachment(src, context).await?,
+                    Some("image") => attachments::read_skin_attachment(src, context).await?,
                     _ => return Err(OpenBitFunError::validation("Expected an image or video")),
                 };
                 uploads.insert(src.to_owned(), asset);
@@ -128,13 +119,17 @@ impl OpenBitFunControlTool {
                 .shared_executor()
                 .await
                 .map_err(OpenBitFunError::tool)?;
-            for (expected, bytes) in uploads.into_values() {
+            for (expected, path) in uploads.into_values() {
                 let saved = if expected.starts_with("skin-video:") {
-                    executor.save_skin_video(bytes).await?
+                    executor.save_skin_video_file(path).await?
                 } else {
-                    executor.save_skin_image(bytes).await?
+                    executor.save_skin_image_file(path).await?
                 };
-                debug_assert_eq!(saved, expected);
+                if saved != expected {
+                    return Err(OpenBitFunError::validation(
+                        "The uploaded skin media changed during import",
+                    ));
+                }
             }
         }
         Ok(())

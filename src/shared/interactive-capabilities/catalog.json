@@ -8760,6 +8760,7 @@
             ]
           },
           "evidence": [
+            "command:theme_media_local",
             "command:theme_media_transfer",
             "source:src/crates/contracts/product-domains/src/product_control_owner_registry.rs#\"theme-media\""
           ]

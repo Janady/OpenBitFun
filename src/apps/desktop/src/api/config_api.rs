@@ -88,6 +88,44 @@ fn is_expected_config_path_not_found(error: &OpenBitFunError, path: Option<&str>
     }
 }
 
+mod skin_playback;
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
+pub enum LocalThemeMediaRequest {
+    Import { path: std::path::PathBuf },
+    Open { src: String },
+    Release { url: String },
+}
+
+/// Controller-local only. A browser, phone or peer can never submit a path
+/// or obtain a loopback playback URL through the transfer protocol.
+// @backend-command
+pub async fn theme_media_local(
+    state: State<'_, AppState>,
+    request: LocalThemeMediaRequest,
+) -> Result<Value, String> {
+    match request {
+        LocalThemeMediaRequest::Import { path } => {
+            if !path.is_absolute() {
+                return Err("Choose a local media file".into());
+            }
+            state
+                .config_service
+                .import_skin_media_file(path)
+                .await
+                .map_err(|error| error.to_string())
+        }
+        LocalThemeMediaRequest::Open { src } => skin_playback::open(&state.config_service, &src)
+            .await
+            .map(Value::String),
+        LocalThemeMediaRequest::Release { url } => {
+            skin_playback::release(&url);
+            Ok(Value::Null)
+        }
+    }
+}
+
 // @backend-command
 pub async fn theme_media_transfer(
     state: State<'_, AppState>,

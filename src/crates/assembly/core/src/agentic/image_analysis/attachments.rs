@@ -85,12 +85,10 @@ pub(crate) fn is_saved_image(path: &str, context: &ToolUseContext) -> bool {
 pub(crate) async fn read_skin_video_attachment(
     reference: &str,
     context: &ToolUseContext,
-    limit: usize,
-) -> OpenBitFunResult<(String, Vec<u8>)> {
+) -> OpenBitFunResult<(String, PathBuf)> {
     use crate::agentic::tools::workspace_paths::{
         build_openbitfun_runtime_uri, parse_openbitfun_runtime_uri,
     };
-    use tokio::io::AsyncReadExt;
     let invalid = || {
         OpenBitFunError::validation(
             "Choose a staged MP4 or WebM attachment in the current workspace",
@@ -124,24 +122,25 @@ pub(crate) async fn read_skin_video_attachment(
         let meta = tokio::fs::symlink_metadata(&path)
             .await
             .map_err(|_| invalid())?;
-        if index < 2 && !meta.is_dir()
-            || index == 2 && (!meta.is_file() || meta.len() > limit as u64)
-        {
+        if index < 2 && !meta.is_dir() || index == 2 && (!meta.is_file() || meta.len() == 0) {
             return Err(invalid());
         }
     }
-    let mut bytes = Vec::new();
-    tokio::fs::File::open(path)
-        .await
-        .map_err(|_| invalid())?
-        .take(limit as u64 + 1)
-        .read_to_end(&mut bytes)
-        .await
-        .map_err(|_| invalid())?;
-    if bytes.is_empty() || bytes.len() > limit {
-        return Err(invalid());
+    // Use a streaming digest to validate the complete theme before publishing
+    // any assets. The store checks the bytes again while copying the file.
+    let mut file = tokio::fs::File::open(&path).await.map_err(|_| invalid())?;
+    let mut hash = Sha256::new();
+    let mut buffer = vec![0u8; 128 * 1024];
+    loop {
+        let count = tokio::io::AsyncReadExt::read(&mut file, &mut buffer)
+            .await
+            .map_err(|_| invalid())?;
+        if count == 0 {
+            break;
+        }
+        hash.update(&buffer[..count]);
     }
-    Ok((format!("skin-video:{:x}", Sha256::digest(&bytes)), bytes))
+    Ok((format!("skin-video:{:x}", hash.finalize()), path))
 }
 
 /// Only accept content-addressed snapshots in this session or its runtime's
@@ -149,9 +148,7 @@ pub(crate) async fn read_skin_video_attachment(
 pub(crate) async fn read_skin_attachment(
     reference: &str,
     context: &ToolUseContext,
-    limit: usize,
-) -> OpenBitFunResult<(String, Vec<u8>)> {
-    use tokio::io::AsyncReadExt;
+) -> OpenBitFunResult<(String, PathBuf)> {
     if !is_saved_image(reference, context) {
         return Err(OpenBitFunError::validation(
             "Choose an uploaded image or the source_image_reference returned by view_image in this session",
@@ -183,28 +180,10 @@ pub(crate) async fn read_skin_attachment(
             "The selected image is unavailable in this session",
         ));
     }
-    let mut bytes = Vec::new();
-    tokio::fs::File::open(path)
-        .await
-        .map_err(|_| {
-            OpenBitFunError::validation("The selected image is unavailable in this session")
-        })?
-        .take(limit as u64 + 1)
-        .read_to_end(&mut bytes)
-        .await
-        .map_err(|error| OpenBitFunError::io(error.to_string()))?;
-    if bytes.len() > limit {
-        return Err(OpenBitFunError::validation(
-            "The skin image exceeds the upload size limit",
-        ));
-    }
-    let digest = hex::encode(Sha256::digest(&bytes));
-    if !name.starts_with(&digest) {
-        return Err(OpenBitFunError::validation(
-            "The uploaded image has changed",
-        ));
-    }
-    Ok((format!("skin-image:{digest}"), bytes))
+    let (digest, _) = name
+        .split_once('.')
+        .ok_or_else(|| OpenBitFunError::validation("Invalid image snapshot name"))?;
+    Ok((format!("skin-image:{digest}"), path))
 }
 
 /// Save the exact frame, including observations that never had a source file.

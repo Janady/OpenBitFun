@@ -902,6 +902,7 @@ const FLEET_ROUTES: &[FleetRouting] = &[
     target("test_ai_config_connection"),
     target("test_ai_connection"),
     target("test_image_generation_service"),
+    local("theme_media_local"),
     target("theme_media_transfer"),
     local("toggle_main_window_fullscreen"),
     owner("touch_session_activity",                                    Session,   "request.session_id"),

@@ -58,12 +58,18 @@ impl SharedProductControlExecutor {
         self.revision.load(Ordering::Acquire)
     }
 
-    pub(crate) async fn save_skin_video(&self, bytes: Vec<u8>) -> Result<String, OpenBitFunError> {
-        self.config_service.save_skin_video(bytes).await
+    pub(crate) async fn save_skin_video_file(
+        &self,
+        path: std::path::PathBuf,
+    ) -> Result<String, OpenBitFunError> {
+        self.config_service.save_skin_video_file(path).await
     }
 
-    pub(crate) async fn save_skin_image(&self, bytes: Vec<u8>) -> Result<String, OpenBitFunError> {
-        self.config_service.save_skin_image(bytes).await
+    pub(crate) async fn save_skin_image_file(
+        &self,
+        path: std::path::PathBuf,
+    ) -> Result<String, OpenBitFunError> {
+        self.config_service.save_skin_image_file(path).await
     }
 
     /// Inspect the effective settings and runtime availability for one

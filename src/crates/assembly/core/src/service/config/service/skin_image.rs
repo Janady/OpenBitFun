@@ -1,103 +1,71 @@
-//! A skin outlives its source conversation. Keep only the content address in
-//! settings, and serve the selected image from the executing host on demand.
+//! Image validation is file backed. Keep the image crate's built-in resource
+//! safeguards and require a complete decode before publishing a new asset.
 
 use super::skin_media::StoredMedia;
 use super::ConfigService;
-use crate::service::config::MAX_SKIN_IMAGE_BYTES;
 use crate::util::errors::{OpenBitFunError, OpenBitFunResult};
-use base64::{engine::general_purpose::STANDARD, Engine as _};
 use image::{ImageFormat, ImageReader};
-use sha2::{Digest, Sha256};
-use std::io::Cursor;
+use std::io::{BufRead, Seek};
 use std::path::PathBuf;
-use tokio::fs;
-use tokio::io::AsyncReadExt;
-use tokio::task::spawn_blocking;
 
-const MAX_EDGE: u32 = 8192;
-const MAX_PIXELS: u64 = 12_000_000;
-const UNAVAILABLE: &str = StoredMedia::Image.unavailable();
-
-fn image_format(bytes: &[u8]) -> OpenBitFunResult<ImageFormat> {
-    match image::guess_format(bytes) {
-        Ok(format @ (ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP)) => Ok(format),
-        _ => Err(OpenBitFunError::validation(
-            "Use a PNG, JPEG or WebP skin image",
-        )),
-    }
-}
-
-pub(super) fn validate_image(bytes: &[u8], decode: bool) -> OpenBitFunResult<ImageFormat> {
-    let format = image_format(bytes)?;
-    let reader = || {
-        let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
-        let mut limits = image::Limits::default();
-        limits.max_image_width = Some(MAX_EDGE);
-        limits.max_image_height = Some(MAX_EDGE);
-        limits.max_alloc = Some(96 * 1024 * 1024);
-        reader.limits(limits);
-        reader
-    };
-    let (width, height) = reader().into_dimensions().map_err(|_| {
-        OpenBitFunError::validation("Invalid skin image header or dimensions over 8192 pixels")
-    })?;
-    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_PIXELS {
+pub(super) fn validate_image(
+    reader: impl BufRead + Seek,
+    format: ImageFormat,
+    decode: bool,
+) -> OpenBitFunResult<&'static str> {
+    if !matches!(
+        format,
+        ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP
+    ) {
         return Err(OpenBitFunError::validation(
-            "Skin images must be at most 12 megapixels",
+            "Use a PNG, JPEG or WebP skin image",
         ));
     }
-    // A valid header alone does not mean the source can be decoded. Check once
-    // before publishing, then preserve the original bytes and attachment hash.
+    let reader = ImageReader::with_format(reader, format);
     if decode {
-        reader()
+        reader
             .decode()
             .map_err(|_| OpenBitFunError::validation("Invalid skin image data"))?;
+    } else {
+        reader
+            .into_dimensions()
+            .map_err(|_| OpenBitFunError::validation("Invalid skin image header"))?;
     }
-    Ok(format)
+    Ok(format.to_mime_type())
 }
 
 impl ConfigService {
-    pub(crate) async fn save_skin_image(&self, bytes: Vec<u8>) -> OpenBitFunResult<String> {
+    pub async fn save_skin_image(&self, bytes: Vec<u8>) -> OpenBitFunResult<String> {
         StoredMedia::Image.save(self, bytes).await
+    }
+
+    pub async fn save_skin_image_file(&self, path: PathBuf) -> OpenBitFunResult<String> {
+        self.import_skin_file(path, Some(StoredMedia::Image))
+            .await
+            .map(|(_, src)| src)
     }
 
     pub(crate) async fn require_skin_image(&self, src: &str) -> OpenBitFunResult<PathBuf> {
         StoredMedia::Image.require(self, src).await
     }
 
+    /// Older clients expect a single data URL. Reuse verified, base64-aligned
+    /// chunks so only the final response has to span the full image.
     pub(super) async fn selected_skin_image(&self, digest: &str) -> OpenBitFunResult<String> {
         let src = format!("skin-image:{digest}");
-        self.check_selected_skin_media(&src).await?;
-        let path = self.require_skin_image(&src).await?;
-        let mut bytes = Vec::new();
-        fs::File::open(&path)
-            .await
-            .map_err(|_| OpenBitFunError::io(UNAVAILABLE))?
-            .take(MAX_SKIN_IMAGE_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)
-            .await
-            .map_err(|_| OpenBitFunError::io(UNAVAILABLE))?;
-        let expected = digest.to_owned();
-        let data = spawn_blocking(move || {
-            if bytes.len() > MAX_SKIN_IMAGE_BYTES || hex::encode(Sha256::digest(&bytes)) != expected
-            {
-                return Err(OpenBitFunError::io(
-                    "Saved skin image failed its integrity check",
-                ));
+        let mut data = String::new();
+        let mut offset = 0;
+        loop {
+            let (mime, chunk, next, _) = self.read_skin_chunk(&src, offset).await?;
+            if offset == 0 {
+                data = format!("data:{mime};base64,");
             }
-            let mut data = format!(
-                "data:{};base64,",
-                validate_image(&bytes, false)?.to_mime_type()
-            );
-            STANDARD.encode_string(bytes, &mut data);
-            Ok(data)
-        })
-        .await
-        .map_err(|_| OpenBitFunError::io(UNAVAILABLE))??;
-        // Never hold the config lock across IO. The selection can change while
-        // this request is reading and encoding its image.
-        self.check_selected_skin_media(&src).await?;
-        Ok(data)
+            data.push_str(&chunk);
+            match next {
+                Some(next) => offset = next,
+                None => return Ok(data),
+            }
+        }
     }
 }
 
@@ -105,8 +73,12 @@ impl ConfigService {
 mod tests {
     use super::super::tests::test_service;
     use super::*;
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
     use openbitfun_config_contracts::{custom_theme::skin_image_digest, AppearanceConfig};
     use serde_json::json;
+    use sha2::Digest;
+    use std::io::Cursor;
+    use tokio::fs;
 
     fn png(width: u32) -> Vec<u8> {
         let mut cursor = Cursor::new(Vec::new());
@@ -154,7 +126,7 @@ mod tests {
             .await
             .unwrap_err()
             .to_string()
-            .contains(UNAVAILABLE));
+            .contains(StoredMedia::Image.unavailable()));
         let stored = service.require_skin_image(&src).await.unwrap();
         fs::write(stored, png(24)).await.unwrap();
         assert!(service
@@ -218,14 +190,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn large_picker_image_supports_native_paths_and_verified_chunks() {
+        use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+        use image::{ExtendedColorType, ImageEncoder};
+        let (service, root) = test_service("large-skin-image").await;
+        let source = root.path().join("picker-result");
+        // One grayscale fixture exceeds all three retired product limits.
+        PngEncoder::new_with_quality(
+            std::fs::File::create(&source).unwrap(),
+            CompressionType::Uncompressed,
+            FilterType::NoFilter,
+        )
+        .write_image(&vec![0; 9000 * 1400], 9000, 1400, ExtendedColorType::L8)
+        .unwrap();
+        assert!(source.metadata().unwrap().len() > 4 * 1024 * 1024);
+        let media = service
+            .import_skin_media_file(source.clone())
+            .await
+            .unwrap();
+        let src = media["src"].as_str().unwrap();
+        assert_eq!(media["kind"], "image");
+        assert!(service.selected_skin_media_path(src).await.is_err());
+        let mut preferences = AppearanceConfig::default();
+        preferences
+            .save_custom_theme(&json!({
+                "name":"Wide","scheme":"dark","background":"#111213","accent":"#ffcf65",
+                "skin":{"workspaceMedia":media}
+            }))
+            .unwrap();
+        service
+            .set_config("appearance", &preferences)
+            .await
+            .unwrap();
+        let (stored, mime) = service.selected_skin_media_path(src).await.unwrap();
+        assert_ne!(stored, source);
+        assert_eq!(mime, "image/png");
+        let mut offset = 0;
+        let mut digest = sha2::Sha256::new();
+        loop {
+            let (mime, chunk, next, _) = service.read_skin_chunk(src, offset).await.unwrap();
+            assert_eq!(mime, "image/png");
+            digest.update(STANDARD.decode(chunk).unwrap());
+            let Some(next) = next else {
+                break;
+            };
+            offset = next;
+        }
+        assert!(offset > 4 * 1024 * 1024);
+        assert_eq!(
+            src,
+            format!("skin-image:{}", hex::encode(digest.finalize()))
+        );
+        fs::write(&stored, png(33)).await.unwrap();
+        assert!(service.selected_skin_media_path(src).await.is_err());
+    }
+
+    #[tokio::test]
     async fn invalid_skin_images_are_never_published() {
         let (service, _root) = test_service("invalid-skin-images").await;
-        for bytes in [
-            b"<svg/>".to_vec(),
-            png(MAX_EDGE + 1),
-            png(16)[..32].to_vec(),
-            vec![0; MAX_SKIN_IMAGE_BYTES + 1],
-        ] {
+        for bytes in [b"<svg/>".to_vec(), png(16)[..32].to_vec()] {
             assert!(service.save_skin_image(bytes).await.is_err());
         }
         assert!(!service.user_data_dir().await.join("skin-images").exists());
