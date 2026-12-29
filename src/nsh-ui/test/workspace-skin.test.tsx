@@ -57,11 +57,74 @@ test("a single wallpaper spans the session and both docks through panel moves an
   expect(reads.length).toBe(1);
   expect(composerValue(app)).toBe("Retain this draft");
   await app.press("Settings");
-  await app.waitFor("id:skin-image-workspace", { state: "gone" });
-  expect(app.viewStyle("id:shell-canvas")?.backgroundColor).not.toBeUndefined();
-  expect(app.viewStyle("id:docked-sidebar")?.backgroundColor).not.toBeUndefined();
+  await app.waitFor("id:settings-scene");
+  expect(app.count("id:skin-image-workspace")).toBe(1);
+  for (const id of ["shell-canvas", "docked-sidebar", "settings-scene"]) {
+    expect(app.viewStyle("id:" + id)!.backgroundColor).toBeUndefined();
+  }
+  await app.press("settings-exit-back");
+  await app.waitFor("composer");
+  expect(app.count("id:skin-image-workspace")).toBe(1);
+  expect(composerValue(app)).toBe("Retain this draft");
   expect(reads.length).toBe(1);
 });
+
+for (const region of ["session", "workspace"] as const) {
+  test(`native ${region} video keeps a single lease across Settings and releases it on a theme change`, async () => {
+    const media = { kind: "video" as const, src: "skin-video:" + digest };
+    const theme: CustomTheme = {
+      id: "custom-film", label: "Film", isLight: false, palette: {}, canSetMedia: true, canImportLocalMedia: true,
+      skin: region === "workspace" ? { ...surface, workspaceMedia: media } : { ...surface, media },
+    };
+    const backend = createBackend({ configs: { appearance: { selection: theme.id, custom_themes: [theme] } } });
+    const requests: unknown[] = [];
+    const url = "http://127.0.0.1:9911/wallpaper.mp4";
+    const app = await open("./fixtures/nativeApp.tsx", { ...desktop, host: { handlers: {
+      "openbitfun.wireReady": () => JSON.stringify({ version: "9.8.7", platform: "macos", dataDir: null }),
+      "openbitfun.wireInvoke": async (data: unknown) => {
+        const { command, argsJson } = data as { command: string; argsJson: string };
+        const args = JSON.parse(argsJson);
+        if (command === "theme_media_local") {
+          requests.push(args.request);
+          return JSON.stringify(args.request.action === "open" ? url : null);
+        }
+        const result = await backend.handlers["openbitfun.invoke"]({ action: command, ...args }) as {
+          ok: boolean; value?: unknown; error?: string;
+        };
+        if (!result.ok) throw new Error(result.error);
+        return JSON.stringify(result.value ?? null);
+      },
+    } } });
+    const player = region === "workspace" ? "id:skin-video-workspace" : "id:skin-video";
+    const opened = { action: "open", src: media.src };
+    const expectPlaying = () => {
+      expect(app.count(player)).toBe(1);
+      expect(app.count("id:skin-video") + app.count("id:skin-video-workspace")).toBe(1);
+      expect(app.viewStyle(player)!.effectiveOpacity).toBeGreaterThan(0);
+      expect(requests).toEqual([opened]);
+    };
+    await openSession(app, "NSH skeleton");
+    await app.waitFor(player);
+    expectPlaying();
+    await app.press("Settings");
+    await app.waitFor("id:settings-scene");
+    expect(app.viewStyle("id:settings-scene")!.backgroundColor).toBeUndefined();
+    expectPlaying();
+    await app.press("nav-settings-page-appearance");
+    await app.waitFor("id:skin-preview");
+    expectPlaying();
+    await app.press("settings-exit-back");
+    await app.waitFor("composer");
+    expectPlaying();
+    await app.press("nav-settings-button");
+    await app.press("id:appearance-builtin-theme-select");
+    await app.press("appearance-theme-openbitfun-dark");
+    await app.waitFor(player, { state: "gone" });
+    await app.waitUntil(() => requests.length > 1);
+    expect(requests).toEqual([opened, { action: "release", url }]);
+    expect(app.viewStyle("id:settings-scene")!.backgroundColor).not.toBeUndefined();
+  });
+}
 
 test("a workspace video needs one approval and is never duplicated by a dock without a pane skin", async () => {
   const { host } = workspace({ ...surface, workspaceMedia: video });
@@ -78,12 +141,18 @@ test("a workspace video needs one approval and is never duplicated by a dock wit
   expect(app.layout("id:skin-video-workspace")?.width).toBe(desktop.width);
 });
 
-test("the phone retains a single image between the session list, chat, and fullscreen tools", async () => {
+test("the phone retains a single image between the session list, Settings, chat and fullscreen tools", async () => {
   const { host, reads } = workspace(decorated);
   const app = await open("../App.tsx", { width: 390, height: 844, platform: "ios", host });
   await app.waitFor("session-list-scene");
   await app.waitFor("id:skin-image-workspace");
   expect(app.layout("id:skin-image-workspace")?.width).toBe(390);
+  await app.press("phone-account");
+  await app.waitFor("id:settings-scene");
+  expect(app.count("id:skin-image-workspace")).toBe(1);
+  expect(app.viewStyle("id:settings-scene")!.backgroundColor).toBeUndefined();
+  await app.press("phone-back");
+  await app.waitFor("session-list-scene");
   await openSession(app, "NSH skeleton");
   await app.waitFor("id:skin-decoration");
   expect(app.shows("id:skin-image")).toBe(false);

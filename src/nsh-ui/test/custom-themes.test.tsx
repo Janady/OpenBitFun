@@ -224,8 +224,10 @@ test("a synced skin draws immediately but asks before contacting an external med
   await app.press("nav-settings-page-appearance");
   await app.waitFor("id:skin-preview");
   await app.waitFor("id:skin-backdrop-preview");
-  expect(app.shows("id:skin-video")).toBe(false);
+  expect(app.count("id:skin-video")).toBe(1);
+  expect(app.shows("id:skin-preview >> id:skin-video")).toBe(false);
   await app.press("skin-external-media");
+  await app.waitFor("id:skin-video", { state: "gone" });
   await app.press("id:appearance-builtin-theme-select");
   await app.press("appearance-theme-openbitfun-dark");
   expect(app.shows("id:skin-preview")).toBe(false);

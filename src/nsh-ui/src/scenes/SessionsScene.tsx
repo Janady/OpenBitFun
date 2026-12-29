@@ -16410,11 +16410,11 @@ function SessionPane(props: {
   );
 }
 
-type SessionsSceneProps = { overlayInset?: () => { side: "left" | "right"; width: number } | null; auxPaneHosted?: boolean };
+type SessionsSceneProps = { overlayInset?: () => { side: "left" | "right"; width: number } | null; auxPaneHosted?: boolean; backdropHosted?: boolean };
 
 export function SessionsScene(props: SessionsSceneProps = {}) {
   return <UiTheme.Provider value={componentAppearance()}>
-    <SessionWorkspace overlayInset={props.overlayInset} auxPaneHosted={props.auxPaneHosted} />
+    <SessionWorkspace overlayInset={props.overlayInset} auxPaneHosted={props.auxPaneHosted} backdropHosted={props.backdropHosted} />
   </UiTheme.Provider>;
 }
 
@@ -16580,11 +16580,11 @@ function SessionWorkspace(props: SessionsSceneProps) {
         minWidth: 0,
         minHeight: 0,
         flexDirection: showSplit() ? "row" : "column",
-        backgroundColor: WorkspaceMediaContext()() ? "transparent" : palette().canvas,
+        backgroundColor: props.backdropHosted || WorkspaceMediaContext()() ? "transparent" : palette().canvas,
         ...(reserveSpaceForPanes() ? overlayInset() : {}),
       }}
     >
-      <SessionSkin />
+      <If when={!props.backdropHosted}><SessionSkin /></If>
       <SessionPane
         model={primaryPane}
         isPrimarySlot={true}

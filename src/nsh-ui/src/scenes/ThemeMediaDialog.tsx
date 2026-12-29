@@ -1,31 +1,29 @@
 import { Picker, Text, View, signal } from "nsh";
-import { entryDeviceId } from "../bridge";
+import { entryDeviceId, pickLocalThemeFile } from "../bridge";
 import { fleetDeviceById } from "../fleetStore";
-import { extensionOf, formatBytes, formatPercent } from "../format";
+import { basename, extensionOf, formatBytes, formatPercent } from "../format";
 import { localizeHostError, tr } from "../i18n";
 import { isRemotePeerContext, unnamedHostInline } from "../shared/deviceScope";
 import { customThemes, palette, space, textStyle, type CustomTheme, type Skin, type SkinMediaRegion } from "../theme";
-import { setCustomThemeMedia } from "../themeStore";
+import { canImportLocalThemeMedia, setCustomThemeMedia } from "../themeStore";
 import { ModalDialog, pushToast } from "../ui/overlays";
 import { Button, InlineBanner, SegmentedTabs } from "../ui/primitives";
 import { ProgressBar } from "../ui/ProgressBar";
 
 const regions = ["session", "navigation", "auxiliary"] as const;
 const workspaceRegions = ["workspace", ...regions] as const;
-const videos = ["mp4", "webm"];
-const images = ["webp", "png", "jpg", "jpeg"];
-const videoLimit = 32 * 1024 * 1024;
-const imageLimit = 4 * 1024 * 1024;
+const extensions = ["mp4", "webm", "webp", "png", "jpg", "jpeg"];
+type MediaDraft = File | { localPath: string } | null;
 const regionLabel = (region: SkinMediaRegion) => tr(region === "workspace" ? "settings.appearance.mediaWorkspace"
   : region === "session" ? "settings.appearance.mediaSession"
   : region === "navigation" ? "settings.appearance.mediaNavigation" : "settings.appearance.mediaAuxiliary");
 
-/** Keep the picked File on the controller until Save. Switching regions discards the draft. */
+/** Keep the selection on the controller until Save. Switching regions discards the draft. */
 export function ThemeMediaDialog(props: { theme: CustomTheme; onClose: () => void }) {
   const available = () => props.theme.canSetWorkspaceMedia === true ? workspaceRegions : regions;
   const region = signal<SkinMediaRegion>(available()[0]);
   const workspace = () => region() === "workspace";
-  const draft = signal<File | null>(); // undefined = untouched, null = remove this region's media
+  const draft = signal<MediaDraft>(); // undefined = untouched, null = remove this region's media
   const picking = signal(false);
   const saving = signal(false);
   const progress = signal(0);
@@ -39,7 +37,7 @@ export function ThemeMediaDialog(props: { theme: CustomTheme; onClose: () => voi
   const sources = () => regions.filter(key => media(key) && media(key)?.src !== media("workspace")?.src);
   const description = () => {
     const file = draft();
-    if (file) return file.name + " · " + formatBytes(file.size);
+    if (file) return "localPath" in file ? basename(file.localPath) : file.name + " · " + formatBytes(file.size);
     if (file === null) return tr(workspace() ? "settings.appearance.mediaRestore" : "settings.appearance.mediaPendingClear");
     if (!media()) return tr("settings.appearance.mediaEmpty");
     return tr(media()?.kind === "video" ? "settings.appearance.mediaVideo" : "settings.appearance.mediaImage");
@@ -49,33 +47,34 @@ export function ThemeMediaDialog(props: { theme: CustomTheme; onClose: () => voi
     picking.set(true);
     error.set("");
     try {
-      const [picked] = await Picker.pickFiles({
-        multiple: false,
-        filters: [{ name: props.theme.label + " · " + regionLabel(region()),
-          extensions: [...videos, ...images] }],
-        maxSize: videoLimit,
-      });
+      const title = props.theme.label + " · " + regionLabel(region());
+      const picked = canImportLocalThemeMedia(props.theme)
+        ? await pickLocalThemeFile(title, extensions)
+        : (await Picker.pickFiles({ multiple: false, filters: [{ name: title, extensions }] }))[0];
       if (!picked) return;
       // A native file dialog may allow files outside the requested filters.
       // Keep those bytes on the controller. The host verifies the actual format.
       draft.set(undefined);
-      const extension = extensionOf(picked.name);
-      if (!picked.size || !(videos.includes(extension) || images.includes(extension))) {
+      const local = typeof picked === "string";
+      if (!extensions.includes(extensionOf(local ? picked : picked.name)) || (!local && !picked.size)) {
         error.set(tr("settings.appearance.mediaUnsupported"));
         return;
       }
-      if (!picked.file || picked.status !== "read" || picked.size > (images.includes(extension) ? imageLimit : videoLimit)) {
-        error.set(tr("settings.appearance.mediaTooLarge"));
-        return;
+      if (local) {
+        draft.set({ localPath: picked });
+      } else if (!picked.file || picked.status !== "read") {
+        error.set(tr(picked.status === "tooLarge" ? "settings.appearance.mediaPickerLimit" : "settings.appearance.mediaReadFailed"));
+      } else {
+        draft.set(picked.file);
       }
-      draft.set(picked.file);
     } catch (cause) {
-      error.set(localizeHostError(cause) || tr("settings.appearance.mediaFailed"));
+      draft.set(undefined);
+      error.set(localizeHostError(cause) || tr("settings.appearance.mediaReadFailed"));
     } finally {
       picking.set(false);
     }
   };
-  const save = async (value: File | Skin["media"] | null) => {
+  const save = async (value: MediaDraft | Skin["media"]) => {
     if (busy() || value === undefined) return;
     const theme = props.theme;
     const selected = region();
@@ -143,11 +142,15 @@ export function ThemeMediaDialog(props: { theme: CustomTheme; onClose: () => voi
           <InlineBanner tone="info" message={tr("settings.appearance.mediaRemote", { device: destination() })} />
         </If>
       </If>
-      <If when={saving() && Boolean(draft())}>
-        <View testID="appearance-media-progress" style={{ gap: space.xs }}>
-          <Text style={textStyle("caption")}>{formatPercent(progress())}</Text>
-          <ProgressBar value={progress() * 100} accessibilityLabel={tr("common.save")} accessibilityValueText={formatPercent(progress())} />
-        </View>
+      <If when={saving() ? draft() : undefined}>
+        {file => <If when={"localPath" in file()} else={
+          <View testID="appearance-media-progress" style={{ gap: space.xs }}>
+            <Text style={textStyle("caption")}>{formatPercent(progress())}</Text>
+            <ProgressBar value={progress() * 100} accessibilityLabel={tr("common.save")} accessibilityValueText={formatPercent(progress())} />
+          </View>
+        }>
+          <Text style={textStyle("caption")}>{tr("settings.appearance.mediaImporting")}</Text>
+        </If>}
       </If>
       <If when={error()}>{message => <InlineBanner tone="danger" message={message()} />}</If>
     </View>

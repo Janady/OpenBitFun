@@ -867,7 +867,7 @@ function sceneElementForGroup(group: string) {
             </View>
           }
         >
-          <SessionsScene overlayInset={sessionPanelOverlayInset} auxPaneHosted />
+          <SessionsScene overlayInset={sessionPanelOverlayInset} auxPaneHosted backdropHosted />
         </If>
       );
   }
@@ -2880,12 +2880,15 @@ const sidebarPresentation = computed(() => {
 const overlayDrawerOpen = signal(false);
 const sidebarDocked = computed(() => sidebarPresentation() === "docked" && dockedSidebarOpen());
 const drawerOpen = computed(() => sidebarDocked() || overlayDrawerOpen());
-// The phone's list and conversation occupy the same workspace. Keep its
-// wallpaper mounted through navigation, panel moves and split resizes.
-const workspaceBackdrop = computed(() => {
+// Keep both wallpaper owners outside the keyed scene swap. Opening Settings
+// replaces the foreground only, even for a conversation-only player.
+const sessionBackdrop = computed(() => {
   const group = sceneGroupKey();
-  return (group === "sessions" || group === "all-sessions") && !compactChatOpen() && hasWorkspaceMedia();
+  return group === "settings" || (group === "sessions" && !compactChatOpen());
 });
+const workspaceBackdrop = computed(() =>
+  (sessionBackdrop() || (sceneGroupKey() === "all-sessions" && !compactChatOpen())) && hasWorkspaceMedia(),
+);
 
 function toggleDrawer(): void {
   switch (sidebarPresentation()) {
@@ -4173,6 +4176,7 @@ function StudioApp() {
                 onFileDrop={event => void handleSceneFileDrop(event.uris)}
                 style={{ flexDirection: "column", overflow: "visible" }}
               >
+                <If when={sessionBackdrop()}><SessionSkin /></If>
                 <ErrorBoundary
                   fallback={(error, reset) => (
                     <>

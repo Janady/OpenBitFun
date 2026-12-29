@@ -92,7 +92,7 @@ test("choosing and cancelling files stays local, then Save uploads only the sele
   bytes.set(new TextEncoder().encode("clip"), chunk);
   app.onPick(() => [{ name: "night.webm", data: bytes }]);
   await app.press(pick);
-  expect(app.picks().at(-1)).toMatchObject({ kind: "files", multiple: false, maxSize: 32 * 1024 * 1024,
+  expect(app.picks().at(-1)).toMatchObject({ kind: "files", multiple: false,
     filters: [{ name: "Dusk · Tools", extensions: ["mp4", "webm", "webp", "png", "jpg", "jpeg"] }] });
   expect(transfers).toEqual([]);
   let finish!: () => void;
@@ -112,6 +112,61 @@ test("choosing and cancelling files stays local, then Save uploads only the sele
   expect(edits).toEqual([{ id: theme.id, region: "auxiliary", media: video }]);
   expect(app.shows("id:appearance-media-custom-updated")).toBe(true);
   expect(app.storage()[storageKey]).toBe("openbitfun-light");
+});
+
+test("a native desktop keeps the selected path local and imports it on Save without a byte transfer", async () => {
+  const { backend, state, transfers, edits } = themeHost();
+  state.theme = { ...theme, canImportLocalMedia: true, canSetWorkspaceMedia: true };
+  const path = "C:\\Private\\skyline.MP4";
+  const dialogs: unknown[] = [];
+  const imports: unknown[] = [];
+  let finish!: () => void;
+  const imported = new Promise<void>(resolve => { finish = resolve; });
+  const app = await open("./fixtures/nativeApp.tsx", {
+    width: 1440, height: 900, platform: "windows", host: { handlers: {
+      "openbitfun.wireReady": () => JSON.stringify({ version: "9.8.7", platform: "windows", dataDir: null }),
+      "openbitfun.wirePickFileDialog": (options: unknown) => {
+        dialogs.push(options);
+        return JSON.stringify(dialogs.length === 1 ? null : path);
+      },
+      "openbitfun.wireInvoke": async (data: unknown) => {
+        const { command, argsJson } = data as { command: string; argsJson: string };
+        const args = JSON.parse(argsJson);
+        if (command === "theme_media_local") {
+          imports.push(args.request);
+          await imported;
+          return JSON.stringify(video);
+        }
+        const result = await backend.handlers["openbitfun.invoke"]({ action: command, ...args }) as {
+          ok: boolean; value?: unknown; error?: string;
+        };
+        if (!result.ok) throw new Error(result.error);
+        return JSON.stringify(result.value ?? null);
+      },
+    } },
+  });
+  await app.press("Settings");
+  await app.press("nav-settings-page-appearance");
+  await app.press(edit);
+  await app.press(pick);
+  expect(app.enabled(save)).toBe(false);
+  await app.press(pick);
+  await app.waitFor("skyline.MP4");
+  expect(app.shows(path)).toBe(false);
+  expect(dialogs[1]).toMatchObject({ mode: "open", multiple: false, title: "Dusk · Global",
+    filters: [{ extensions: ["mp4", "webm", "webp", "png", "jpg", "jpeg"] }] });
+  expect(app.picks()).toEqual([]);
+  expect(imports).toEqual([]);
+  await app.press(save);
+  await app.waitFor("Importing background…");
+  expect(app.enabled(pick)).toBe(false);
+  expect(app.enabled(save)).toBe(false);
+  expect(edits).toEqual([]);
+  finish();
+  await app.waitFor("Updated the Global background for “Dusk”.");
+  expect(imports).toEqual([{ action: "import", path }]);
+  expect(transfers).toEqual([]);
+  expect(edits).toEqual([{ id: theme.id, region: "workspace", media: video }]);
 });
 
 test("global reuses the chat image in one click and removing it restores each area's original background", async () => {
@@ -151,9 +206,9 @@ test("global reuses the chat image in one click and removing it restores each ar
   expect(app.picks()).toEqual([]);
 });
 
-test("the phone shows all four choices and saves a new global video as one upload", async () => {
+test("a phone still uploads its own global video when the host offers local imports", async () => {
   const { backend, state, transfers, edits } = themeHost();
-  state.theme = { ...theme, canSetWorkspaceMedia: true };
+  state.theme = { ...theme, canSetWorkspaceMedia: true, canImportLocalMedia: true };
   const app = await open("../App.tsx", { width: 360, height: 800, platform: "ios", host: { handlers: backend.handlers } });
   await app.press("phone-account");
   await app.press("settings-compact-page-appearance");
@@ -257,7 +312,7 @@ test("a phone names the receiving entry and can retry removing only the active n
   expect(app.picks()).toEqual([]);
 });
 
-test("the picker rejects unexpected files before transfer and discards a draft when the capability disappears", async () => {
+test("the picker accepts large media, rejects empty or unsupported files and discards a draft if the capability disappears", async () => {
   const { backend, state, transfers, edits } = themeHost();
   const app = await open("./fixtures/windowsCaptionApp.tsx", {
     width: 1440, height: 900, platform: "windows", host: { handlers: backend.handlers },
@@ -269,11 +324,14 @@ test("the picker rejects unexpected files before transfer and discards a draft w
   await app.press(pick);
   await app.waitFor("Choose a nonempty MP4, WebM, WebP, PNG or JPEG file.");
   expect(app.enabled(save)).toBe(false);
-  app.onPick(() => [{ name: "wallpaper.WEBP", data: new Uint8Array(4 * 1024 * 1024 + 1) }]);
+  app.onPick(() => [{ name: "wallpaper.WEBP", data: new Uint8Array(6 * 1024 * 1024) }]);
   await app.press(pick);
-  await app.waitFor("Choose a video up to 32 MiB or an image up to 4 MiB.");
+  expect(app.enabled(save)).toBe(true);
+  app.onPick(() => [{ name: "empty.mp4", data: new Uint8Array(0) }]);
+  await app.press(pick);
+  await app.waitFor("Choose a nonempty MP4, WebM, WebP, PNG or JPEG file.");
   expect(app.enabled(save)).toBe(false);
-  app.onPick(() => [{ name: "wallpaper.WEBP", data: new Uint8Array(1) }]);
+  app.onPick(() => [{ name: "wallpaper.mp4", data: new Uint8Array(34 * 1024 * 1024) }]);
   await app.press(pick);
   expect(app.enabled(save)).toBe(true);
   state.theme = { ...theme, canSetMedia: undefined, canDelete: true };

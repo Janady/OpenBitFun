@@ -2,7 +2,7 @@ import { computed, Text, untracked, View } from "nsh";
 import { tr } from "../i18n";
 import { WorkspaceMediaContext, regionPalette, regionSkin, resolvedAppearanceId, space, textStyle, type Skin, type SkinRegion } from "../theme";
 import { motionReduced } from "./motion";
-import { mediaScope, useWallpaper } from "./skinMedia";
+import { mediaScope } from "./skinMedia";
 import { Button } from "./primitives";
 import { SkinBackdrop } from "./SkinBackdrop";
 
@@ -61,13 +61,9 @@ export function SkinMediaPrompt(props: { region?: SkinRegion } = {}) {
 }
 
 function SelectedBackdrop(props: { skin: Skin; region: SkinRegion; workspace: boolean; overlay: boolean }) {
-  const src = props.skin.media?.src;
-  const image = src?.startsWith("skin-image:") ? useWallpaper(src) : undefined;
   const resolved = computed<Skin>(() => {
     const skin = props.skin;
-    if (!skin.media || skin.media.src.startsWith("skin-video:")) return skin;
-    const pixels = image?.();
-    if (pixels) return { ...skin, media: { kind: "image", src: pixels } };
+    if (!skin.media || skin.media.src.startsWith("skin-video:") || skin.media.src.startsWith("skin-image:")) return skin;
     return skinMediaAllowed(props.region) ? skin : { ...skin, media: undefined };
   });
   return <SkinBackdrop region={props.region} workspace={props.workspace} overlay={props.overlay}

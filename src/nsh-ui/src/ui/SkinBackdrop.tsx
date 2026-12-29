@@ -2,33 +2,66 @@ import {
   Animated, Canvas, cleanup, createAnimatedValue, Image, lifecycle, platform, signal, Video, View, type ViewStyle,
 } from "nsh";
 import { tr } from "../i18n";
-import { palette, space, type Palette, type Skin, type SkinRegion } from "../theme";
+import { customThemes, palette, resolvedAppearanceId, space, type Palette, type Skin, type SkinRegion } from "../theme";
+import { useLocalSkinMedia } from "../themeStore";
 import { isHeadlessMotionSync, MOTION_DURATION, motionReduced } from "./motion";
 import { pushToast } from "./overlays";
-import { BlobMediaPlayer } from "./FileMediaPlayer";
-import { useSkinVideo } from "./skinMedia";
+import { EmbeddedMediaPlayer } from "./FileMediaPlayer";
+import { useSkinTransfer, useWallpaper } from "./skinMedia";
 
 const layer = {
   position: "absolute", left: 0, top: 0, width: "100%", height: "100%", pointerEvents: "none",
 } as const;
 
-function WallpaperVideo(props: { src: string; testID: string; style: ViewStyle; onError: (reason?: "unsupported") => void }) {
-  const local = props.src.startsWith("skin-video:") ? useSkinVideo(props.src) : undefined;
-  if (local && platform.os !== "web") {
-    // A Blob URL belonging to the NSH JS engine is not an OS media URL.
-    return <BlobMediaPlayer background kind="video" testID={props.testID} style={props.style}
-      read={local.next} onError={props.onError} />;
-  }
-  const url = signal(local ? "" : props.src);
-  if (local) {
+type WallpaperProps = {
+  kind: "video" | "image"; src: string; testID: string; style: ViewStyle; onError: (reason?: "unsupported") => void;
+};
+
+function Wallpaper(props: WallpaperProps) {
+  const image = props.kind === "image";
+  const managed = props.src.startsWith(image ? "skin-image:" : "skin-video:");
+  const desktop = managed && useLocalSkinMedia();
+  const chunked = managed && !desktop &&
+    (!image || customThemes()?.find(item => item.id === resolvedAppearanceId())?.canImportLocalMedia);
+  const transfer = chunked ? useSkinTransfer(props.src) : undefined;
+  const embedded = signal(!!transfer && !image && platform.os !== "web");
+  const url = managed && !transfer ? useWallpaper(props.src) : signal(transfer ? "" : props.src);
+  if (transfer && !embedded()) {
     let mounted = true;
     cleanup(() => { mounted = false; });
-    void local.url().then(src => { if (mounted) url.set(src); }, () => props.onError());
+    void transfer.url().then(src => {
+      if (!mounted) return;
+      if (src) url.set(src);
+      else embedded.set(true);
+    }, () => props.onError());
   }
-  return <If when={url()}>
-    {src => <Video testID={props.testID} src={src()} muted volume={0} controls={false} repeat
-      paused={lifecycle() !== "active"} style={props.style} onError={() => props.onError(local ? "unsupported" : undefined)} />}
+  const direct = () => desktop && (image ? url()?.includes("/large/") : platform.os === "macos" && url()?.endsWith(".webm"));
+  const onError = () => desktop ? embedded.set(true) : props.onError(transfer && !image ? "unsupported" : undefined);
+  // Native NSH's JS engine cannot give OS decoders a Blob URL. The isolated
+  // player consumes oversized remote images and videos one slice at a time.
+  if (transfer) return <If when={embedded()} else={
+    <If when={url()}>{src => <NativeWallpaper {...props} src={src()} onError={onError} />}</If>
+  }>
+    <EmbeddedMediaPlayer background kind={props.kind} testID={props.testID} style={props.style}
+      read={transfer.next} onError={props.onError} />
   </If>;
+  return <If when={url()}>
+    {src => <If when={embedded() || direct()} else={
+      <NativeWallpaper {...props} src={src()} onError={onError} />
+    }>
+      {/* Desktop WebKit can stream large images and WebM missing in AVPlayer
+          from the same local lease without copying their bytes into JS. */}
+      <EmbeddedMediaPlayer background kind={props.kind} testID={props.testID} style={props.style}
+        streamUrl={src()} onError={props.onError} />
+    </If>}
+  </If>;
+}
+
+function NativeWallpaper(props: WallpaperProps) {
+  return props.kind === "image"
+    ? <Image testID={props.testID} src={props.src} fadeDuration={0} style={props.style} onError={() => props.onError()} />
+    : <Video testID={props.testID} src={props.src} muted volume={0} controls={false} repeat
+        paused={lifecycle() !== "active"} style={props.style} onError={() => props.onError()} />;
 }
 
 /** Keyed by source. A late error from a retired player must not affect a replacement. */
@@ -43,11 +76,8 @@ function SkinMedia(props: { media: NonNullable<Skin["media"]>; opacity: number; 
   };
   const style = () => ({ ...layer, objectFit: "cover" as const, opacity: props.opacity / 100 });
   return <If when={!failed()}>
-    <If when={props.media.kind === "image"} else={
-      <WallpaperVideo testID={"skin-video" + props.suffix} src={props.media.src} style={style()} onError={onError} />
-    }>
-      <Image testID={"skin-image" + props.suffix} src={props.media.src} fadeDuration={0} style={style()} onError={() => onError()} />
-    </If>
+    <Wallpaper kind={props.media.kind} src={props.media.src} testID={"skin-" + props.media.kind + props.suffix}
+      style={style()} onError={onError} />
   </If>;
 }
 

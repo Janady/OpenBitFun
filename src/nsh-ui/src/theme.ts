@@ -928,6 +928,7 @@ export interface CustomTheme {
   canDelete?: boolean;
   canSetMedia?: boolean;
   canSetWorkspaceMedia?: boolean;
+  canImportLocalMedia?: boolean;
   isLight: boolean;
   palette: Partial<Palette>;
   skin?: Skin;

@@ -12,6 +12,7 @@ import {
   fleetActive,
   invokeCommand,
   invokeDesktopPaste,
+  invokeLocalThemeMedia,
   invokeRawCommand,
   settleFleetHandshake,
   type InvokeCommandOptions,
@@ -587,9 +588,27 @@ export function deleteEntryTheme(id: string) {
   }, route));
 }
 
-export function readThemeVideo(src: string, offset: number) {
+const localMediaOwners = new Map<string, ReturnType<typeof backendConnection>>();
+
+export async function localSkinMediaUrl(src: string): Promise<string> {
+  const connection = backendConnection();
+  const url = await invokeLocalThemeMedia<string>(connection, { action: "open", src });
+  if (!/^http:\/\/127\.0\.0\.1:\d+\//.test(url)) throw new Error("Invalid local media origin");
+  localMediaOwners.set(url, connection);
+  return url;
+}
+
+export function releaseLocalSkinMediaUrl(url: string): void {
+  const connection = localMediaOwners.get(url);
+  if (!connection) return;
+  localMediaOwners.delete(url);
+  void invokeLocalThemeMedia(connection, { action: "release", url }).catch(() => {});
+}
+
+export function readThemeMedia(src: string, offset: number) {
   return withEntryConfig(route => invokeCommand<{
-    mime: "video/mp4" | "video/webm"; contentBase64: string; nextOffset: number | null;
+    mime: "video/mp4" | "video/webm" | "image/png" | "image/jpeg" | "image/webp";
+    contentBase64: string; nextOffset: number | null; totalBytes?: number;
   }>("theme_media_transfer", { action: "read", src, offset }, route));
 }
 
@@ -601,7 +620,7 @@ interface ThemeMedia {
 // Keep every slice on the confirmed settings entry, even if the user
 // switches the workspace device while uploading. Never send a path or name.
 export function setEntryThemeMedia(
-  id: string, region: SkinMediaRegion, source: File | ThemeMedia | null,
+  id: string, region: SkinMediaRegion, source: File | { localPath: string } | ThemeMedia | null,
   sameHost: () => boolean, progress?: (fraction: number) => void,
 ) {
   return withEntryConfig(async route => {
@@ -613,7 +632,11 @@ export function setEntryThemeMedia(
       return invokeCommand<T>("theme_media_transfer", request, route);
     };
     let media: ThemeMedia | undefined;
-    if (source && "src" in source) {
+    if (source && "localPath" in source) {
+      assertHost();
+      media = await invokeLocalThemeMedia<ThemeMedia>(backendConnection(), { action: "import", path: source.localPath });
+      if (!media?.src) throw new Error("The desktop did not return a media reference.");
+    } else if (source && "src" in source) {
       media = source;
     } else if (source) {
       const file = source;

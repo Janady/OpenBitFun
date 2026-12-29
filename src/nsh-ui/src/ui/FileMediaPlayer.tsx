@@ -4,6 +4,9 @@ import { palette } from "../theme";
 
 type MediaKind = "audio" | "video";
 type MediaPart = { contentBase64: string; mime: string; nextOffset: number | null };
+type PlayerSource =
+  | { kind: MediaKind | "image"; read: (offset: number) => MediaPart | Promise<MediaPart>; streamUrl?: never }
+  | { kind: "image" | "video"; streamUrl: string; read?: never };
 const SLICE_CHARS = 128 * 1024;
 
 // WKWebView's hardware video layer can be absent from a translucent NSH
@@ -15,11 +18,20 @@ surface.style.cssText = "position:absolute;inset:0;width:100%;height:100%;object
 document.body.append(surface);
 const context = surface.getContext("2d");
 player.onloadeddata = () => {
-  const scale = Math.min(1, 1600 / Math.max(player.videoWidth, player.videoHeight));
-  surface.width = Math.max(1, Math.round(player.videoWidth * scale));
-  surface.height = Math.max(1, Math.round(player.videoHeight * scale));
+  function paint() {
+    const w = Math.max(1, innerWidth * devicePixelRatio), h = Math.max(1, innerHeight * devicePixelRatio);
+    const scale = Math.max(w / player.videoWidth, h / player.videoHeight);
+    const sw = w / scale, sh = h / scale;
+    const width = Math.max(1, Math.round(Math.min(w, sw)));
+    const height = Math.max(1, Math.round(Math.min(h, sh)));
+    if (surface.width !== width) surface.width = width;
+    if (surface.height !== height) surface.height = height;
+    context.drawImage(player, (player.videoWidth - sw) / 2, (player.videoHeight - sh) / 2,
+      sw, sh, 0, 0, width, height);
+  }
+  window.addEventListener("resize", paint);
   function draw() {
-    context.drawImage(player, 0, 0, surface.width, surface.height);
+    paint();
     player.requestVideoFrameCallback?.(draw);
   }
   if (!player.requestVideoFrameCallback) player.ontimeupdate = draw;
@@ -27,21 +39,25 @@ player.onloadeddata = () => {
 };
 `;
 
-// Native Video adapters resolve data URLs as local paths. Give the system
-// web engine only bytes in a Blob, independent of the workspace location.
-function playerPage(kind: MediaKind, background: boolean): string {
+function playerPage(kind: PlayerSource["kind"], background: boolean, streamUrl?: string): string {
+  // The stream URL itself crosses the message channel, never the HTML. Only
+  // allow media from the precise loopback port issued by the local backend.
+  const media = streamUrl ? "http://127.0.0.1:" + new URL(streamUrl).port : "blob:";
+  const image = kind === "image";
+  const element = image ? '<img alt="">' :
+    `<${kind} ${background ? "muted loop disablepictureinpicture disableremoteplayback" : "controls"} playsinline preload="${background ? "auto" : "metadata"}"></${kind}>`;
   return `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
-<style>html,body{height:100%;margin:0;color-scheme:light dark}body{display:grid;place-items:center}video,audio{width:100%;max-height:100%}video{height:100%;object-fit:${background ? "cover" : "contain"}}</style>
-<${kind} ${background ? "muted loop disablepictureinpicture disableremoteplayback" : "controls"} playsinline preload="${background ? "auto" : "metadata"}"></${kind}>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; ${image ? "img" : "media"}-src ${media}; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>html,body{height:100%;margin:0;color-scheme:light dark}body{display:grid;place-items:center}video,img,audio{width:100%;max-height:100%}video,img{height:100%;object-fit:${background ? "cover" : "contain"}}</style>
+${element}
 <script>
-const player = document.querySelector('audio,video');
+const player = document.querySelector('img,audio,video');
 const chunks = [];
 window.addEventListener("pagehide", () => {
-  player.pause();
-  if (player.src) URL.revokeObjectURL(player.src);
+  player.pause?.();
+  if (player.src.startsWith("blob:")) URL.revokeObjectURL(player.src);
 });
-${background && (platform.os === "macos" || platform.os === "ios") ? appleWallpaper : ""}
+${background && !image && (platform.os === "macos" || platform.os === "ios") ? appleWallpaper : ""}
 player.onerror = () => window.nsh.postMessage(player.error?.code === 4 ? 'unsupported' : 'failed');
 function playback(paused) {
   player.muted = true;
@@ -58,7 +74,9 @@ window.addEventListener('message', event => {
       chunks.push(part);
       window.nsh.postMessage("next");
     } else {
-      if (message.mime) {
+      if (message.streamUrl) {
+        player.src = message.streamUrl;
+      } else if (message.mime) {
         player.src = URL.createObjectURL(new Blob(chunks, {type: message.mime}));
         chunks.length = 0;
       }
@@ -69,17 +87,15 @@ window.addEventListener('message', event => {
 </script>`;
 }
 
-/** The isolated player takes one acknowledged slice at a time. A wallpaper
- * can read from the entry in parts without retaining the whole video in JS. */
-export function BlobMediaPlayer(props: {
-  kind: MediaKind;
+/** The isolated player reads from the desktop loopback server directly or
+ * receives one acknowledged slice at a time from a remote controller. */
+export function EmbeddedMediaPlayer(props: {
   testID: string;
   accessibilityLabel?: string;
   style: ViewStyle;
   background?: boolean;
-  read: (offset: number) => MediaPart | Promise<MediaPart>;
   onError: (reason?: "unsupported") => void;
-}) {
+} & PlayerSource) {
   let frame: WebViewRef | undefined;
   let part: MediaPart | undefined;
   let cursor = 0;
@@ -87,13 +103,18 @@ export function BlobMediaPlayer(props: {
   let finished = false;
   let mounted = true;
   cleanup(() => { mounted = false; frame = undefined; part = undefined; });
-  const paused = () => props.background ? lifecycle() !== "active" : undefined;
+  const paused = () => props.background && props.kind === "video" ? lifecycle() !== "active" : undefined;
   effect(() => {
     const value = paused();
     if (finished && value !== undefined) frame?.postMessage(JSON.stringify({ paused: value }));
   });
   async function sendNext() {
     if (!mounted || finished) return;
+    if (!props.read) {
+      finished = true;
+      frame?.postMessage(JSON.stringify({ streamUrl: props.streamUrl, paused: paused() }));
+      return;
+    }
     if (!part || cursor === part.contentBase64.length) {
       if (part?.nextOffset === null) {
         finished = true;
@@ -115,7 +136,7 @@ export function BlobMediaPlayer(props: {
     void sendNext().catch(() => { if (mounted) props.onError(); });
   }
   return <WebView ref={ref => { frame = ref; }} testID={props.testID} accessibilityLabel={props.accessibilityLabel}
-    html={playerPage(props.kind, !!props.background)} incognito javaScriptEnabled allowNavigation={[]}
+    html={playerPage(props.kind, !!props.background, props.streamUrl)} incognito javaScriptEnabled allowNavigation={[]}
     scrollable={!props.background} onLoad={() => { if (!started) { started = true; advance(); } }}
     onMessage={event => {
       if (event.data === "next") advance();
@@ -132,7 +153,7 @@ export function FileMediaPlayer(props: { kind: MediaKind; path: string; src: str
     <Video accessibilityLabel={`file-${props.kind}-player`} src={props.src} controls paused
       onError={() => platform.os === "web" ? props.onError() : embedded.set(true)} style={style()} />
   }>
-    <BlobMediaPlayer testID="file-media-webview" accessibilityLabel={`file-${props.kind}-player`}
+    <EmbeddedMediaPlayer testID="file-media-webview" accessibilityLabel={`file-${props.kind}-player`}
       kind={props.kind} onError={props.onError} read={offset => {
         const start = offset || props.src.indexOf(",") + 1;
         const end = start + SLICE_CHARS;

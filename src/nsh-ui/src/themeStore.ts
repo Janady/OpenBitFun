@@ -7,7 +7,7 @@
 
 import { Storage, effect, setColorScheme, untracked } from "nsh";
 import { deleteEntryTheme, getEntryConfig, setEntryConfig, setEntryThemeMedia } from "./api";
-import { backendConnection, entryDeviceId } from "./bridge";
+import { backendConnection, entryDeviceId, windowShellId } from "./bridge";
 import { controllerPort } from "./controller/controllerPort";
 import {
   APPEARANCE_ID_STORAGE_KEY,
@@ -24,6 +24,7 @@ import {
   type CustomTheme,
   type Skin,
   type SkinMediaRegion,
+  resolvedAppearanceId,
 } from "./theme";
 
 /**
@@ -207,14 +208,27 @@ export async function deleteCustomTheme(theme: CustomTheme): Promise<void> {
   }
 }
 
+export function canImportLocalThemeMedia(theme: CustomTheme): boolean {
+  return !!theme.canImportLocalMedia && !controllerPort() &&
+    windowShellId() === "nsh-desktop" && backendConnection().kind === "native";
+}
+
+/** Only an in-process desktop can read the loopback URL granted by that same host. */
+export function useLocalSkinMedia(): boolean {
+  const theme = customThemes()?.find(item => item.id === resolvedAppearanceId());
+  return !!theme && canImportLocalThemeMedia(theme);
+}
+
 export async function setCustomThemeMedia(
-  theme: CustomTheme, region: SkinMediaRegion, source: File | NonNullable<Skin["media"]> | null, progress?: (fraction: number) => void,
+  theme: CustomTheme, region: SkinMediaRegion, source: File | { localPath: string } | NonNullable<Skin["media"]> | null,
+  progress?: (fraction: number) => void,
 ): Promise<void> {
   const connection = backendConnection();
   const entry = entryDeviceId();
   const sameHost = () => connection === backendConnection() && entry === entryDeviceId();
   await waitForAppearanceWrite();
   if (browserLocalAppearance() || !sameHost() || !theme.canSetMedia ||
+      (source && "localPath" in source && !canImportLocalThemeMedia(theme)) ||
       (region === "workspace" && !theme.canSetWorkspaceMedia) || !customThemes()?.includes(theme)) {
     throw new Error("The saved theme changed before the media edit.");
   }
