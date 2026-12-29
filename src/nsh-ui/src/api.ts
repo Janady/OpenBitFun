@@ -852,11 +852,22 @@ export const searchWorkspaceFiles = (
   }, route);
 
 
-export const readFileContent = (workspaceId: string, filePath: string, encoding?: string, route?: InvokeCommandOptions) =>
+/** Keep metadata and follow-up reads on the same connection across a reconnect. */
+export function pinnedFileRoute(options?: InvokeCommandOptions): InvokeCommandOptions {
+  const connection = backendConnection();
+  const viaFleet = fleetActive();
+  return {
+    ...options,
+    isCurrent: () => connection === backendConnection() && viaFleet === fleetActive() && (options?.isCurrent?.() ?? true),
+  };
+}
+
+/** Text only. Binary previews and exports use workspaceBinaryFile's range reader. */
+export const readFileContent = (workspaceId: string, filePath: string, maxBytes?: number, route?: InvokeCommandOptions) =>
   invokeCommand<string>("read_file_content", {
     ...(workspaceId ? { workspaceId } : {}),
     filePath,
-    ...(encoding ? { encoding } : {}),
+    ...(maxBytes !== undefined ? { maxBytes } : {}),
   }, route);
 
 export interface GitFileStatus {

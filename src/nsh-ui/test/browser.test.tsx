@@ -378,8 +378,10 @@ test("a local HTML file typed into the address previews through the workspace an
   await app.keyboard.press("Enter");
   await app.waitFor("browser-html-preview");
   // Read through the workspace's device (a remote workspace routes there), never loaded as a page.
-  const read = wire.invokes.find(call => call.command === "read_file_content")?.args.request as { filePath: string };
-  expect(read.filePath).toBe("/repo/site/index.html");
+  const stat = wire.invokes.find(call => call.command === "get_file_metadata")?.args.request;
+  expect(stat).toMatchObject({ path: "/repo/site/index.html", workspaceId: "workspace-1" });
+  const read = wire.invokes.find(call => call.command === "read_file_content")?.args.request;
+  expect(read).toMatchObject({ filePath: "/repo/site/index.html", maxBytes: 2 * 1024 * 1024 });
   expect(wire.invokes.some(call => call.command === "browser_webview_navigate")).toBe(false);
   expect(app.texts()).toContain("/repo/site/index.html");
   const [hidden] = await ask(app, wire, [{ op: "browser.state", args: { label: "embedded-browser-view-1" } }]);
@@ -389,6 +391,25 @@ test("a local HTML file typed into the address previews through the workspace an
   await app.waitFor("browser-toolbar");
   const [shown] = await ask(app, wire, [{ op: "browser.state", args: { label: "embedded-browser-view-1" } }]);
   expect(shown.value).toMatchObject({ presented: true });
+});
+
+test("an oversized HTML address is rejected from metadata before reading the page", async () => {
+  const wire = browserBackendHost({
+    fileContent: { "/repo/site/large.html": "x".repeat(2 * 1024 * 1024 + 1) },
+  });
+  const app = await open("./fixtures/browserApp.tsx", { ...DESKTOP, host: { handlers: wire.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.waitUntil(() => wire.invokes.some(call => call.command === "host_shell_attach"));
+  await openToolScene(app, "browser");
+  await app.waitFor("browser-toolbar");
+  await app.waitUntil(() => wire.invokes.some(call => call.command === "browser_webview_create"));
+  await pump(app, wire);
+  await app.press("Clear address");
+  await app.type("browser-address", "file:///repo/site/large.html");
+  await app.keyboard.press("Enter");
+  await app.waitFor("large.html is too large to preview here. Open it in your default browser instead.");
+  expect(wire.invokes.some(call => call.command === "read_file_content")).toBe(false);
+  expect(wire.invokes.some(call => call.command === "browser_webview_navigate")).toBe(false);
 });
 
 /** A host page whose backend answers the live view as a desktop holding `pages` does. */

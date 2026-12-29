@@ -1035,6 +1035,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "files.mediaUnsupported": "这台设备的播放器无法播放此格式或编码，请尝试使用外部应用打开。",
   "files.emptyMedia": "媒体文件为空。",
   "files.mediaSizeUnknown": "工作区未返回文件大小，请重试或检查文件是否可读。",
+  "files.contentTooLarge": "文件过大，无法预览。请下载文件或使用其他应用打开。",
   "files.archiveEmpty": "压缩包为空。",
   "files.archiveTruncated": "仅显示压缩包目录的开头部分。",
   "files.tableTruncated": "表格较大，仅显示部分内容。可切换到源码查看完整文件。",

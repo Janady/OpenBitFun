@@ -267,7 +267,7 @@ test("tool file preview in a split session reads a relative POSIX filename on it
   const reads = host.fleetCalls.filter(call => ["get_file_metadata", "read_file_content"].includes(call.command));
   expect(reads.map(call => [call.target, call.command, call.args.request])).toEqual([
     ["dev-b", "get_file_metadata", { workspaceId: "ws-b", path }],
-    ["dev-b", "read_file_content", { workspaceId: "ws-b", filePath: path, encoding: "base64" }],
+    ["dev-b", "read_file_content", { workspaceId: "ws-b", filePath: path, encoding: "base64", maxBytes: 10 * 1024 * 1024 }],
   ]);
 });
 
