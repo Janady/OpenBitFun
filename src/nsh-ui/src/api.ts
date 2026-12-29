@@ -554,7 +554,7 @@ export const testImageGenerationService = (service: ImageServiceConfig, route?: 
     error_kind?: string | null;
   }>("test_image_generation_service", { service }, route);
 
-async function withEntryConfig(readOrWrite: (route?: InvokeCommandOptions) => Promise<unknown>): Promise<unknown> {
+async function withEntryConfig<T>(readOrWrite: (route?: InvokeCommandOptions) => Promise<T>): Promise<T> {
   const connection = backendConnection();
   const entry = entryDeviceId();
   await settleFleetHandshake();
@@ -574,6 +574,15 @@ export function getEntryConfig(path: string): Promise<unknown> {
 
 export function setEntryConfig(path: string, value: unknown): Promise<unknown> {
   return withEntryConfig(route => setConfig(path, value, route));
+}
+
+export function deleteEntryTheme(id: string) {
+  return withEntryConfig(route => invokeCommand<{
+    configured: boolean; effectiveValue?: { id: string; deletedId: string };
+  }>("product_control_invoke", {
+    action: "configure", capabilityId: "setting.application.appearance",
+    optionId: "delete-custom-theme", value: id, source: "gui",
+  }, route));
 }
 
 export const getFileTree = (workspaceId: string, path: string, maxDepth: number, route?: InvokeCommandOptions) =>

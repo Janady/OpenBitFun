@@ -34,6 +34,10 @@ Ask Claw to create a skin with custom colors, control shapes, separate chat and 
   - Create and apply a custom theme or skin with Claw
   - 说明：描述想要的风格。除了颜色，还可指定切角、描边、发光、毛玻璃、网格、警戒条纹或动态效果。会话可使用上传图片或公开 HTTPS 图片和视频作为背景。
   - Why & how: Describe the style you want. Choose cut corners, outlines, glow, glass, grids, hazard stripes or motion. Use an uploaded image or a public HTTPS image or video as the chat background.
+- **智能体可直接控制 / Direct Agent control** · 删除自定义主题
+  - Delete a custom theme
+  - 说明：按 ID 删除一个自定义主题。删除正在使用的主题会切回相同明暗的内置主题，其他主题不受影响。
+  - Why & how: Delete one custom theme by ID. Removing the current theme selects the built-in light or dark theme that matches its scheme. Other selections stay unchanged.
 - **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 调整全局界面字号档位，或按 12–20 px 自定义像素大小并实时预览
   - Adjust global UI font-size presets or set a custom 12–20 px size with live preview
   - 说明：内置紧凑、小、默认、中等、大 5 个档位，并支持 12–20 px 精确自定义。这里控制的是界面与对话字号，代码字号可在「设备 → 编辑器」中独立调节。
@@ -74,6 +78,7 @@ Ask Claw to create a skin with custom colors, control shapes, separate chat and 
 | --- | --- | --- | --- |
 | 主题 / Theme | `system` / `openbitfun-light` / `openbitfun-monochrome` / `openbitfun-slate` / `openbitfun-dark` / `openbitfun-midnight` / `openbitfun-china-style` / `openbitfun-china-night` / `openbitfun-cyber` / `openbitfun-tokyo-night` | 使用 `system` 跟随系统，或指定内置主题 ID 或 `customThemes` 中已保存的主题 ID。 | Choose Follow System (`system`), a built-in ID, or a saved ID from `customThemes`. |
 | 创建并应用自定义主题 / Create and apply a custom theme | `object` | 一次 configure 保存并选用。value_object 含 name、scheme（light 或 dark）、background、accent，可加 sidebar 和 foreground，颜色用 #RRGGBB。同名更新请保留未修改的字段。可选 skin 支持独立控件形状、描边、发光、玻璃、字体、图标粗细、渐变、花纹、角标、警戒条纹和动效。可为左侧导航 skin.navigation 和右侧工具面板 skin.auxiliary 分别指定 background、foreground、accent、border、selection、selectedShape、纹理和媒体。工具面板移动后保留样式。背景媒体仅用用户指定的来源，上传图片仅在执行设备保留。示例 `{"name":"黄昏前线","scheme":"dark","background":"#121315","accent":"#F5EB17","sidebar":"#1B1C1E","skin":{"shape":"cut","outline":true,"glass":true,"pattern":"grid","corners":true,"stripes":true,"motion":"scan","navigation":{"background":"#1B1C1E","selection":"#F5EB17","selectedShape":"cut"},"auxiliary":{"background":"#20232A","glass":true,"stripes":true,"pattern":"grid"}}}`。 | One configure call saves and selects the skin. Send name, scheme (light or dark), background and accent in value_object. Optional sidebar and foreground use #RRGGBB too. Preserve unchanged fields when updating by name. Optional skin controls shapes, outlines, glow, glass, font, icon weight, gradient, pattern, corners, stripes and motion. Style skin.navigation and skin.auxiliary independently with background, foreground, accent, border, selection, selectedShape, textures and media. The tool panel keeps its skin when moved. Use only requested media sources. Uploaded wallpapers stay on the executing device. Example `{"name":"Signal Yellow","scheme":"dark","background":"#121315","accent":"#F5EB17","sidebar":"#1B1C1E","skin":{"shape":"cut","outline":true,"glass":true,"pattern":"grid","corners":true,"stripes":true,"motion":"scan","navigation":{"background":"#1B1C1E","selection":"#F5EB17","selectedShape":"cut"},"auxiliary":{"background":"#20232A","glass":true,"stripes":true,"pattern":"grid"}}}`. |
+| 删除自定义主题 / Delete a custom theme | `string` | 按 ID 删除一个自定义主题。删除正在使用的主题会切回相同明暗的内置主题，其他主题不受影响。仅在用户明确要求删除时，使用 get 返回的 customThemes 中的准确 ID 作为 value_string，目标不明确时先询问。 | Delete one custom theme by ID. Removing the current theme selects the built-in light or dark theme that matches its scheme. Other selections stay unchanged.Only on explicit request, pass the exact ID from customThemes as value_string. Clarify ambiguous requests first. |
 | 界面语言 / Interface language | `zh-CN` / `en-US` / `zh-TW` | 在简体中文（zh-CN）、English（en-US）与繁體中文（zh-TW）之间切换界面语言（图形入口位于「偏好设置 → 通用」）。 | Switch UI language among Simplified Chinese (`zh-CN`), English (`en-US`), and Traditional Chinese (`zh-TW`) (graphical selector lives in Preferences → General). |
 
 ## 可以直接对智能体说 / Try saying
@@ -90,6 +95,8 @@ Ask Claw to create a skin with custom colors, control shapes, separate chat and 
   - “Set the theme to follow system appearance”
 - “把界面语言切成英文”
   - “Change the interface language to English”
+- “帮我删除之前创建的深海主题”
+  - “Delete the custom Deep Ocean theme”
 
 ## 实用贴士 / Good to know
 

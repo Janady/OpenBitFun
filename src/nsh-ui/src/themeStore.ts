@@ -6,7 +6,7 @@
 // `Tree`) and custom scrollbars synced across launches and live switches.
 
 import { Storage, effect, setColorScheme, untracked } from "nsh";
-import { getEntryConfig, setEntryConfig } from "./api";
+import { deleteEntryTheme, getEntryConfig, setEntryConfig } from "./api";
 import { backendConnection, entryDeviceId } from "./bridge";
 import {
   APPEARANCE_ID_STORAGE_KEY,
@@ -104,12 +104,12 @@ export async function applyAppearanceEffect(selection: string, optionId?: string
   const revision = ++appearanceRevision;
   const custom = selection.startsWith("custom-");
   // A rolled-back creation can remove a theme while restoring a built-in or system.
-  if (custom || optionId === "custom-theme") {
+  if (custom || optionId === "custom-theme" || optionId === "delete-custom-theme") {
     const connection = backendConnection();
     const entry = entryDeviceId();
     // Restoring a built-in does not depend on the host serving the custom list.
     const themes = await readCustomThemes().catch(error => {
-      if (custom) throw error;
+      if (custom || optionId === "delete-custom-theme") throw error;
       return undefined;
     });
     if (revision !== appearanceRevision || backendConnection() !== connection || (entry && entry !== entryDeviceId())) {
@@ -163,6 +163,29 @@ export async function syncAppearanceFromHost(options: { initial?: boolean } = {}
     applyLocalAppearance("system");
   } else if (isAppearanceId(selection)) {
     selectAppearancePreset(selection);
+  }
+}
+
+/** Delete the confirmed record on its original entry. The host owns the replacement selection. */
+export async function deleteCustomTheme(theme: CustomTheme): Promise<void> {
+  const connection = backendConnection();
+  const entry = entryDeviceId();
+  const sameHost = () => connection === backendConnection() && entry === entryDeviceId();
+  await waitForAppearanceWrite();
+  if (!sameHost() || !theme.canDelete || !customThemes()?.includes(theme)) {
+    throw new Error("The saved theme changed before deletion.");
+  }
+  const result = await deleteEntryTheme(theme.id);
+  if (!sameHost() || !result?.configured || result.effectiveValue?.deletedId !== theme.id) {
+    throw new Error("The settings host did not confirm theme deletion.");
+  }
+  // A desktop presenter may already have applied the mutation. Headless
+  // entries only return a receipt, so refresh their catalog on this client.
+  if (customThemes()?.some(saved => saved.id === theme.id)) {
+    await syncAppearanceFromHost();
+  }
+  if (!sameHost() || !customThemes() || customThemes()?.some(saved => saved.id === theme.id)) {
+    throw new Error("Could not verify the updated theme list.");
   }
 }
 

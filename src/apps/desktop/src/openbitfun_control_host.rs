@@ -285,13 +285,35 @@ async fn emit_applied(
     }
 }
 
-fn option_requires_presentation_commit(option: &ProductCapabilityOption) -> bool {
+fn changes_theme_catalog(option: &ProductCapabilityOption) -> bool {
     matches!(
         option.handler,
-        ProductCapabilityOptionHandler::AppearanceSelection
-            | ProductCapabilityOptionHandler::CustomTheme
-            | ProductCapabilityOptionHandler::Language
+        ProductCapabilityOptionHandler::CustomTheme
+            | ProductCapabilityOptionHandler::DeleteCustomTheme
     )
+}
+
+fn option_requires_presentation_commit(option: &ProductCapabilityOption) -> bool {
+    changes_theme_catalog(option)
+        || matches!(
+            option.handler,
+            ProductCapabilityOptionHandler::AppearanceSelection
+                | ProductCapabilityOptionHandler::Language
+        )
+}
+
+fn presentation_effect<'a>(
+    option: &ProductCapabilityOption,
+    changed_path: &'a str,
+    effective_value: &'a Value,
+) -> (&'a str, &'a Value) {
+    // Even deleting an inactive theme must refresh the presenter's list. Keep
+    // the option ID and send the remaining selection, never the deleted ID.
+    if changes_theme_catalog(option) {
+        ("appearance.selection", &effective_value["id"])
+    } else {
+        (changed_path, effective_value)
+    }
 }
 
 fn config_path_invalidates_ai_client(path: &str) -> bool {
@@ -363,7 +385,7 @@ async fn rollback_config_option(
     option: &ProductCapabilityOption,
     previous_value: &Value,
 ) -> Result<(), String> {
-    if matches!(option.handler, ProductCapabilityOptionHandler::CustomTheme) {
+    if changes_theme_catalog(option) {
         let selection = restore_custom_theme(&state.config_service, previous_value).await?;
         let rollback = synchronize_required_effect(
             capability_id,
@@ -442,8 +464,7 @@ async fn configure_option_transaction(
         .ok_or_else(|| format!("Unknown option for {capability_id}: {option_id}"))?;
     option.validate_value(value)?;
     let state = app.state::<AppState>();
-    let creating_theme = matches!(option.handler, ProductCapabilityOptionHandler::CustomTheme);
-    let previous_value = if creating_theme {
+    let previous_value = if changes_theme_catalog(option) {
         state
             .config_service
             .get_config(Some("appearance"))
@@ -514,13 +535,8 @@ async fn configure_option_transaction(
     };
 
     let presentation_sync = if option_requires_presentation_commit(option) {
-        // Use the same selection effect as a preset switch. An older presenter
-        // rejecting an unfamiliar ID must trigger the full theme rollback.
-        let (effect_path, effect_value) = if creating_theme {
-            ("appearance.selection", &effective_value["id"])
-        } else {
-            (changed_path.as_str(), &effective_value)
-        };
+        let (effect_path, effect_value) =
+            presentation_effect(option, &changed_path, &effective_value);
         match synchronize_required_effect(
             capability_id,
             option_id,
@@ -1544,6 +1560,69 @@ mod tests {
                     "missing Desktop provider binding for {provider_id}:{option_id}"
                 );
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn deleting_a_theme_presents_the_remaining_selection_and_can_restore_the_catalog() {
+        use openbitfun_core::infrastructure::PathManager;
+        use openbitfun_core::service::config::{ConfigManagerSettings, ConfigService};
+
+        let dir = tempfile::tempdir().unwrap();
+        let service = ConfigService::with_settings(ConfigManagerSettings {
+            path_manager: Some(Arc::new(PathManager::with_user_root_for_tests(
+                dir.path().join("theme-control"),
+            ))),
+            auto_save: true,
+            backup_count: 0,
+        })
+        .await
+        .unwrap();
+        let capability = product_capability("setting.application.appearance").unwrap();
+        let option = |id: &str| {
+            capability
+                .options
+                .iter()
+                .find(|option| option.id == id)
+                .unwrap()
+        };
+        let delete = option("delete-custom-theme");
+        assert!(option_requires_presentation_commit(delete));
+        let mut ids = Vec::new();
+        for name in ["First", "Active"] {
+            let seed = json!({"name": name, "scheme": "dark", "background": "#102030", "accent": "#aabbcc"});
+            let created = configure_config_backed_option(&service, option("custom-theme"), &seed)
+                .await
+                .unwrap()
+                .unwrap();
+            ids.push(created.effective_value["id"].clone());
+        }
+        let snapshot: Value = service.get_config(Some("appearance")).await.unwrap();
+        for (id, selection) in [
+            (&ids[0], ids[1].clone()),
+            (&ids[1], json!("openbitfun-dark")),
+        ] {
+            let applied = configure_config_backed_option(&service, delete, id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(applied.changed_path, "appearance");
+            assert_eq!(&applied.effective_value["deletedId"], id);
+            assert_eq!(
+                presentation_effect(delete, &applied.changed_path, &applied.effective_value),
+                ("appearance.selection", &selection)
+            );
+            assert_eq!(
+                restore_custom_theme(&service, &snapshot).await.unwrap(),
+                ids[1]
+            );
+            assert_eq!(
+                service
+                    .get_config::<Value>(Some("appearance"))
+                    .await
+                    .unwrap(),
+                snapshot
+            );
         }
     }
 

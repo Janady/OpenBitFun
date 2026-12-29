@@ -511,6 +511,21 @@ pub struct ProductCapabilityOption {
 
 impl ProductCapabilityOption {
     pub fn validate_value(&self, value: &Value) -> Result<(), String> {
+        if matches!(
+            self.handler,
+            ProductCapabilityOptionHandler::DeleteCustomTheme
+        ) && !value
+            .as_str()
+            .and_then(|id| id.strip_prefix("custom-"))
+            .is_some_and(|digest| {
+                digest.len() == 24
+                    && digest
+                        .bytes()
+                        .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            })
+        {
+            return Err("Expected an existing custom theme ID".into());
+        }
         // Saved theme IDs are specific to the executing host. Its config
         // transaction checks membership, including for forwarded requests.
         if matches!(
@@ -576,6 +591,7 @@ pub enum ProductCapabilityOptionHandler {
     },
     AppearanceSelection,
     CustomTheme,
+    DeleteCustomTheme,
     Language,
     FlowChatPermissionModeControl,
     Provider {

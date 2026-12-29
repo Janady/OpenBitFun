@@ -1993,6 +1993,12 @@ pub fn owner_definitions() -> Vec<ProductControlOwnerDefinition> {
         ),
         option(
             "setting.application.appearance",
+            "delete-custom-theme",
+            string(),
+            ProductCapabilityOptionHandler::DeleteCustomTheme,
+        ),
+        option(
+            "setting.application.appearance",
             "language",
             string(),
             Language,
@@ -2484,6 +2490,36 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+
+    #[test]
+    fn deleting_a_theme_requires_a_custom_id_and_respects_the_host_list() {
+        let mut option = crate::product_control::ProductControlRegistry::global()
+            .option("setting.application.appearance", "delete-custom-theme")
+            .unwrap()
+            .clone();
+        assert!(matches!(
+            option.handler,
+            ProductCapabilityOptionHandler::DeleteCustomTheme
+        ));
+        let saved = json!("custom-047810055a84edc14b0442cf");
+        option.validate_value(&saved).unwrap();
+        for invalid in [
+            json!("openbitfun-light"),
+            json!("system"),
+            json!("custom-"),
+            json!("custom-047810055a84edc14b0442cG"),
+            json!(" custom-047810055a84edc14b0442cf"),
+            json!({"id":saved}),
+            Value::Null,
+        ] {
+            assert!(option.validate_value(&invalid).is_err(), "{invalid}");
+        }
+        option.value_schema.r#enum = Some(vec![saved.clone()]);
+        option.validate_value(&saved).unwrap();
+        assert!(option
+            .validate_value(&json!("custom-000000000000000000000000"))
+            .is_err());
+    }
 
     #[test]
     fn skin_fields_are_optional_and_closed_at_every_level() {

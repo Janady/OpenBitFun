@@ -945,7 +945,7 @@ pub struct NotificationConfig {
     pub enable_startup_tips: bool,
 }
 
-/// Shared appearance preferences. Generated themes store only their source colors.
+/// Shared appearance preferences. Generated themes store only their source parameters.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppearanceConfig {
@@ -997,6 +997,31 @@ impl AppearanceConfig {
             self.generated_themes.push(seed.clone());
         }
         self.selection = theme.id;
+        Ok(())
+    }
+
+    /// Delete only a validated theme whose current ID matches the request.
+    /// A refinement changes the ID, so a stale request cannot remove it.
+    pub fn delete_custom_theme(&mut self, id: &str) -> Result<(), String> {
+        let mut fallback = None;
+        self.generated_themes.retain(|seed| {
+            let Ok(theme) = crate::custom_theme::CustomTheme::generate(seed) else {
+                return true;
+            };
+            if theme.id != id {
+                return true;
+            }
+            fallback = Some(if theme.is_light {
+                "openbitfun-light"
+            } else {
+                "openbitfun-dark"
+            });
+            false
+        });
+        let fallback = fallback.ok_or("Unknown custom theme ID")?;
+        if self.selection == id {
+            self.selection = fallback.into();
+        }
         Ok(())
     }
 }

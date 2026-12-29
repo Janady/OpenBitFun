@@ -1688,6 +1688,35 @@ mod tests {
             };
             assert_eq!(data["effectiveValue"], selection);
         }
+        let delete = options
+            .iter()
+            .find(|option| option["id"] == "delete-custom-theme")
+            .unwrap();
+        assert_eq!(delete["valueSchema"]["enum"], json!([id]));
+        let remove = json!({
+            "action":"configure", "capability_id":"setting.application.appearance",
+            "option_id":"delete-custom-theme", "value_string":id,
+        });
+        assert!(tool.validate_input(&remove, Some(&context)).await.result);
+        assert!(!tool
+            .permission_intents(&remove, &context)
+            .unwrap()
+            .is_empty());
+        let removed = tool.call_impl(&remove, &context).await.unwrap();
+        let ToolResult::Result { data, .. } = &removed[0] else {
+            panic!("expected deleted theme")
+        };
+        assert_eq!(
+            data["effectiveValue"],
+            json!({"id":"openbitfun-light","deletedId":id})
+        );
+        assert!(tool.call_impl(&remove, &context).await.is_err());
+        let after = tool.call_impl(&inspect, &context).await.unwrap();
+        let ToolResult::Result { data, .. } = &after[0] else {
+            panic!("expected updated catalog")
+        };
+        assert_eq!(data["customThemes"], json!([]));
+        assert_eq!(data["currentOptionValues"]["theme"], "openbitfun-light");
         input["value_object"]["css"] = json!("url(file:///tmp/test)");
         assert!(!tool.validate_input(&input, Some(&context)).await.result);
         input["value_object"] = json!({"name":"Incomplete"});

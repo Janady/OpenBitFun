@@ -921,6 +921,7 @@ export const APPEARANCE_PRESETS: ReadonlyArray<AppearancePreset> = [
 export interface CustomTheme {
   id: `custom-${string}`;
   label: string;
+  canDelete?: boolean;
   isLight: boolean;
   palette: Partial<Palette>;
   skin?: Skin;

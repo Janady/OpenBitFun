@@ -13,6 +13,8 @@ pub struct CustomTheme {
     pub id: String,
     pub label: String,
     pub is_light: bool,
+    /// Older hosts omit this capability. It is never part of the saved seed.
+    pub can_delete: bool,
     pub palette: BTreeMap<&'static str, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skin: Option<Skin>,
@@ -491,6 +493,7 @@ impl CustomTheme {
             id,
             label: label.to_owned(),
             is_light,
+            can_delete: true,
             palette,
             skin,
         })
@@ -653,6 +656,7 @@ mod tests {
         let wire = serde_json::to_value(&theme).unwrap();
         assert!(wire.get("skin").is_none());
         assert_eq!(wire["isLight"], false);
+        assert_eq!(wire["canDelete"], true);
         assert_eq!(wire["palette"]["canvas"], "#0b1e32");
         assert_eq!(wire["palette"]["chromeBg"], "#102a43");
         assert_eq!(wire["palette"]["text"], "#e6f4ff");
@@ -921,6 +925,58 @@ mod tests {
             restored.selection
         );
         assert_eq!(restored.content_width, Some(880));
+    }
+
+    #[test]
+    fn deleting_the_active_theme_preserves_unreadable_records_and_its_scheme() {
+        for (scheme, background) in [("dark", "#162313"), ("light", "#fcffee")] {
+            let mut preferences = crate::AppearanceConfig::default();
+            let seed = json!({
+                "name":"Forest", "scheme":scheme, "background":background, "accent":"#cfe899"
+            });
+            preferences.save_custom_theme(&seed).unwrap();
+            let id = preferences.selection.clone();
+            let future = json!({"id":id, "name":"Forest", "scheme":"future"});
+            preferences
+                .generated_themes
+                .extend([future.clone(), Value::Null]);
+            preferences.delete_custom_theme(&id).unwrap();
+            assert_eq!(preferences.selection, format!("openbitfun-{scheme}"));
+            assert_eq!(preferences.generated_themes, [future, Value::Null]);
+            assert!(preferences.delete_custom_theme(&id).is_err());
+        }
+    }
+
+    #[test]
+    fn deleting_an_inactive_theme_requires_its_exact_current_id() {
+        let mut preferences = crate::AppearanceConfig::default();
+        let mut seed = json!({
+            "name":"Forest", "scheme":"dark", "background":"#162313", "accent":"#cfe899"
+        });
+        preferences.save_custom_theme(&seed).unwrap();
+        let stale = preferences.selection.clone();
+        seed["skin"] = json!({"shape":"cut"});
+        preferences.save_custom_theme(&seed).unwrap();
+        let current = preferences.selection.clone();
+        seed["name"] = json!("Grove");
+        preferences.save_custom_theme(&seed).unwrap();
+        let active = preferences.selection.clone();
+        let before = json!(preferences);
+        for invalid in [
+            stale.as_str(),
+            "system",
+            "openbitfun-dark",
+            "openbitfun-light",
+            "Forest",
+            "custom-000000000000000000000000",
+            &format!(" {current}"),
+        ] {
+            assert!(preferences.delete_custom_theme(invalid).is_err());
+            assert_eq!(json!(preferences), before);
+        }
+        preferences.delete_custom_theme(&current).unwrap();
+        assert_eq!(preferences.selection, active);
+        assert_eq!(preferences.generated_themes, [seed]);
     }
 
     #[test]

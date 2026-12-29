@@ -455,6 +455,8 @@ fn claw_routes_theme_creation_and_selection_through_product_control() {
         "`search`/`get`",
         "`setting.application.appearance`",
         "`custom-theme`",
+        "`delete-custom-theme`",
+        "explicitly requests deletion",
         "`configure`",
         "`value_object`",
         "`theme` with its `value_string` ID",

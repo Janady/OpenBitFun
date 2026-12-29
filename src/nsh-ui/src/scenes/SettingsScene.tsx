@@ -540,6 +540,7 @@ import {
   uiFontWeight,
   type AppearanceId,
   type AppearancePreset,
+  type CustomTheme,
 } from "../theme";
 import { allowSkinMedia, externalSkinHost, skinMediaAllowed } from "../ui/SessionSkin";
 import { SkinBackdrop } from "../ui/SkinBackdrop";
@@ -550,7 +551,7 @@ import { AppearancePreviewCard, PageHeader } from "../../../../design-system/pac
 import { Empty } from "../../../../design-system/packages/nsh-ui/src/feedback";
 import { FieldChoiceRow } from "../../../../design-system/packages/nsh-ui/src/formLayout";
 import { NavigationHeading, NavigationItem } from "../../../../design-system/packages/nsh-ui/src/navigation";
-import { applyAppearance, chooseAppearancePreset, currentAppearanceSelection, setFollowSystemAppearance } from "../themeStore";
+import { applyAppearance, chooseAppearancePreset, currentAppearanceSelection, deleteCustomTheme, setFollowSystemAppearance } from "../themeStore";
 import { SIDEBAR_NAV_ENTRIES, sidebarNavEntryById } from "../sidebarNavigation";
 import {
   clearSidebarPinsWriteIssue,
@@ -6569,6 +6570,77 @@ function AppearanceSwatchGallery() {
   );
 }
 
+/** Manage saved themes without selecting them first, even while following the system. */
+function CustomThemeList() {
+  const themes = computed(() => customThemes()?.filter(theme => theme.canDelete === true) ?? []);
+  const pending = signal<CustomTheme | null>(null);
+  const busy = signal(false);
+  const error = signal("");
+  // A refreshed catalog or entry switch invalidates the original confirmation.
+  const target = computed(() => themes().find(theme => theme === pending()));
+  const active = (theme: CustomTheme) => currentAppearanceSelection() === theme.id;
+  const close = () => { if (!busy()) pending.set(null); };
+  const remove = async () => {
+    const theme = target();
+    if (!theme || busy()) return;
+    busy.set(true);
+    error.set("");
+    try {
+      await deleteCustomTheme(theme);
+      pending.set(null);
+      pushToast(tr("settings.appearance.deleted", { name: theme.label }), "success");
+    } catch (cause) {
+      const message = tr("settings.appearance.deleteFailed", { name: theme.label });
+      if (target()) error.set([message, localizeHostError(errorMessageOf(cause))].join(" ").trim());
+      else pushToast(message, "error");
+    } finally {
+      busy.set(false);
+    }
+  };
+  return <>
+    <If when={themes().length > 0}>
+      <SettingsSection flush title={tr("settings.appearance.customThemes")}>
+        <Each of={themes()} key={theme => theme.id}>
+          {(theme, index) => {
+            const action = () => tr("settings.appearance.deleteTheme", { name: theme().label });
+            return <ConfigRow label={theme().label} wrap={false} topDivider={index() > 0} divider={false}
+              labelLeading={<View style={{ width: space.lg, height: space.lg, borderRadius: radii.pill,
+                borderWidth: space.hair, borderColor: theme().palette.accent ?? palette().borderStrong,
+                backgroundColor: theme().palette.canvas ?? palette().canvas }} />}>
+              <If when={active(theme())}><Badge size="xs" label={tr("common.current")} /></If>
+              <IconButton icon="trash" size="sm" tone="danger" tooltip={action()} accessibilityLabel={action()}
+                testID={`appearance-delete-${theme().id}`} disabled={busy()} onPress={() => {
+                  error.set("");
+                  pending.set(theme());
+                }} />
+            </ConfigRow>;
+          }}
+        </Each>
+      </SettingsSection>
+    </If>
+    <ModalDialog open={Boolean(target())} title={tr("settings.appearance.deleteTitle")} size="sm"
+      onClose={close} closeOnBackdropPress={false} hideCloseButton={busy()}
+      footer={<>
+        <Button label={tr("common.cancel")} variant="secondary" testID="appearance-delete-cancel"
+          disabled={busy()} onPress={close} />
+        <Button label={tr("common.delete")} variant="danger" testID="appearance-delete-confirm"
+          disabled={busy() || !target()} loading={busy()} onPress={() => void remove()} />
+      </>}>
+      <If when={target()}>
+        {theme => <View style={{ gap: space.sm }}>
+          <Text style={textStyle("body")}>{tr("settings.appearance.deleteHint", { name: theme().label })}</Text>
+          <If when={active(theme())}>
+            <Text style={textStyle("body")}>{tr("settings.appearance.deleteActive", {
+              preset: tr(theme().isLight ? "settings.appearance.presetLight" : "settings.appearance.presetDark"),
+            })}</Text>
+          </If>
+          <If when={error()}>{message => <InlineBanner tone="danger" message={message()} />}</If>
+        </View>}
+      </If>
+    </ModalDialog>
+  </>;
+}
+
 function AppearanceSection() {
   const followSystem = () => appearanceMode() === "system" && appearanceId() === null;
   return (
@@ -6661,6 +6733,7 @@ function AppearanceSection() {
           </ConfigRow>}
         </If>}
       </Each>
+      <CustomThemeList />
       <FontPreferencesSection />
       <If when={!settingsCompact()}>
         <SidebarNavigationSection />

@@ -672,6 +672,7 @@ function validateSource(source) {
         'mergeConfig',
         'appearanceSelection',
         'customTheme',
+        'deleteCustomTheme',
         'language',
         'flowChatPermissionModeControl',
         'provider',

@@ -8634,7 +8634,10 @@
         "对话宽度",
         "会话面板",
         "语言",
-        "字体"
+        "字体",
+        "删除自定义主题",
+        "删除主题",
+        "删除皮肤"
       ],
       "keywordsEn": [
         "appearance",
@@ -8660,7 +8663,10 @@
         "session panel",
         "side by side",
         "language",
-        "font"
+        "font",
+        "delete custom theme",
+        "remove theme",
+        "delete skin"
       ],
       "highlightsZh": [
         "跟随系统 + 9 套精选内置主题（浅色、黑白撞色、石板灰、暗色、午夜、墨韵、墨夜、赛博、东京夜）",
@@ -8724,6 +8730,25 @@
           },
           "evidence": [
             "source:src/crates/contracts/product-domains/src/product_control_owner_registry.rs#\"custom-theme\""
+          ]
+        },
+        {
+          "id": "delete-custom-theme",
+          "titleZh": "删除自定义主题",
+          "titleEn": "Delete a custom theme",
+          "descriptionZh": "按 ID 删除一个自定义主题。删除正在使用的主题会切回相同明暗的内置主题，其他主题不受影响。",
+          "descriptionEn": "Delete one custom theme by ID. Removing the current theme selects the built-in light or dark theme that matches its scheme. Other selections stay unchanged.",
+          "control": {
+            "kind": "direct",
+            "operations": [],
+            "options": [
+              {
+                "id": "delete-custom-theme"
+              }
+            ]
+          },
+          "evidence": [
+            "source:src/crates/contracts/product-domains/src/product_control_owner_registry.rs#\"delete-custom-theme\""
           ]
         },
         {
@@ -8821,7 +8846,8 @@
         "生成并应用一个深海主题，背景用深蓝，重点用薄荷绿，文字要清晰",
         "帮我切换成东京夜主题",
         "把外观主题改成跟随系统",
-        "把界面语言切成英文"
+        "把界面语言切成英文",
+        "帮我删除之前创建的深海主题"
       ],
       "agentExamplesEn": [
         "Use a graphite sidebar with a yellow cut-corner selection and a frosted tool panel with hazard stripes",
@@ -8829,7 +8855,8 @@
         "Create and apply a deep ocean theme with a navy background, mint accents, and easy-to-read text",
         "Switch to the Tokyo Night theme",
         "Set the theme to follow system appearance",
-        "Change the interface language to English"
+        "Change the interface language to English",
+        "Delete the custom Deep Ocean theme"
       ],
       "tipsZh": [
         "如果在外观页没找到「界面语言」下拉框：它位于「偏好设置 → 通用」最上方，也可以直接让智能体替你切换。",
@@ -8865,6 +8892,13 @@
           "titleEn": "Create and apply a custom theme",
           "descriptionZh": "一次 configure 保存并选用。value_object 含 name、scheme（light 或 dark）、background、accent，可加 sidebar 和 foreground，颜色用 #RRGGBB。同名更新请保留未修改的字段。可选 skin 支持独立控件形状、描边、发光、玻璃、字体、图标粗细、渐变、花纹、角标、警戒条纹和动效。可为左侧导航 skin.navigation 和右侧工具面板 skin.auxiliary 分别指定 background、foreground、accent、border、selection、selectedShape、纹理和媒体。工具面板移动后保留样式。背景媒体仅用用户指定的来源，上传图片仅在执行设备保留。示例 `{\"name\":\"黄昏前线\",\"scheme\":\"dark\",\"background\":\"#121315\",\"accent\":\"#F5EB17\",\"sidebar\":\"#1B1C1E\",\"skin\":{\"shape\":\"cut\",\"outline\":true,\"glass\":true,\"pattern\":\"grid\",\"corners\":true,\"stripes\":true,\"motion\":\"scan\",\"navigation\":{\"background\":\"#1B1C1E\",\"selection\":\"#F5EB17\",\"selectedShape\":\"cut\"},\"auxiliary\":{\"background\":\"#20232A\",\"glass\":true,\"stripes\":true,\"pattern\":\"grid\"}}}`。",
           "descriptionEn": "One configure call saves and selects the skin. Send name, scheme (light or dark), background and accent in value_object. Optional sidebar and foreground use #RRGGBB too. Preserve unchanged fields when updating by name. Optional skin controls shapes, outlines, glow, glass, font, icon weight, gradient, pattern, corners, stripes and motion. Style skin.navigation and skin.auxiliary independently with background, foreground, accent, border, selection, selectedShape, textures and media. The tool panel keeps its skin when moved. Use only requested media sources. Uploaded wallpapers stay on the executing device. Example `{\"name\":\"Signal Yellow\",\"scheme\":\"dark\",\"background\":\"#121315\",\"accent\":\"#F5EB17\",\"sidebar\":\"#1B1C1E\",\"skin\":{\"shape\":\"cut\",\"outline\":true,\"glass\":true,\"pattern\":\"grid\",\"corners\":true,\"stripes\":true,\"motion\":\"scan\",\"navigation\":{\"background\":\"#1B1C1E\",\"selection\":\"#F5EB17\",\"selectedShape\":\"cut\"},\"auxiliary\":{\"background\":\"#20232A\",\"glass\":true,\"stripes\":true,\"pattern\":\"grid\"}}}`."
+        },
+        {
+          "id": "delete-custom-theme",
+          "titleZh": "删除自定义主题",
+          "titleEn": "Delete a custom theme",
+          "descriptionZh": "按 ID 删除一个自定义主题。删除正在使用的主题会切回相同明暗的内置主题，其他主题不受影响。仅在用户明确要求删除时，使用 get 返回的 customThemes 中的准确 ID 作为 value_string，目标不明确时先询问。",
+          "descriptionEn": "Delete one custom theme by ID. Removing the current theme selects the built-in light or dark theme that matches its scheme. Other selections stay unchanged. Only on explicit request, pass the exact ID from customThemes as value_string. Clarify ambiguous requests first."
         },
         {
           "id": "language",

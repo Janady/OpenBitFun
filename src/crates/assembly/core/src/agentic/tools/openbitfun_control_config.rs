@@ -407,9 +407,9 @@ pub fn config_handler_path(option: &ProductCapabilityOption) -> Option<&str> {
         ProductCapabilityOptionHandler::Config { path }
         | ProductCapabilityOptionHandler::MergeConfig { path, .. } => Some(path),
         ProductCapabilityOptionHandler::AppearanceSelection => Some("appearance.selection"),
-        // Creation is a compound intent. It has no raw config leaf that a
-        // compatibility write can use to create and select a theme.
-        ProductCapabilityOptionHandler::CustomTheme => None,
+        // Compound theme intents have no writable compatibility leaf.
+        ProductCapabilityOptionHandler::CustomTheme
+        | ProductCapabilityOptionHandler::DeleteCustomTheme => None,
         ProductCapabilityOptionHandler::Language => Some("app.language"),
         ProductCapabilityOptionHandler::FlowChatPermissionModeControl => {
             Some("app.flow_chat.show_permission_mode_control")
@@ -630,19 +630,24 @@ pub async fn inspect_config_contract(
         let themes: Vec<_> = appearance.custom_themes()
             .map(|theme| json!({"id": theme.id, "name": theme.label, "scheme": if theme.is_light { "light" } else { "dark" }}))
             .collect();
-        if let Some(ids) = result["capability"]["options"]
-            .as_array_mut()
-            .and_then(|options| options.iter_mut().find(|option| option["id"] == "theme"))
-            .and_then(|option| option["valueSchema"]["enum"].as_array_mut())
-        {
-            ids.extend(themes.iter().map(|theme| theme["id"].clone()));
+        if let Some(options) = result["capability"]["options"].as_array_mut() {
+            for option in options {
+                let ids = || themes.iter().map(|theme| theme["id"].clone());
+                if option["id"] == "theme" {
+                    if let Some(values) = option["valueSchema"]["enum"].as_array_mut() {
+                        values.extend(ids());
+                    }
+                } else if option["id"] == "delete-custom-theme" {
+                    option["valueSchema"]["enum"] = Value::Array(ids().collect());
+                }
+            }
         }
         result["customThemes"] = Value::Array(themes);
     }
     Ok(result)
 }
 
-/// Restore only the two fields touched by theme creation when an attached
+/// Restore only the two fields touched by a theme change when an attached
 /// surface rejects its commit. Keep unrelated appearance edits intact.
 pub async fn restore_custom_theme(
     service: &ConfigService,
@@ -696,6 +701,8 @@ pub async fn read_config_backed_option(
             .get_config(Some("appearance.selection"))
             .await
             .map_err(|error| error.to_string())?,
+        // Deletion is an intent. Only the executing host's saved IDs are eligible.
+        ProductCapabilityOptionHandler::DeleteCustomTheme => Value::Null,
         ProductCapabilityOptionHandler::CustomTheme => {
             let appearance: AppearanceConfig = config_service
                 .get_config(Some("appearance"))
@@ -754,6 +761,22 @@ pub async fn configure_config_backed_option(
                 .await
                 .map_err(|error| error.to_string())?;
             path.clone()
+        }
+        ProductCapabilityOptionHandler::DeleteCustomTheme => {
+            let id = value.as_str().ok_or("Expected a custom theme ID")?;
+            let selection = config_service
+                .update_config("appearance", |appearance: &mut AppearanceConfig| {
+                    appearance
+                        .delete_custom_theme(id)
+                        .map_err(OpenBitFunError::validation)?;
+                    Ok(appearance.selection.clone())
+                })
+                .await
+                .map_err(|error| error.to_string())?;
+            return Ok(Some(AppliedProductConfigOption {
+                changed_path: "appearance".to_string(),
+                effective_value: json!({ "deletedId": id, "id": selection }),
+            }));
         }
         ProductCapabilityOptionHandler::CustomTheme => {
             for src in SKIN_MEDIA_PATHS
@@ -1419,6 +1442,20 @@ mod tests {
                 let candidates =
                     if matches!(option.handler, ProductCapabilityOptionHandler::CustomTheme) {
                         vec![theme_input()]
+                    } else if matches!(
+                        option.handler,
+                        ProductCapabilityOptionHandler::DeleteCustomTheme
+                    ) {
+                        let seed = theme_input();
+                        service
+                            .update_config("appearance", |appearance: &mut AppearanceConfig| {
+                                appearance
+                                    .save_custom_theme(&seed)
+                                    .map_err(OpenBitFunError::validation)
+                            })
+                            .await
+                            .unwrap();
+                        vec![json!(CustomTheme::generate(&seed).unwrap().id)]
                     } else {
                         writable_samples(&option.value_schema, Some(&current))
                     };
@@ -1434,6 +1471,21 @@ mod tests {
                                     CustomTheme::generate(&candidate).unwrap().id
                                 );
                                 result.effective_value.as_object_mut().unwrap().remove("id");
+                            }
+                            if matches!(
+                                option.handler,
+                                ProductCapabilityOptionHandler::DeleteCustomTheme
+                            ) {
+                                assert_eq!(result.effective_value["id"], "openbitfun-dark");
+                                assert_eq!(
+                                    service
+                                        .get_config::<Value>(Some("appearance.custom_themes"))
+                                        .await
+                                        .unwrap(),
+                                    json!([])
+                                );
+                                result.effective_value =
+                                    result.effective_value["deletedId"].clone();
                             }
                             if result.effective_value != candidate {
                                 failures.push(format!(
@@ -1516,7 +1568,8 @@ mod tests {
                         candidate.clone(),
                     ),
                     ProductCapabilityOptionHandler::Provider { .. }
-                    | ProductCapabilityOptionHandler::CustomTheme => unreachable!(),
+                    | ProductCapabilityOptionHandler::CustomTheme
+                    | ProductCapabilityOptionHandler::DeleteCustomTheme => unreachable!(),
                 };
                 let applied = apply_legacy_config_mutation(&gui_service, &path, legacy_value)
                     .await
@@ -1572,6 +1625,14 @@ mod tests {
                 }
                 ProductCapabilityOptionHandler::AppearanceSelection => {
                     assert_config_binding(&root, "appearance.selection", &option.value_schema);
+                }
+                ProductCapabilityOptionHandler::DeleteCustomTheme => {
+                    let mut appearance = AppearanceConfig::default();
+                    appearance.save_custom_theme(&theme_input()).unwrap();
+                    let id = appearance.selection.clone();
+                    option.validate_value(&json!(id)).unwrap();
+                    appearance.delete_custom_theme(&id).unwrap();
+                    assert!(appearance.generated_themes.is_empty());
                 }
                 ProductCapabilityOptionHandler::CustomTheme => {
                     let mut appearance = AppearanceConfig::default();

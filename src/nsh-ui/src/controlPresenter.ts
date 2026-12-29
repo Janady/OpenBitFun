@@ -329,7 +329,9 @@ interface AppliedSetting {
 async function refreshAppliedSetting(change: AppliedSetting, origin: string): Promise<void> {
   // Appearance follows the entry host even when the settings page is scoped to a peer.
   if (change.capabilityId === "setting.application.appearance" && (!origin || origin === entryDeviceId())) {
-    if (change.optionId === "theme" || change.optionId === "custom-theme") await syncAppearanceFromHost();
+    if (change.optionId === "theme" || change.optionId === "custom-theme" || change.optionId === "delete-custom-theme") {
+      await syncAppearanceFromHost();
+    }
     if (change.optionId === "language") await loadAppLocale({ forceHost: true });
   }
   const sendPolicyUpdate = change.capabilityId === "setting.application.input" && change.optionId === "send-during-turn"
