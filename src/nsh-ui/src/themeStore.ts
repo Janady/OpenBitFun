@@ -8,6 +8,7 @@
 import { Storage, effect, setColorScheme, untracked } from "nsh";
 import { deleteEntryTheme, getEntryConfig, setEntryConfig, setEntryThemeMedia } from "./api";
 import { backendConnection, entryDeviceId } from "./bridge";
+import { controllerPort } from "./controller/controllerPort";
 import {
   APPEARANCE_ID_STORAGE_KEY,
   APPEARANCE_STORAGE_KEY,
@@ -39,6 +40,12 @@ let latestHostRead = 0;
 let cachedCustomSelection = false;
 let pendingSelection: { revision: number; write: Promise<unknown> } | undefined;
 
+// The gateway browser keeps its built-in palette on this browser only.
+// The desktop, native phone and a device's own LAN web page use the entry.
+function browserLocalAppearance(): boolean {
+  return controllerPort()?.kind === "web";
+}
+
 /** The host selection for what this surface shows now. */
 export function currentAppearanceSelection(): string {
   const id = appearanceId();
@@ -51,6 +58,7 @@ export function currentAppearanceSelection(): string {
 
 function storeOnHost(selection: string): void {
   const revision = ++appearanceRevision;
+  if (browserLocalAppearance()) return;
   const write = setEntryConfig(HOST_SELECTION_PATH, selection);
   pendingSelection = { revision, write };
   void write.catch(() => {
@@ -103,6 +111,7 @@ async function readCustomThemes(): Promise<CustomTheme[]> {
 
 /** Acknowledge an Agent's persisted change only after the selected palette is available. */
 export async function applyAppearanceEffect(selection: string, optionId?: string): Promise<void> {
+  if (browserLocalAppearance()) return;
   const revision = ++appearanceRevision;
   const custom = selection.startsWith("custom-");
   // A rolled-back creation can remove a theme while restoring a built-in or system.
@@ -135,6 +144,7 @@ export async function applyAppearanceEffect(selection: string, optionId?: string
  * remembers a choice: the choice is written to the host instead.
  */
 export async function syncAppearanceFromHost(options: { initial?: boolean } = {}): Promise<void> {
+  if (browserLocalAppearance()) return;
   const read = ++latestHostRead;
   const revision = appearanceRevision;
   const connection = backendConnection();
@@ -175,7 +185,7 @@ export async function deleteCustomTheme(theme: CustomTheme): Promise<void> {
   const entry = entryDeviceId();
   const sameHost = () => connection === backendConnection() && entry === entryDeviceId();
   await waitForAppearanceWrite();
-  if (!sameHost() || !theme.canDelete || !customThemes()?.includes(theme)) {
+  if (browserLocalAppearance() || !sameHost() || !theme.canDelete || !customThemes()?.includes(theme)) {
     throw new Error("The saved theme changed before deletion.");
   }
   const result = await deleteEntryTheme(theme.id);
@@ -199,7 +209,7 @@ export async function setCustomThemeMedia(
   const entry = entryDeviceId();
   const sameHost = () => connection === backendConnection() && entry === entryDeviceId();
   await waitForAppearanceWrite();
-  if (!sameHost() || !theme.canSetMedia || !customThemes()?.includes(theme)) {
+  if (browserLocalAppearance() || !sameHost() || !theme.canSetMedia || !customThemes()?.includes(theme)) {
     throw new Error("The saved theme changed before the media edit.");
   }
   const result = await setEntryThemeMedia(theme.id, region, file, sameHost, progress);
@@ -234,6 +244,7 @@ export async function loadAppearance(): Promise<void> {
   // The first entry is hydrated by the app, and reconnects to it keep the same catalog.
   let previousEntry: string | null = null;
   effect(() => {
+    if (browserLocalAppearance()) return;
     const entry = entryDeviceId();
     if (!entry || previousEntry === entry) return;
     const first = previousEntry === null;
@@ -260,6 +271,9 @@ export async function loadAppearance(): Promise<void> {
     // The scheme is a first-frame approximation of a custom theme. Never migrate
     // that approximation back to the host as a user's explicit preset choice.
     cachedCustomSelection = storedPresetId?.startsWith("custom-") === true;
+    // A cached custom scheme came from a device. Use the browser default
+    // until the user chooses a built-in here, without touching the device.
+    if (cachedCustomSelection && browserLocalAppearance()) return;
     if (isAppearanceId(storedPresetId)) {
       const preset = getAppearancePreset(storedPresetId);
       const scheme: "light" | "dark" = preset.isLight ? "light" : "dark";
