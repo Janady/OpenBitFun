@@ -158,3 +158,22 @@ test("a closing search retains its results until disposal and cannot clear a new
   expect(searchQuery()).toBe("");
   expect(searchItems()).toHaveLength(0);
 });
+
+test("unmatched multi-token queries show empty results and capability details strip inline markdown backticks", async () => {
+  const backend = createBackend();
+  const app = await open("../App.tsx", { width: 1200, height: 800, host: { handlers: backend.handlers } });
+  await app.press("global-search-trigger");
+  // Load catalog and verify inline code backticks are stripped from capability summaries.
+  await app.type("global-search-input", ">OpenBitFun CLI");
+  await app.waitFor("id:global-search-item-capability:feature.cli-tui");
+  expect(app.texts().some(t => t.includes("`openbitfun`") || t.includes("`doctor`"))).toBe(false);
+
+  // Unmatched multi-token queries containing incidental short tokens like "no" must return empty.
+  for (const unmatched of ["zzz_no_match_99999", ">zzz_no_match_99999"]) {
+    await app.clear("global-search-input");
+    await app.type("global-search-input", unmatched);
+    await app.wait(260);
+    expect(app.shows("id:global-search-item-capability:feature.cli-tui")).toBe(false);
+    expect(app.texts().some(t => t.includes("No matching results") || t.includes("0 results"))).toBe(true);
+  }
+});

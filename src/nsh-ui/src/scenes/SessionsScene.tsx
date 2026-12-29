@@ -1694,7 +1694,7 @@ function TranscriptSearchBar(props: { search: PaneTranscriptSearch; model: Sessi
   // A search can stay visible in a background pane. Keep its query there,
   // but release its keyboard focus and Escape handler on pane switches.
   effect(() => {
-    if (focusedSessionPaneId() === model.id) return registerEscapeDismiss(search.closeSearch);
+    if (focusedSessionPaneId() === model.id) return registerEscapeDismiss(search.closeSearch, { occludesNativeSurface: false });
     if (focused()) search.inputRef()?.blur();
   });
   effect(() => {
@@ -1997,6 +1997,7 @@ function SessionBreadcrumb(props: {
   device: () => AttentionDevice | null;
   deviceId: () => string;
   workspaceName: () => string;
+  hasLeadingTitle?: () => boolean;
   deviceTestID?: string;
   workspaceAccessibilityLabel?: string;
   compact?: () => boolean;
@@ -2045,7 +2046,7 @@ function SessionBreadcrumb(props: {
             <If when={visibleDevice()}>
               <Icon name="chevron-right" size={isCompact() ? 10 : 12} color={palette().textMuted} />
             </If>
-            <If when={!visibleDevice() && !isCompact()}>
+            <If when={!visibleDevice() && !isCompact() && Boolean(props.hasLeadingTitle ? props.hasLeadingTitle() : true)}>
               <Text style={textStyle("caption", { color: palette().textMuted })}>/</Text>
             </If>
             <View
@@ -15569,6 +15570,7 @@ function SessionPaneHeader(props: {
                   device={model.deviceLabel}
                   deviceId={model.deviceId}
                   workspaceName={model.workspaceLabel}
+                  hasLeadingTitle={() => !desktopWelcome() && Boolean(model.title().trim())}
                   deviceTestID={model.ids.breadcrumbDeviceTestID}
                   workspaceAccessibilityLabel={model.ids.breadcrumbWorkspaceLabel}
                   compact={compactMeta}

@@ -41,6 +41,7 @@ import { STATIC_MARKDOWN_OPTIONS, createMarkdownCodeActions, createMarkdownStyle
 import { readChatCatalogForDevice } from "../modelStore";
 import { modelPickerCatalog } from "../ui/modelPickerCatalog";
 import { backendConnection, entryDeviceId, fleetActive, invokeCommand, windowShellId } from "../bridge";
+import { controllerPort } from "../controller/controllerPort";
 import { fleetDeviceById, fleetDevices, refreshFleetNavigator } from "../fleetStore";
 import { confirmBtwClose, setConfirmBtwClose } from "../btwStore";
 import { isCommandUnavailable } from "../hostCommands";
@@ -4531,7 +4532,7 @@ function ActivityCalendar(props: { activity: UsageActivityView }) {
           {day() ? tr("settings.usage.dayTokens", { date: day()!.key, tokens: formatCount(day()!.tokens) }) : span()}
         </Text>
         <UiTheme.Provider value={componentAppearance()}>
-          <CalendarHeatmapLegend compact colors={usageCalendarColors(true)} start={tr("common.less")} end={tr("common.more")} />
+          <CalendarHeatmapLegend compact colors={usageCalendarColors(true)} start={tr("settings.usage.activityLess")} end={tr("settings.usage.activityMore")} />
         </UiTheme.Provider>
       </View>
       <If when={!usageTotals()}>
@@ -8293,7 +8294,9 @@ function snapshotStorageAvailable(): boolean {
     && (!fleetActive() || !deviceContext() || deviceContext() === entryDeviceId())) {
     return true;
   }
-  if (!fleetActive()) return false;
+  if (!fleetActive()) {
+    return controllerPort() === null && windowShellId() === "browser";
+  }
   const target = deviceContext() || entryDeviceId() || "";
   if (!target) return false;
   return fleetDeviceById(target)?.hostCapabilities?.includes("snapshot_storage_v1") === true;

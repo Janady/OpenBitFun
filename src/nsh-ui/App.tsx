@@ -79,6 +79,7 @@ import { installControlPresenter, presentControlTarget, resolveControlDestinatio
 import { capabilitySearchItems, ensureCapabilityCatalogLoaded } from "./src/capabilitySearch";
 import { installServedBackend } from "./src/servedBackend";
 import { controllerPort } from "./src/controller/controllerPort";
+import { isDesktopLocalShell } from "./src/shared/deviceScope";
 import { SessionActionDialogs } from "./src/ui/sessionActions";
 import { WorkspaceActionDialogs, workspaceGlyphIcon } from "./src/ui/workspaceActions";
 import {
@@ -312,6 +313,7 @@ import {
   SelectDropdown,
   ModalDialog,
   ToastHost,
+  overlayToastBottomOffset,
   pushToast,
   registerEscapeDismiss,
   type DropdownMenuItem,
@@ -1079,7 +1081,17 @@ function AccountRow() {
   return (
     <View
       ref={el => accountMenuAnchor.set(el)}
-      style={{ flexDirection: "row", alignItems: "center", gap: space.xs, paddingLeft: navPanelLeftPadding(), paddingRight: space.sm, paddingBottom: space.sm }}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: space.xs,
+        paddingLeft: navPanelLeftPadding(),
+        paddingRight: space.sm,
+        paddingTop: space.xs,
+        paddingBottom: space.sm,
+        borderTopWidth: layout.chromeBorderWidth,
+        borderColor: palette().chromeBorder,
+      }}
     >
       <UiTheme.Provider value={componentChromeAppearance()}>
         <NavigationItem label="account-row" expanded={accountMenuOpen()}
@@ -1982,7 +1994,7 @@ async function handleSceneFileDrop(uris: string[]): Promise<void> {
   if (paths.length === 0) return;
   const ws = activeWorkspace();
   const onRemotePeer =
-    Boolean(controllerPort()) ||
+    !isDesktopLocalShell() ||
     (fleetActive() && Boolean(deviceContext()) && Boolean(entryDeviceId()) && deviceContext() !== entryDeviceId());
   if ((ws && isRemoteWorkspaceRecord(ws)) || onRemotePeer) {
     pushToast(tr("shell.drop.remoteUnsupported"), "warning");
@@ -3460,7 +3472,7 @@ function AuxPaneSheet() {
     onDismiss: () => toggleAuxPane(),
   });
   let dragWidth: number | null = null;
-  effect(() => auxPaneOpen() ? registerEscapeDismiss(() => toggleAuxPane()) : undefined);
+  effect(() => auxPaneOpen() ? registerEscapeDismiss(() => toggleAuxPane(), { occludesNativeSurface: false }) : undefined);
   const handleDragState = (dragging: boolean) => {
     dragWidth = dragging ? sheetAuxWidth() : null;
   };
@@ -4354,8 +4366,12 @@ function StudioApp() {
  * once a device is connected.
  */
 function App() {
+  effect(() => {
+    overlayToastBottomOffset.set(!compactShell() && sidebarDocked() ? 48 : 0);
+  });
+  cleanup(() => overlayToastBottomOffset.set(0));
   const toastBottomOffset = computed(() => {
-    if (!compactShell()) return 0;
+    if (!compactShell()) return sidebarDocked() ? 48 : 0;
     if (auxPaneOpen() && auxFillsScene()) return 0;
     const scene = activeScene();
     if (scene === "sessions" && activeSessionId()) return 136;

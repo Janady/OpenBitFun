@@ -71,19 +71,27 @@ export interface TooltipBubbleProps {
  */
 export function TooltipBubble(props: TooltipBubbleProps) {
   const open = signal(false);
+  const dismissedInstantly = signal(false);
   const theme = () => props.theme ?? useAppearance();
   const paint = () => surfacePaint("tooltip", undefined, theme());
   const space = (step: number) => sizeToken(`space.${step}`, theme());
   const color = (name: string) => token(name, theme());
   const textSize = (size: number) => props.textSize?.(size) ?? theme().scaleText?.(size) ?? size;
   const textLineHeight = (size: number, ratio: number) => props.textLineHeight?.(size, ratio) ?? textSize(size) * ratio;
-  const fade = createPopupFade(open, 60);
+  const fade = createPopupFade(open, 60, () => (dismissedInstantly() ? 0 : MOTION_DURATION.fast));
   let lastEpoch = tooltipDismissEpoch();
+  let reopenBlockedUntil = 0;
   effect(() => {
     const epoch = tooltipDismissEpoch();
     if (epoch === lastEpoch) return;
     lastEpoch = epoch;
-    open.set(false);
+    if (open()) {
+      dismissedInstantly.set(true);
+      // Prevent the already-open tooltip that was just dismissed by a click from
+      // bouncing back open on the same pointer sequence without blocking other tooltips.
+      reopenBlockedUntil = Date.now() + 250;
+      open.set(false);
+    }
   });
   return (
     <Tooltip
@@ -92,16 +100,29 @@ export function TooltipBubble(props: TooltipBubbleProps) {
       align={props.align ?? "center"}
       offset={props.offset ?? 5}
       delay={props.delay !== undefined ? props.delay : tooltipWarm() ? 0 : 420}
-      onOpenChange={event => open.set(event.open)}
+      onOpenChange={event => {
+        if (event.open && Date.now() < reopenBlockedUntil) {
+          open.set(false);
+          return;
+        }
+        if (event.open) dismissedInstantly.set(false);
+        open.set(event.open);
+      }}
       onOpen={markTooltipOpened}
-      onClose={markTooltipClosed}
+      onClose={() => {
+        if (!dismissedInstantly()) markTooltipClosed();
+      }}
       disabled={props.compact}
       endingStyle={{ opacity: 0 }}
-      style={{ transitionProperty: "opacity", transitionDuration: MOTION_DURATION.fast, transitionTimingFunction: MOTION_LINEAR }}
+      style={{
+        transitionProperty: "opacity",
+        transitionDuration: dismissedInstantly() ? 0 : MOTION_DURATION.fast,
+        transitionTimingFunction: MOTION_LINEAR,
+      }}
     >
       <View
         style={{
-          opacity: fade.present() ? fade.opacity : 0,
+          opacity: dismissedInstantly() ? 0 : fade.present() ? fade.opacity : 0,
           flexDirection: "row",
           alignItems: "center",
           gap: space(1),

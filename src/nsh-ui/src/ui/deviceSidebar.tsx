@@ -24,6 +24,7 @@ import { EXTERNAL_SESSION_NAMES, externalSessionPreferencesChanged } from "../ex
 import { isAssistantWorkspace, isRemoteWorkspace } from "../shared/workspaceUtils";
 import { tr } from "../i18n";
 import {
+  activeScene,
   activeSessionDevice,
   activeSessionId,
   activeWorkspaceId,
@@ -340,10 +341,12 @@ function SessionRow(props: { node: DeviceTreeNode; workspaceId: string; row: Tre
   const agent = () => sessionAgentTypes()[sessionKey(props.row.sessionId, fleetActive() ? props.node.deviceId : "")]
     ?? props.row.agentType;
   const active = () =>
-    (activeSessionId() === props.row.sessionId && (!fleetActive() || activeSessionDevice() === props.node.deviceId)) ||
-    (splitPaneOpen() &&
-      secondarySessionId() === props.row.sessionId &&
-      (!fleetActive() || secondarySessionDevice() === props.node.deviceId));
+    activeScene() === "sessions" && (
+      (activeSessionId() === props.row.sessionId && (!fleetActive() || activeSessionDevice() === props.node.deviceId)) ||
+      (splitPaneOpen() &&
+        secondarySessionId() === props.row.sessionId &&
+        (!fleetActive() || secondarySessionDevice() === props.node.deviceId))
+    );
   return (
     <TreeRow
       indent={props.indent}

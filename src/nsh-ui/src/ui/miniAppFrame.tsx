@@ -825,7 +825,11 @@ function pageMenuItems(): DropdownMenuItem[] {
     },
   );
   if (current.needsDevice && fleetActive()) {
-    for (const deviceId of current.devices.filter(id => id && id !== current.deviceId)) {
+    for (const deviceId of current.devices.filter(id => {
+      if (!id || id === current.deviceId) return false;
+      const dev = fleetDeviceById(id);
+      return !dev || dev.state === "online";
+    })) {
       items.push({
         id: `run-${deviceId}`,
         label: tr("spaces.p4.runOn", { device: deviceLabel(deviceId) || deviceId }),
