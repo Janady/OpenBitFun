@@ -546,7 +546,7 @@ export async function trustCurrentRepository(): Promise<void> {
       : await invokeCommand<Record<string, unknown>>("git_trust_repository", request);
     const nextState = String(outcome?.state ?? "");
     if (nextState === "trusted") {
-      gitNotice.set("Repository added to Git safe.directory");
+      gitNotice.set(tr("git.notice.safeDirectoryAdded"));
       await probeAndLoadGit(ws);
       return;
     }
@@ -949,7 +949,7 @@ export async function stageGitFiles(paths: string[], all = false, repo?: GitRepo
       gitError.set(res.error || res.message || "Failed to stage files");
       return;
     }
-    gitNotice.set(all ? "Staged all changes" : `Staged ${displayRepoFilePath(paths[0])}`);
+    gitNotice.set(all ? tr("git.notice.stagedAll") : tr("git.notice.stagedFile", { path: displayRepoFilePath(paths[0]) }));
     await refreshAfterFileAction(ws, repo);
   } catch (error) {
     gitError.set(error instanceof Error ? error.message : String(error));
@@ -975,7 +975,9 @@ export async function unstageGitFiles(paths: string[], repo?: GitRepositoryEntry
       return;
     }
     gitNotice.set(
-      paths.length === 1 ? `Unstaged ${displayRepoFilePath(paths[0])}` : `Unstaged ${paths.length} files`,
+      paths.length === 1
+        ? tr("git.notice.unstagedFile", { path: displayRepoFilePath(paths[0]) })
+        : tr("git.notice.unstagedFiles", { count: paths.length }),
     );
     await refreshAfterFileAction(ws, repo);
   } catch (error) {
@@ -1062,7 +1064,7 @@ export async function generateAiCommitMessage(): Promise<void> {
       return;
     }
     gitCommitMessage.set(composed.trim());
-    gitNotice.set("Generated commit message with AI");
+    gitNotice.set(tr("git.notice.generatedCommitMessage"));
   } catch (error) {
     if (scope !== draftKey()) return;
     gitError.set(error instanceof Error ? error.message : String(error));
@@ -1094,7 +1096,7 @@ export async function commitStagedChanges(): Promise<void> {
     }
     gitCommitMessage.set("");
     gitCommitAmend.set(false);
-    gitNotice.set("Committed changes");
+    gitNotice.set(tr("git.notice.committed"));
     await refreshGitAll(ws, probeTicket);
   } catch (error) {
     gitError.set(error instanceof Error ? error.message : String(error));
@@ -1118,7 +1120,7 @@ export async function pullCurrentBranch(): Promise<void> {
       gitError.set(res.error || res.message || "Pull failed");
       return;
     }
-    gitNotice.set(res?.message || "Pulled latest changes");
+    gitNotice.set(res?.message || tr("git.notice.pulled"));
     await refreshGitAll(ws, probeTicket);
   } catch (error) {
     gitError.set(error instanceof Error ? error.message : String(error));
@@ -1237,7 +1239,7 @@ export async function checkoutGitBranch(branchName: string): Promise<void> {
       );
       return;
     }
-    gitNotice.set(`Checked out ${localName}`);
+    gitNotice.set(tr("git.notice.checkedOut", { branch: localName }));
     await refreshGitAll(ws, probeTicket);
   } catch (error) {
     gitError.set(error instanceof Error ? error.message : String(error));

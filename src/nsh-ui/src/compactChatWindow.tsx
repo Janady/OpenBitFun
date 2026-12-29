@@ -12,6 +12,7 @@
 
 import {
   cleanup,
+  effect,
   platform,
   Scroll,
   signal,
@@ -42,6 +43,7 @@ import { SessionsScene } from "./scenes/SessionsScene";
 import { SessionKeyboardRoot } from "./ui/SessionKeyboard";
 import { DeviceSidebarTree } from "./ui/deviceSidebar";
 import { IconButton, TooltipBubble } from "./ui/primitives";
+import { registerEscapeDismiss } from "./ui/overlays";
 import { WindowsChromeTitleBar } from "./ui/titleBar";
 import { elevationShadow, layout, palette, radii, space, textStyle, uiFontWeight } from "./theme";
 import { desktopWheelLineHeight } from "./ui/motion";
@@ -255,6 +257,10 @@ export function CompactChatSurface(props: {
 
 /** Floating panel fallback rendered inside `App.tsx` whenever no native desktop compact window host is installed. */
 export function CompactChatWebOverlay() {
+  effect(() => {
+    if (!compactChatOpen() || compactChatNativeAvailable()) return;
+    return registerEscapeDismiss(() => closeCompactChat());
+  });
   return (
     <If when={compactChatOpen() && !compactChatNativeAvailable()}>
       <View

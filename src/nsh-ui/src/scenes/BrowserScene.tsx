@@ -110,7 +110,7 @@ import { accountAuthModalOpen } from "../ui/AccountAuthModal";
 import { remoteDisclaimerOpen } from "../remoteDisclaimerStore";
 import { deviceException } from "../ui/fleet";
 import { Spinner } from "../ui/motion";
-import { FloatingNotice, DropdownMenu, pushToast, type DropdownMenuItem } from "../ui/overlays";
+import { FloatingNotice, DropdownMenu, hasOccludingOverlay, pushToast, type DropdownMenuItem } from "../ui/overlays";
 import { Button, EmptyStateCard, IconButton, TextField, splitDragging } from "../ui/primitives";
 
 let layerRef: ViewRef | undefined;
@@ -125,6 +125,7 @@ const openBrowserMenuCount = signal(0);
  */
 const globalOverlayOccludingBrowser = computed(() => {
   if (
+    hasOccludingOverlay() ||
     shellOverlayOccluded() ||
     searchOpen() ||
     aboutOpen() ||

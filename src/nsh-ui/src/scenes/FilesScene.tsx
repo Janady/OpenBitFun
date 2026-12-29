@@ -2494,7 +2494,7 @@ function EditorFindBar() {
     composing.set(false);
     findInputRef.set(null);
   });
-  cleanup(registerEscapeDismiss(closeFind));
+  cleanup(registerEscapeDismiss(closeFind, { occludesNativeSurface: false }));
   effect(() => {
     if (!focused() || composing()) return;
     try {

@@ -121,7 +121,7 @@ export function ModalFooter(props: ModalFooterProps) {
 export interface ModalDialogProps extends Pick<ModalHeaderProps, "compact" | "closeHitSlop" | "titleSize"> {
   instantMotion?: boolean;
   labels?: { scrollbar: string; confirmDiscard: string };
-  notificationOptions?: Pick<ToastHostProps, "copyLabel" | "copiedLabel" | "onCopy" | "surfaceColor">;
+  notificationOptions?: Pick<ToastHostProps, "copyLabel" | "copiedLabel" | "onCopy" | "surfaceColor" | "bottomOffset">;
   open: boolean;
   title?: string;
   subtitle?: string;
@@ -263,7 +263,9 @@ function ModalCard(props: ModalDialogProps & {
 
 export function ModalDialog(props: ModalDialogProps) {
   const footerHeight = signal(0);
-  const toastOffset = () => props.compact && props.footer ? Math.max(0, footerHeight() - safeArea().bottom) : 0;
+  const toastOffset = () => props.compact && props.footer
+    ? Math.max(0, footerHeight() - safeArea().bottom)
+    : (props.notificationOptions?.bottomOffset ?? 0);
   const sheetHeight = signal(0);
   // Once someone typed into the dialog, a click on the backdrop no longer closes it,
   // and Escape asks to be pressed a second time before it throws the input away.

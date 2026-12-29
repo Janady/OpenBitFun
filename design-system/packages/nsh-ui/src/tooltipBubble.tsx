@@ -10,6 +10,7 @@ import { keyHintTokenGap, splitKeyHintTokens } from "./selection";
 // adjacent tooltip within 380ms opens it immediately with zero entrance delay.
 const tooltipWarm = signal(false);
 const tooltipDismissEpoch = signal(0);
+let tooltipDismissedUntil = 0;
 let tooltipCoolTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** Closes tooltips when their owning action changes the displayed content. */
@@ -19,6 +20,9 @@ export function dismissAllTooltips(): void {
     tooltipCoolTimer = null;
   }
   tooltipWarm.set(false);
+  // Prevent the same parked pointer from immediately reopening the tooltip with
+  // zero delay right after the user clicks a toolbar or navigation button.
+  tooltipDismissedUntil = Date.now() + 600;
   tooltipDismissEpoch.update(epoch => epoch + 1);
 }
 
@@ -71,18 +75,20 @@ export interface TooltipBubbleProps {
  */
 export function TooltipBubble(props: TooltipBubbleProps) {
   const open = signal(false);
+  const dismissedInstantly = signal(false);
   const theme = () => props.theme ?? useAppearance();
   const paint = () => surfacePaint("tooltip", undefined, theme());
   const space = (step: number) => sizeToken(`space.${step}`, theme());
   const color = (name: string) => token(name, theme());
   const textSize = (size: number) => props.textSize?.(size) ?? theme().scaleText?.(size) ?? size;
   const textLineHeight = (size: number, ratio: number) => props.textLineHeight?.(size, ratio) ?? textSize(size) * ratio;
-  const fade = createPopupFade(open, 60);
+  const fade = createPopupFade(open, 60, () => (dismissedInstantly() ? 0 : MOTION_DURATION.fast));
   let lastEpoch = tooltipDismissEpoch();
   effect(() => {
     const epoch = tooltipDismissEpoch();
     if (epoch === lastEpoch) return;
     lastEpoch = epoch;
+    dismissedInstantly.set(true);
     open.set(false);
   });
   return (
@@ -92,16 +98,27 @@ export function TooltipBubble(props: TooltipBubbleProps) {
       align={props.align ?? "center"}
       offset={props.offset ?? 5}
       delay={props.delay !== undefined ? props.delay : tooltipWarm() ? 0 : 420}
-      onOpenChange={event => open.set(event.open)}
+      onOpenChange={event => {
+        if (event.open && Date.now() < tooltipDismissedUntil) {
+          open.set(false);
+          return;
+        }
+        if (event.open) dismissedInstantly.set(false);
+        open.set(event.open);
+      }}
       onOpen={markTooltipOpened}
       onClose={markTooltipClosed}
       disabled={props.compact}
       endingStyle={{ opacity: 0 }}
-      style={{ transitionProperty: "opacity", transitionDuration: MOTION_DURATION.fast, transitionTimingFunction: MOTION_LINEAR }}
+      style={{
+        transitionProperty: "opacity",
+        transitionDuration: dismissedInstantly() ? 0 : MOTION_DURATION.fast,
+        transitionTimingFunction: MOTION_LINEAR,
+      }}
     >
       <View
         style={{
-          opacity: fade.present() ? fade.opacity : 0,
+          opacity: dismissedInstantly() ? 0 : fade.present() ? fade.opacity : 0,
           flexDirection: "row",
           alignItems: "center",
           gap: space(1),

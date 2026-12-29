@@ -811,6 +811,12 @@ function localizeHostErrorForLocale(locale: AppLocale, raw: unknown, source: Err
   if (text.includes("OpenBitFun CLI dispatch runner is not installed on this device")) {
     return trForLocale(locale, "devices.dispatchCliMissing");
   }
+  if (/\[?dispatch_job_not_found\]?/i.test(text)) {
+    return trForLocale(locale, "deviceJobs.jobNotFound");
+  }
+  if (/No Git remotes were found/i.test(text)) {
+    return trForLocale(locale, "git.pr.noRemotes");
+  }
   const acpError = localizeAcpError(locale, text);
   if (acpError !== null) return acpError;
   const fleetRefusal = localizeFleetRefusal(locale, text);

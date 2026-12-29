@@ -31,7 +31,7 @@ export interface AttachmentOwner {
 }
 
 export function isLocalAttachmentPathAllowed(owner?: AttachmentOwner): boolean {
-  if (controllerPort()) return false;
+  if (!isDesktopLocalShell()) return false;
   if (fleetActive()) {
     const targetDevice = owner ? owner.deviceId : activeSessionDevice() || deviceContext();
     if (
