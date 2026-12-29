@@ -362,6 +362,28 @@ test("updating an installed ACP CLI runs and rechecks on the selected device", a
   expect(app.shows("text:Requires pi 0.81.0 or later")).toBe(false);
 });
 
+test("SSH ACP choices show the execution host instead of the device holding the connection", async () => {
+  const backend = createBackend({ agentModes: ACP_MODES });
+  const host = fleetObpHost(backend, {
+    fleet: { protocol: 1, cursorState: {}, deviceId: "entry" },
+    navigator: { revision: 1, full: true, removedDeviceIds: [], devices: [
+      fleetDeviceRow("entry", "Controller", [], { isClientDevice: true }),
+      fleetDeviceRow("owner", "Developer host", [{
+        workspaceId: "ws-ssh", name: "Project", rootPath: "/srv/project", kind: "remote_ssh",
+        connectionId: "ssh-dev", connectionName: "Build server", sshHost: "build.example.com",
+        sessions: [{ ...fleetSessionRow("owner", "ws-ssh", "ssh-blank", "New session"), messageCount: 0 }],
+      }]),
+    ] },
+  });
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, platform: "web", host: { handlers: host.handlers } });
+  await app.press("id:sidebar-session-ssh-blank");
+  await app.press("agent-picker");
+  await app.hover("label:agent-submenu-external");
+  await app.waitFor("label:agent-option-acp:claude-code");
+  expect(app.shows("label:agent-option-acp:claude-code >> text:Build server")).toBe(true);
+  expect(app.shows("label:agent-option-acp:claude-code >> text:Developer host")).toBe(false);
+});
+
 test("the owner refreshes its ACP choices and receives the full peer identity for binding and model settings", async () => {
   const agentModes: Record<string, unknown>[] = [...ACP_MODES];
   const backend = createBackend({
@@ -1009,7 +1031,8 @@ test("an OBP controller previews and submits to the session owner, including on 
     navigator: { revision: 1, full: true, removedDeviceIds: [], devices: [
       fleetDeviceRow("entry", "Controller", [], { isClientDevice: true }),
       fleetDeviceRow("owner", "Developer host", [{
-        workspaceId: "workspace-1", name: "Project", rootPath: "/home/dev/project", kind: "ssh",
+        workspaceId: "workspace-1", name: "Project", rootPath: "/home/dev/project", kind: "remote_ssh",
+        connectionId: "ssh-dev", sshHost: "build.example.com",
         sessions: [{ ...fleetSessionRow("owner", "workspace-1", "acp-work", "Build a menu"), agentType: "acp:claude-code" }],
       }]),
     ] },
@@ -1017,7 +1040,11 @@ test("an OBP controller previews and submits to the session owner, including on 
   const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, platform: "web", host: { handlers: host.handlers } });
   await app.press("id:sidebar-session-acp-work");
   await app.waitFor("Model for claude-code");
-  await pickRecipient(app, "codex");
+  await app.press("agent-picker");
+  await app.waitFor("text:Next message");
+  await app.waitFor("label:agent-option-acp:codex >> text:build.example.com");
+  await app.press("label:agent-option-acp:codex");
+  await app.waitFor("text:Share 2 turns");
   await app.type("composer", "Implement it");
   await app.submit("composer");
   await app.waitUntil(() => submitted.length === 1);

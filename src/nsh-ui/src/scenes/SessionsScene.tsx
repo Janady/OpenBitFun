@@ -10435,9 +10435,15 @@ function AgentSubmenuContent(props: {
   });
   const choices = () => (props.kind() === "builtin" ? props.builtinChoices() : props.externalChoices());
   const isExternal = () => props.kind() === "external";
+  const workspaceHost = computed(() => {
+    const target = agentPickerTarget();
+    const workspace = target && paneRuntimeFor(target.paneId)?.model.workspace();
+    if (isRemoteWorkspace(workspace)) return remoteWorkspaceAliasOf(workspace) || tr("ssh.remoteHost");
+    return fleetDeviceById(props.settingsDeviceId())?.name || unnamedHostLabel();
+  });
   const deviceName = (row: AgentChoice) => {
     if (!isExternal()) return undefined;
-    return isFleetAcpChoice(row) ? row.description : fleetDeviceById(props.settingsDeviceId())?.name || unnamedHostLabel();
+    return isFleetAcpChoice(row) ? row.description : workspaceHost();
   };
   const hasChoices = () => choices().length > 0;
   const tooltipSide = (): Placement => (props.tooltipPlacement?.() === "left" ? "left" : "right");
