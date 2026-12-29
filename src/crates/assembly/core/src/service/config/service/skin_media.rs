@@ -195,9 +195,25 @@ impl Staged {
             return Err(OpenBitFunError::validation("Unexpected skin media type"));
         }
         let path = kind.directory(service, true).await?.join(digest);
-        fs::rename(&self.path.0, path)
-            .await
-            .map_err(|_| OpenBitFunError::io(SAVE_FAILED))?;
+        // Publish without replacing a concurrent winner. The staging guard
+        // unlinks our temporary name, leaving the fully synced file in place.
+        if fs::hard_link(&self.path.0, &path).await.is_err() {
+            // Desktop playback pins mtime across Range requests. Preserve an
+            // existing file only after verifying the bytes at its content ID.
+            let reusable = fs::symlink_metadata(&path)
+                .await
+                .is_ok_and(|meta| meta.is_file() && meta.len() == index.len)
+                && MediaIndex::inspect(path.clone(), Some(index.src.clone()), false)
+                    .await
+                    .is_ok();
+            if !reusable {
+                // Repair damaged content, or publish on filesystems without
+                // hard links. Never expose a partially copied asset.
+                fs::rename(&self.path.0, path)
+                    .await
+                    .map_err(|_| OpenBitFunError::io(SAVE_FAILED))?;
+            }
+        }
         Ok((kind, index.src))
     }
 }
@@ -855,6 +871,50 @@ mod tests {
             .require_skin_video(result["src"].as_str().unwrap())
             .await
             .is_err());
+    }
+
+    #[tokio::test]
+    async fn reimport_preserves_a_live_video_and_repairs_tampered_bytes() {
+        let (service, root) = test_service("skin-media-reimport").await;
+        let bytes = movie(b"vide");
+        let input = root.path().join("loop.mp4");
+        fs::write(&input, &bytes).await.unwrap();
+        let src = service.save_skin_video_file(input.clone()).await.unwrap();
+        let path = service.require_skin_video(&src).await.unwrap();
+        // The desktop player pins the file's length and modification time for
+        // every Range request. Set a distinct time even on coarse filesystems.
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_600_000_000))
+            .unwrap();
+        let modified = path.metadata().unwrap().modified().unwrap();
+        assert_eq!(service.save_skin_video_file(input).await.unwrap(), src);
+        assert_eq!(upload(&service, &bytes).await.unwrap()["src"], src);
+        assert_eq!(path.metadata().unwrap().modified().unwrap(), modified);
+
+        // Same length, container and filename alone do not establish identity.
+        let mut damaged = bytes.clone();
+        damaged[CHUNK] ^= 1;
+        fs::write(&path, damaged).await.unwrap();
+        assert_eq!(service.save_skin_video(bytes.clone()).await.unwrap(), src);
+        assert_eq!(fs::read(path).await.unwrap(), bytes);
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn reimport_never_reuses_a_symlink_to_matching_bytes() {
+        let (service, root) = test_service("skin-media-reimport-link").await;
+        let bytes = movie(b"vide");
+        let src = service.save_skin_video(bytes.clone()).await.unwrap();
+        let path = service.require_skin_video(&src).await.unwrap();
+        let outside = root.path().join("elsewhere.mp4");
+        fs::rename(&path, &outside).await.unwrap();
+        std::os::unix::fs::symlink(&outside, &path).unwrap();
+        assert_eq!(service.save_skin_video(bytes.clone()).await.unwrap(), src);
+        assert!(fs::symlink_metadata(&path).await.unwrap().is_file());
+        assert_eq!(fs::read(&outside).await.unwrap(), bytes);
     }
 
     #[tokio::test]

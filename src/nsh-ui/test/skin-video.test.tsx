@@ -56,6 +56,20 @@ test("a browser uses one chunk transfer for both panes, retires the video on sel
   expect(app.shows("id:skin-video-navigation")).toBe(false);
 });
 
+for (const platform of ["macos", "ios"] as const) {
+  test(`${platform} wallpaper pauses when hidden and follows platform focus behavior`, async () => {
+    const { bridge } = host(true);
+    const app = await open(scene, { ...web, platform, host: bridge });
+    await app.waitFor("Playback enabled");
+    await app.setLifecycle("inactive");
+    await app.waitFor(platform === "macos" ? "Playback enabled" : "Playback paused");
+    await app.setLifecycle("background");
+    await app.waitFor("Playback paused");
+    await app.setLifecycle("active");
+    await app.waitFor("Playback enabled");
+  });
+}
+
 test("a late chunk cannot fetch the rest of a local video from a new entry", async () => {
   const { bridge, reads, pending } = host();
   const app = await open(scene, { ...web, host: bridge });

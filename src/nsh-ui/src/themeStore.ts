@@ -5,7 +5,7 @@
 // keeping NSH's native widgets (`Terminal`, `DiffView`, `Editor`, `TextView`,
 // `Tree`) and custom scrollbars synced across launches and live switches.
 
-import { Storage, effect, setColorScheme, untracked } from "nsh";
+import { Storage, batch, effect, setColorScheme, untracked } from "nsh";
 import { deleteEntryTheme, getEntryConfig, setEntryConfig, setEntryThemeMedia } from "./api";
 import { backendConnection, entryDeviceId, windowShellId } from "./bridge";
 import { controllerPort } from "./controller/controllerPort";
@@ -136,11 +136,13 @@ export async function applyAppearanceEffect(selection: string, optionId?: string
   const custom = selection.startsWith("custom-");
   // A rolled-back creation can remove a theme while restoring a built-in or system.
   const refreshList = optionId === "delete-custom-theme" || optionId === "theme-media";
-  if (custom || optionId === "custom-theme" || refreshList) {
+  const refresh = custom || optionId === "custom-theme" || refreshList;
+  let themes: CustomTheme[] | undefined;
+  if (refresh) {
     const connection = backendConnection();
     const entry = entryDeviceId();
     // Restoring a built-in does not depend on the host serving the custom list.
-    const themes = await readCustomThemes().catch(error => {
+    themes = await readCustomThemes().catch(error => {
       if (custom || refreshList) throw error;
       return undefined;
     });
@@ -150,11 +152,15 @@ export async function applyAppearanceEffect(selection: string, optionId?: string
     if (custom && !themes?.some(theme => theme.id === selection)) {
       throw new Error(`The host has no appearance named ${selection}`);
     }
-    customThemes.set(themes);
   }
-  if (selection === "system") applyLocalAppearance("system");
-  else if (isAppearanceId(selection)) selectAppearancePreset(selection);
-  else throw new Error(`The desktop UI has no appearance named ${selection || "(empty)"}`);
+  // Replacing a seed also replaces its ID. Publishing the list alone would
+  // momentarily select the built-in fallback and tear down a playing movie.
+  batch(() => {
+    if (refresh) customThemes.set(themes);
+    if (selection === "system") applyLocalAppearance("system");
+    else if (isAppearanceId(selection)) selectAppearancePreset(selection);
+    else throw new Error(`The desktop UI has no appearance named ${selection || "(empty)"}`);
+  });
 }
 
 /**
@@ -185,18 +191,20 @@ export async function syncAppearanceFromHost(options: { initial?: boolean } = {}
   if (typeof selection !== "string" || !selection.trim()) return;
   // During account sync the two records may arrive in either order.
   if (selection.startsWith("custom-") && !themes?.some(theme => theme.id === selection)) return;
-  if (themes || options.initial) customThemes.set(themes);
-  const local = currentAppearanceSelection();
-  if (selection === local && !selection.startsWith("custom-")) return;
-  if (options.initial && revision === 0 && selection === "system" && !cachedCustomSelection && !local.startsWith("custom-")) {
-    storeOnHost(local);
-    return;
-  }
-  if (selection === "system") {
-    applyLocalAppearance("system");
-  } else if (isAppearanceId(selection)) {
-    selectAppearancePreset(selection);
-  }
+  batch(() => {
+    if (themes || options.initial) customThemes.set(themes);
+    const local = currentAppearanceSelection();
+    if (selection === local && !selection.startsWith("custom-")) return;
+    if (options.initial && revision === 0 && selection === "system" && !cachedCustomSelection && !local.startsWith("custom-")) {
+      storeOnHost(local);
+      return;
+    }
+    if (selection === "system") {
+      applyLocalAppearance("system");
+    } else if (isAppearanceId(selection)) {
+      selectAppearancePreset(selection);
+    }
+  });
 }
 
 /** Delete the confirmed record on its original entry. The host owns the replacement selection. */

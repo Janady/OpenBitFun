@@ -1,6 +1,6 @@
 import { computed, Text, untracked, View } from "nsh";
 import { tr } from "../i18n";
-import { WorkspaceMediaContext, regionPalette, regionSkin, resolvedAppearanceId, space, textStyle, type Skin, type SkinRegion } from "../theme";
+import { WorkspaceMediaContext, regionPalette, regionSkin, space, textStyle, type Skin, type SkinRegion } from "../theme";
 import { motionReduced } from "./motion";
 import { mediaScope } from "./skinMedia";
 import { Button } from "./primitives";
@@ -98,8 +98,11 @@ function BackdropLayer(props: { region: SkinRegion; workspace?: boolean }) {
   // A change of entry can precede the replacement of the theme catalog. Never
   // take the old theme's digest to the new entry while its settings load.
   const selection = computed(() => ({ skin: paint(), scope: untracked(mediaScope) }));
+  // A refinement changes the theme ID even when its movie is unchanged.
+  // Keep that decoder and its lease, but never reuse either across entries.
   const source = computed(() => selection().skin?.media?.src);
-  const key = computed(() => ({ region: props.region, source: source(), id: resolvedAppearanceId() }));
+  const kind = computed(() => selection().skin?.media?.kind);
+  const key = computed(() => ({ region: props.region, source: source(), kind: kind(), scope: mediaScope() }));
   const layers = () => {
     const { skin, scope } = selection();
     return skin && scope === mediaScope() ? [{ skin, key: key() }] : [];

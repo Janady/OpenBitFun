@@ -9,16 +9,35 @@ type PlayerSource =
   | { kind: "image" | "video"; streamUrl: string; read?: never };
 const SLICE_CHARS = 128 * 1024;
 
+// Desktop windows can stay visible while a different window has focus.
+// Keep the decoder running in that state, including during native dialogs.
+export function wallpaperPaused(): boolean {
+  const state = lifecycle();
+  return platform.os === "macos" || platform.os === "windows" || platform.os === "linux"
+    ? state === "background" : state !== "active";
+}
+
 // WKWebView's hardware video layer can be absent from a translucent NSH
 // surface even while the decoder is running. Composite each presented frame
 // in WebKit itself. Never send pixels or per-frame events through the bridge.
 const appleWallpaper = `
+// Some WebKit WebM decoders reach the exact duration while reporting
+// playing, without seeking back or emitting ended on the second loop.
+player.addEventListener("timeupdate", () => {
+  if (!player.paused && !player.seeking && player.duration > 0 && player.currentTime >= player.duration) {
+    player.currentTime = 0;
+  }
+});
 const surface = document.createElement("canvas");
 surface.style.cssText = "position:absolute;inset:0;width:100%;height:100%;object-fit:cover";
 document.body.append(surface);
 const context = surface.getContext("2d");
-player.onloadeddata = () => {
+player.addEventListener("loadeddata", () => {
   function paint() {
+    // Changing the canvas dimensions clears it. During a seek or resize,
+    // keep the last frame until the decoder has a replacement.
+    if (player.seeking || player.readyState < 2 || !player.videoWidth || !player.videoHeight ||
+        !innerWidth || !innerHeight) return;
     const w = Math.max(1, innerWidth * devicePixelRatio), h = Math.max(1, innerHeight * devicePixelRatio);
     const scale = Math.max(w / player.videoWidth, h / player.videoHeight);
     const sw = w / scale, sh = h / scale;
@@ -36,7 +55,7 @@ player.onloadeddata = () => {
   }
   if (!player.requestVideoFrameCallback) player.ontimeupdate = draw;
   draw();
-};
+}, { once: true });
 `;
 
 function playerPage(kind: PlayerSource["kind"], background: boolean, streamUrl?: string): string {
@@ -103,7 +122,7 @@ export function EmbeddedMediaPlayer(props: {
   let finished = false;
   let mounted = true;
   cleanup(() => { mounted = false; frame = undefined; part = undefined; });
-  const paused = () => props.background && props.kind === "video" ? lifecycle() !== "active" : undefined;
+  const paused = () => props.background && props.kind === "video" ? wallpaperPaused() : undefined;
   effect(() => {
     const value = paused();
     if (finished && value !== undefined) frame?.postMessage(JSON.stringify({ paused: value }));

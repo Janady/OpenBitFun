@@ -6,7 +6,7 @@ import { customThemes, palette, resolvedAppearanceId, space, type Palette, type 
 import { useLocalSkinMedia } from "../themeStore";
 import { isHeadlessMotionSync, MOTION_DURATION, motionReduced } from "./motion";
 import { pushToast } from "./overlays";
-import { EmbeddedMediaPlayer } from "./FileMediaPlayer";
+import { EmbeddedMediaPlayer, wallpaperPaused } from "./FileMediaPlayer";
 import { useSkinTransfer, useWallpaper } from "./skinMedia";
 
 const layer = {
@@ -61,7 +61,7 @@ function NativeWallpaper(props: WallpaperProps) {
   return props.kind === "image"
     ? <Image testID={props.testID} src={props.src} fadeDuration={0} style={props.style} onError={() => props.onError()} />
     : <Video testID={props.testID} src={props.src} muted volume={0} controls={false} repeat
-        paused={lifecycle() !== "active"} style={props.style} onError={() => props.onError()} />;
+        paused={wallpaperPaused()} style={props.style} onError={() => props.onError()} />;
 }
 
 /** Keyed by source. A late error from a retired player must not affect a replacement. */

@@ -70,7 +70,7 @@ test("a single wallpaper spans the session and both docks through panel moves an
 });
 
 for (const region of ["session", "workspace"] as const) {
-  test(`native ${region} video keeps a single lease across Settings and releases it on a theme change`, async () => {
+  test(`native ${region} video keeps one lease across sync, theme edits, focus and Settings until the source changes`, async () => {
     const media = { kind: "video" as const, src: "skin-video:" + digest };
     const theme: CustomTheme = {
       id: "custom-film", label: "Film", isLight: false, palette: {}, canSetMedia: true, canImportLocalMedia: true,
@@ -78,6 +78,8 @@ for (const region of ["session", "workspace"] as const) {
     };
     const backend = createBackend({ configs: { appearance: { selection: theme.id, custom_themes: [theme] } } });
     const requests: unknown[] = [];
+    let catalogReads = 0;
+    let catalog = theme;
     const url = "http://127.0.0.1:9911/wallpaper.mp4";
     const app = await open("./fixtures/nativeApp.tsx", { ...desktop, host: { handlers: {
       "openbitfun.wireReady": () => JSON.stringify({ version: "9.8.7", platform: "macos", dataDir: null }),
@@ -92,12 +94,17 @@ for (const region of ["session", "workspace"] as const) {
           ok: boolean; value?: unknown; error?: string;
         };
         if (!result.ok) throw new Error(result.error);
+        if (command === "get_config" && args.request.path === "appearance.custom_themes") {
+          catalogReads++;
+          return JSON.stringify([catalog]);
+        }
         return JSON.stringify(result.value ?? null);
       },
     } } });
     const player = region === "workspace" ? "id:skin-video-workspace" : "id:skin-video";
     const opened = { action: "open", src: media.src };
-    const expectPlaying = () => {
+    // The headless player exposes its view and host lease, not decoded frames or playback state.
+    const expectMounted = () => {
       expect(app.count(player)).toBe(1);
       expect(app.count("id:skin-video") + app.count("id:skin-video-workspace")).toBe(1);
       expect(app.viewStyle(player)!.effectiveOpacity).toBeGreaterThan(0);
@@ -105,17 +112,55 @@ for (const region of ["session", "workspace"] as const) {
     };
     await openSession(app, "NSH skeleton");
     await app.waitFor(player);
-    expectPlaying();
+    expectMounted();
+    const initialReads = catalogReads;
+    await app.host.send("openbitfun.wireEvents", JSON.stringify([{
+      seq: 1, event: "account://settings-applied", payload: { keys: ["appearance.selection"] },
+    }]));
+    await app.waitUntil(() => catalogReads > initialReads);
+    expectMounted();
+    await app.setLifecycle("inactive");
+    expectMounted();
+    // Apply the same serialized theme again while unfocused and wait for the presenter's acknowledgement.
+    const requestId = "repeat-" + region;
+    await app.host.send("openbitfun.wireEvents", JSON.stringify([{
+      seq: 2, event: "agentic://openbitfun-control-effect",
+      payload: { requestId, phase: "commit", optionId: "custom-theme", changedPaths: ["appearance.selection"], value: theme.id },
+    }]));
+    await app.waitUntil(() => !!backend.controlReports?.some(report => report.requestId === requestId && report.success));
+    expectMounted();
+    for (const state of ["active", "background", "active"] as const) {
+      await app.setLifecycle(state);
+      expectMounted();
+    }
+    // A Claw refinement replaces the old seed and ID, but the media is identical.
+    catalog = { ...theme, id: "custom-revised", skin: { ...theme.skin!, shape: "cut", mediaOpacity: 50 } };
+    const editId = "refine-" + region;
+    await app.host.send("openbitfun.wireEvents", JSON.stringify([{
+      seq: 3, event: "agentic://openbitfun-control-effect",
+      payload: { requestId: editId, phase: "commit", optionId: "custom-theme", changedPaths: ["appearance.selection"], value: catalog.id },
+    }]));
+    await app.waitUntil(() => !!backend.controlReports?.some(report => report.requestId === editId && report.success));
+    await app.waitFor(player);
+    expect(app.viewStyle(player)?.opacity).toBe(0.5);
+    expectMounted();
+    // The account sync path publishes a replacement catalog and selection too.
+    catalog = theme;
+    await app.host.send("openbitfun.wireEvents", JSON.stringify([{
+      seq: 4, event: "account://settings-applied", payload: { keys: ["appearance.selection", "appearance.generated_themes"] },
+    }]));
+    await app.waitUntil(() => (app.viewStyle(player)?.opacity ?? 1) < 0.4);
+    expectMounted();
     await app.press("Settings");
     await app.waitFor("id:settings-scene");
     expect(app.viewStyle("id:settings-scene")!.backgroundColor).toBeUndefined();
-    expectPlaying();
+    expectMounted();
     await app.press("nav-settings-page-appearance");
     await app.waitFor("id:skin-preview");
-    expectPlaying();
+    expectMounted();
     await app.press("settings-exit-back");
     await app.waitFor("composer");
-    expectPlaying();
+    expectMounted();
     await app.press("nav-settings-button");
     await app.press("id:appearance-builtin-theme-select");
     await app.press("appearance-theme-openbitfun-dark");
