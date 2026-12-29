@@ -432,7 +432,7 @@ fn acp_external_agent_bridge_preserves_tool_contract() {
         acp_external_agent_tool_input_schema(),
         json!({
             "type": "object",
-            "x-property-order": ["prompt", "model_id", "workspace_path", "timeout_seconds"],
+            "x-property-order": ["prompt", "model_id", "thought_level", "workspace_path", "timeout_seconds"],
             "properties": {
                 "prompt": {
                     "type": "string",
@@ -440,6 +440,7 @@ fn acp_external_agent_bridge_preserves_tool_contract() {
                     "description": "The task or question to send to the external ACP agent."
                 },
                 "model_id": {"type":"string","minLength":1,"description":"Exact ACP model ID for this task only. See acp__list_models."},
+                "thought_level": {"type":"string","minLength":1,"description":"Optional exact thinking effort for model_id, from acp__list_models."},
                 "workspace_path": {
                     "type": "string",
                     "description": "Optional absolute workspace path. Defaults to the current OpenBitFun workspace."

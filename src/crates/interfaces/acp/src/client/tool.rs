@@ -100,7 +100,10 @@ impl Tool for AcpAgentTool {
     }
 
     fn short_description(&self) -> String {
-        self.definition.short_description.clone()
+        format!(
+            "{} Supports model_id and thought_level via acp__list_models.",
+            self.definition.short_description
+        )
     }
 
     fn input_schema(&self) -> Value {
@@ -210,16 +213,19 @@ impl Tool for AcpAgentTool {
             .get("timeout_seconds")
             .and_then(|value| value.as_u64());
 
-        let model_id = input
-            .get("model_id")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let model_id = if let Some(request) = context.turn_user_request() {
+        let proposed =
+            input["model_id"]
+                .as_str()
+                .map(|id| openbitfun_agent_tools::AcpModelSelection {
+                    model_id: id.to_owned(),
+                    thought_level: input["thought_level"].as_str().map(str::to_owned),
+                });
+        let selection = if let Some(request) = context.turn_user_request() {
             openbitfun_agent_tools::AcpModelChoices::from_request(request)
-                .resolve(client_id, model_id)
+                .resolve(client_id, proposed)
                 .map_err(OpenBitFunError::tool)?
         } else {
-            model_id
+            proposed
         };
         let response = if self.delegates {
             if workspace_path.as_deref().map(std::path::Path::new) != context.workspace_root() {
@@ -228,7 +234,7 @@ impl Tool for AcpAgentTool {
                 ));
             }
             self.service
-                .run_delegating_tool(context, client_id, prompt, timeout_seconds, model_id)
+                .run_delegating_tool(context, client_id, prompt, timeout_seconds, selection)
                 .await?
         } else {
             // Delegated children already hold a scheduler permit. Direct
@@ -258,7 +264,7 @@ impl Tool for AcpAgentTool {
                     workspace_path,
                     openbitfun_session_id,
                     deadline,
-                    model_id,
+                    selection,
                 ) => result?,
                 _ = wait_cancelled => {
                     return Err(OpenBitFunError::Cancelled(
@@ -288,11 +294,19 @@ impl Tool for AcpModelCatalogTool {
     }
 
     async fn description(&self) -> OpenBitFunResult<String> {
-        Ok("List eligible ACP agents and their delegation defaults. With client, ask that one agent for its available models. Use the exact client ID, tool name and model ID when delegating locally or across account devices. Respect explicit user selections.".into())
+        Ok(concat!(
+            "Discover ACP agents, models and reasoning effort for delegation. ",
+            "Call with {} to match agent name and device_name (null means this host) and copy client and tool. ",
+            "With client, match the requested model by name or ID in available_models. ",
+            "With client and model_id, read that model's thought_level.options. ",
+            "Match natural language effort by name, then pass its exact value as thought_level together with ",
+            "model_id to the listed prompt tool. Never guess a device, model or level."
+        ).into())
     }
 
     fn short_description(&self) -> String {
-        "Discover ACP targets and query a client's models before delegation.".into()
+        "Discover ACP agents by device, their model IDs and per-model reasoning effort values."
+            .into()
     }
 
     fn input_schema(&self) -> Value {
@@ -339,9 +353,14 @@ impl Tool for AcpModelCatalogTool {
                 .ok_or_else(|| {
                     OpenBitFunError::tool("ACP model discovery requires a local workspace")
                 })?;
-            let models = self.service.delegation_models(id, Some(cwd)).await?;
-            serde_json::json!({"client":id, "default_model_id":models.default_model_id,
-                "current_model_id":models.current_model_id, "available_models":models.available_models})
+            let model_id = input["model_id"].as_str();
+            let models = self
+                .service
+                .delegation_models_for(id, Some(cwd), model_id)
+                .await?;
+            let mut result = models.tool_catalog(model_id);
+            result["client"] = serde_json::json!(id);
+            result
         } else {
             self.service.delegation_targets().await?
         };

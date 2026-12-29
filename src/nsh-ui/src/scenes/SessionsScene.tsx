@@ -233,7 +233,7 @@ import {
 } from "../permissionStore";
 import type { PromptAnswer } from "../attentionStore";
 import { fleetDeviceById, fleetDevices, fleetSessionRow, fleetWorkspaceByKey } from "../fleetStore";
-import { isDeviceOnThisMachine } from "../shared/deviceScope";
+import { isDeviceOnThisMachine, unnamedHostLabel } from "../shared/deviceScope";
 import { pendingAuxOpenTargetInfo, splitPanesHaveDifferentWorkspaces } from "../auxScope";
 import type { FleetPrompt } from "../fleetTypes";
 import { activeConversationId } from "../superagentStore";
@@ -9615,6 +9615,16 @@ function mentionHitInlineMeta(hit: MentionHit): string {
   return sep > 0 ? rel.slice(0, sep) : "";
 }
 
+/** The destination belongs to the choice, never to the saved agent name. */
+function AcpDevicePill(props: { name?: string }) {
+  return (
+    <If when={props.name}>
+      {name => <Badge label={name()} size="xs" pill
+        style={{ maxWidth: compactLayout() ? 88 : 112, minWidth: 0, flexShrink: 1, paddingHorizontal: space.chip }} />}
+    </If>
+  );
+}
+
 function MentionHitRow(props: {
   hit: () => MentionHit;
   selected: () => boolean;
@@ -9624,6 +9634,7 @@ function MentionHitRow(props: {
 }) {
   const { ref, onLayout } = usePopoverRowReveal(() => props.selected() && props.open());
   const meta = () => mentionHitInlineMeta(props.hit());
+  const stackDevice = () => Boolean(props.hit().acpDeviceName && compactLayout());
   return (
     <View
       ref={ref}
@@ -9643,7 +9654,9 @@ function MentionHitRow(props: {
         role="button"
         focusable={false}
         accessibilityLabel={`mention-option-${props.hit().name}`}
-        accessibilityDescription={props.hit().prompt?.kind === "acp" ? meta() || undefined : undefined}
+        accessibilityDescription={props.hit().prompt?.kind === "acp"
+          ? [props.hit().acpDeviceName, meta()].filter(Boolean).join(" · ") || undefined : undefined}
+        tooltip={resolveTooltip(props.hit().acpDeviceName)}
         accessibilityState={{ selected: props.selected() }}
         onPress={props.onSelect}
         style={{
@@ -9665,20 +9678,26 @@ function MentionHitRow(props: {
           size={14}
           color={mentionHitIconTint(props.hit(), props.selected())}
         />
-        <Text
-          style={{
-            flexShrink: 1,
-            minWidth: 0,
-            color: palette().text,
-            fontSize: textSize(13),
-            lineHeight: textLineHeight(13, 1.3),
-            fontWeight: uiFontWeight("500"),
-            numberOfLines: 1,
-            textOverflow: "ellipsis",
-          }}
-        >
-          {props.hit().directory ? `${props.hit().name}/` : props.hit().name}
-        </Text>
+        <View style={{
+          minWidth: 0, flexShrink: 1, flexDirection: stackDevice() ? "column" : "row",
+          alignItems: stackDevice() ? "flex-start" : "center", gap: stackDevice() ? space.hair : space.sm,
+        }}>
+          <Text
+            style={{
+              flexShrink: 1,
+              minWidth: 0,
+              color: palette().text,
+              fontSize: textSize(13),
+              lineHeight: textLineHeight(13, 1.3),
+              fontWeight: uiFontWeight("500"),
+              numberOfLines: 1,
+              textOverflow: "ellipsis",
+            }}
+          >
+            {props.hit().directory ? `${props.hit().name}/` : props.hit().name}
+          </Text>
+          <AcpDevicePill name={props.hit().acpDeviceName} />
+        </View>
         <If when={meta()}>
           <Text
             style={{
@@ -9694,14 +9713,16 @@ function MentionHitRow(props: {
             {meta()}
           </Text>
         </If>
-        <If when={props.selected() && !props.hit().directory}>
+        <If when={props.selected() && !props.hit().directory && !stackDevice()}>
           <PopoverKeycap label={"↵"} elevated />
         </If>
       </View>
       <If when={props.hit().acpModels}>
         <Button variant="ghost" size="xs" focusable={false}
-          testID={`mention-acp-models-${props.hit().acpModels?.clientId}`}
-          label={tr("sessions.mentionAcpChooseModel")} trailingIcon="chevron-right"
+          testID={props.hit().acpModels?.model ? `mention-acp-levels-${props.hit().acpModels?.model?.id}`
+            : `mention-acp-models-${props.hit().acpModels?.clientId}`}
+          label={tr(props.hit().acpModels?.model ? "sessions.mentionAcpChooseLevel" : "sessions.mentionAcpChooseModel")}
+          trailingIcon="chevron-right"
           onPress={() => browseMentionAcpModels(props.hit())} />
       </If>
       <If when={props.hit().directory}>
@@ -9839,7 +9860,8 @@ function MentionPopoverSurface(props: { placement: Placement; maxHeight?: number
           autoFocus={true}
           size="sm"
           leadingIcon="search"
-          placeholder={tr(acpTarget() ? "sessions.mentionAcpSearchModel" : "sessions.mentionSearchReferences")}
+          placeholder={tr(acpTarget()?.model ? "sessions.mentionAcpSearchLevel"
+            : acpTarget() ? "sessions.mentionAcpSearchModel" : "sessions.mentionSearchReferences")}
           accessibilityLabel="mention-query"
           onChange={value => setMentionQuery(value)}
           onFocus={() => queryFocused.set(true)}
@@ -9945,8 +9967,10 @@ function MentionPopoverSurface(props: { placement: Placement; maxHeight?: number
             <IconButton icon="arrow-left" size="xs" focusable={false} accessibilityLabel="mention-acp-models-back"
               tooltip={tr("common.back")} onPress={() => leaveMentionAcpModels(mentionInputRef())} />
             <Text style={{ ...textStyle("label"), flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}>
-              {tr("sessions.mentionAcpOneTimeModel", { agent: target().name })}
+              {target().model ? tr("sessions.mentionAcpOneTimeLevel", { model: target().model?.name ?? "" })
+                : tr("sessions.mentionAcpOneTimeModel", { agent: target().name })}
             </Text>
+            <AcpDevicePill name={target().deviceName} />
           </View>
         )}
       </If>
@@ -10194,7 +10218,8 @@ function MentionPopoverSurface(props: { placement: Placement; maxHeight?: number
       </If>
       <If when={!compactLayout() && source() !== "sources"}>
         <PopoverKeyHintBar
-          text={tr(acpTarget() ? "sessions.mentionAcpModelsHint"
+          text={tr(mentionHits()[mentionHitIndex()]?.acpModels?.model ? "sessions.mentionAcpLevelsHint"
+            : acpTarget() ? "sessions.mentionAcpModelsHint"
             : mentionHits()[mentionHitIndex()]?.acpModels ? "sessions.mentionAcpHint"
             : (drilledIn() || ((source() === "all" || isDirectoryBrowseSource()) && !query().trim()))
             ? "sessions.mentionFooterBrowseHint"
@@ -10265,7 +10290,7 @@ function AgentRow(props: {
   onHandoff?: (choice: AgentChoice) => void;
   onChoose?: (modeId: string) => void;
   choice: AgentChoice;
-  deviceSubtitle?: string;
+  deviceName?: string;
   currentModeId: () => string;
   locked: () => boolean;
   settingsDeviceId: () => string;
@@ -10321,11 +10346,10 @@ function AgentRow(props: {
       <ListRowContent
         leading={<Icon name={agentModeIcon(props.choice.id)} size={POPOVER_ICON_SIZE} color={palette().textMuted} />}
         title={label()}
-        subtitle={props.deviceSubtitle}
-        subtitleOverflow="ellipsis-middle"
         titleWeight={current() ? selectedRowFontWeight() : "400"}
         trailing={
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 0 }}>
+            <AcpDevicePill name={props.deviceName} />
             <If when={needsSetup()}>
               <Badge label={tr("sessions.agentNeedsSetup")} size="xs" />
             </If>
@@ -10410,11 +10434,11 @@ function AgentSubmenuContent(props: {
     rowRects.clear();
   });
   const choices = () => (props.kind() === "builtin" ? props.builtinChoices() : props.externalChoices());
-  // Only add a second line where the name alone cannot distinguish two destinations.
-  const deviceSubtitle = (row: AgentChoice) =>
-    isFleetAcpChoice(row) && choices().some(other => other.id !== row.id && other.label === row.label)
-      ? row.description : undefined;
   const isExternal = () => props.kind() === "external";
+  const deviceName = (row: AgentChoice) => {
+    if (!isExternal()) return undefined;
+    return isFleetAcpChoice(row) ? row.description : fleetDeviceById(props.settingsDeviceId())?.name || unnamedHostLabel();
+  };
   const hasChoices = () => choices().length > 0;
   const tooltipSide = (): Placement => (props.tooltipPlacement?.() === "left" ? "left" : "right");
   return (
@@ -10439,7 +10463,7 @@ function AgentSubmenuContent(props: {
               {choice => (
                 <AgentRow
                   choice={choice()}
-                  deviceSubtitle={deviceSubtitle(choice())}
+                  deviceName={deviceName(choice())}
                   currentModeId={props.currentModeId}
                   locked={props.locked}
                   settingsDeviceId={props.settingsDeviceId}

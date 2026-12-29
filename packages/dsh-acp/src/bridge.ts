@@ -186,8 +186,8 @@ interface SessionRecord {
   presetLockPublished: boolean
   /**
    * This session's live model override, installed into its agent's prompt
-   * assembly and request routing. `current` is undefined until the client picks
-   * a model, which leaves the agent on the provider/model it was created with.
+   * assembly and request routing. Neither the model nor the effort is pinned
+   * until the client selects one.
    */
   modelSelection: ModelSelectionRef
   /**
@@ -242,6 +242,7 @@ const PRESET_LOCKED = 'This conversation has already started, so its mode is fix
  * which is why the id is the bare word rather than something namespaced.
  */
 const MODEL_CONFIG_ID = 'model'
+const EFFORT_CONFIG_ID = 'thought_level'
 
 /**
  * Encode one provider/model pair as a config option value.
@@ -385,23 +386,53 @@ export function apply(ctx: Context, config: AcpConfig): void {
   }
 
   /**
-   * The provider/model this session is running on right now.
+   * The current provider, model and any selected reasoning effort.
    *
    * Three sources in falling order of authority: an explicit pick, the request
    * header the session's own turns were logged under, and the selection the
    * agent was created with. A resumed session therefore reports what it
    * actually ran on rather than what the deployment default has since become.
    * @param record - the session.
-   * @returns the pair, or undefined when nothing pins one.
+   * @returns the selection, or undefined when no model is known.
    */
-  const currentModel = (record: SessionRecord): { provider: string; model: string } | undefined => {
+  const currentModel = (record: SessionRecord): ModelSelection | undefined => {
     const picked = record.modelSelection.current
-    if (picked !== undefined) return { provider: picked.provider, model: picked.model }
+    if (picked !== undefined) return picked
     const logged = record.agent.session.requestHeader()?.config
-    if (logged !== undefined) return { provider: logged.provider, model: logged.model }
+    if (logged !== undefined) return logged
     const { provider, model } = record.modelSeed
     if (provider === undefined || model === undefined) return undefined
     return { provider, model }
+  }
+
+  /** Efforts belong to an exact route. Reading the picker must never pin a default. */
+  const effortPicker = async (current: ModelSelection) => {
+    if (typeof llm?.resolveModelInfo !== 'function') return
+    const info = await llm.resolveModelInfo(current.provider, current.model).catch((error: unknown) => {
+      // An unavailable or older adapter must not hide the model picker.
+      logger.warn(`acp: cannot resolve model reasoning options: ${String(error)}`)
+      return undefined
+    })
+    const reasoning = info?.reasoning
+    if (!reasoning?.efforts.length) return
+    const options: SessionConfigSelectOption[] = reasoning.efforts.map(({ id, name, description }) => ({
+      value: id, name, ...description === undefined ? {} : { description },
+    }))
+    // Providers can offer levels without naming a default. Give the unpinned
+    // state its own value, distinct from every opaque adapter ID.
+    let automatic: string | undefined
+    if (reasoning.defaultEffort === undefined) {
+      automatic = 'default'
+      while (options.some(entry => entry.value === automatic)) automatic += '_'
+      options.unshift({ value: automatic, name: 'Provider default' })
+    }
+    const currentValue = current.reasoningEffort ?? reasoning.defaultEffort ?? automatic
+    if (currentValue === undefined || !options.some(entry => entry.value === currentValue)) return
+    const option: SessionConfigOption = {
+      type: 'select', id: EFFORT_CONFIG_ID, name: 'Reasoning effort', category: 'thought_level',
+      currentValue, options,
+    }
+    return { option, efforts: reasoning.efforts, automatic }
   }
 
   /**
@@ -422,7 +453,7 @@ export function apply(ctx: Context, config: AcpConfig): void {
    * provider carrying the session's current model owns those rows, so the list
    * stays on the route the session is actually running.
    * @param record - the session.
-   * @returns the one option, or nothing when no model can be named.
+   * @returns the model picker and any reasoning levels offered by the active model.
    */
   const modelOptions = async (record: SessionRecord): Promise<SessionConfigOption[]> => {
     if (llm === undefined) return []
@@ -477,7 +508,11 @@ export function apply(ctx: Context, config: AcpConfig): void {
         options: [{ value: currentValue, name: current.model }],
       })
     }
-    return [{ type: 'select', id: MODEL_CONFIG_ID, name: 'Model', category: 'model', currentValue, options: groups }]
+    const effort = await effortPicker(current)
+    return [
+      { type: 'select', id: MODEL_CONFIG_ID, name: 'Model', category: 'model', currentValue, options: groups },
+      ...effort === undefined ? [] : [effort.option],
+    ]
   }
 
   /**
@@ -497,6 +532,14 @@ export function apply(ctx: Context, config: AcpConfig): void {
     ...await presetOptions(record, locked),
     ...await modelOptions(record),
   ]
+
+  // Resolve the route inside this queue too. A slow model lookup must not
+  // let a subsequent effort selection apply to the previous model.
+  const queueConfig = (record: SessionRecord, change: () => Promise<SessionConfigOption[]>) => {
+    const turn = (record.configSwitch ?? Promise.resolve()).then(change)
+    record.configSwitch = turn.then(() => undefined, () => undefined)
+    return turn
+  }
 
   const settlePrompt = (record: SessionRecord, reason: StopReason): void => {
     const inflight = record.inflight
@@ -627,7 +670,7 @@ export function apply(ctx: Context, config: AcpConfig): void {
         // Locked is asserted rather than read: whether this very event is
         // already in `session.events` is the session's business, not the
         // bridge's, and the answer here is known.
-        void sessionOptions(record, true).then(configOptions => {
+        void queueConfig(record, () => sessionOptions(record, true)).then(configOptions => {
           if (closed || configOptions.length === 0) return
           if (sessions.get(record.agent.session.id) !== record) return
           update(record, { sessionUpdate: 'config_option_update', configOptions })
@@ -936,7 +979,7 @@ export function apply(ctx: Context, config: AcpConfig): void {
       },
 
       /**
-       * Choose the session's mode or its model.
+       * Choose the session's mode, model or reasoning effort.
        *
        * A mode switch is refused once the conversation has started, for the same
        * reason the picker is down to one entry by then: the turns already logged
@@ -949,43 +992,46 @@ export function apply(ctx: Context, config: AcpConfig): void {
       ): Promise<SetSessionConfigOptionResponse> {
         assertOpen()
         const record = requireSession(SessionId(params.sessionId))
-        if (params.configId !== PRESET_CONFIG_ID && params.configId !== MODEL_CONFIG_ID) {
-          throw invalidParams(`unknown config option: ${params.configId}`)
-        }
-        if (params.configId === MODEL_CONFIG_ID) {
+        const { configId, value } = params
+        if (configId === MODEL_CONFIG_ID || configId === EFFORT_CONFIG_ID) {
           if (llm === undefined) throw invalidParams('this deployment offers no models')
-          if (typeof params.value !== 'string') {
-            throw invalidParams(`"${MODEL_CONFIG_ID}" is a select option, not a boolean`)
+          if (typeof value !== 'string') {
+            throw invalidParams(`"${configId}" is a select option, not a boolean`)
           }
-          const value = params.value
-          const pair = parseModelValue(value)
-          if (pair === undefined) throw invalidParams(`unknown model: ${value}`)
-          // Resolved rather than trusted: this both rejects a route the harness
-          // cannot serve — before it becomes a failing turn — and materializes
-          // the adapter's own defaults, so a model whose provider configures a
-          // reasoning effort runs at that effort instead of the previous
-          // model's inherited one.
-          const resolved = await llm.resolveCallConfig(pair).catch((error: unknown) => {
-            throw invalidParams(`cannot use model "${value}": ${errorChain(error)}`)
-          })
-          const selection: ModelSelection = {
-            provider: resolved.provider,
-            model: resolved.model,
-            ...resolved.reasoningEffort === undefined ? {} : { reasoningEffort: resolved.reasoningEffort },
-          }
-          const pick = async (): Promise<SessionConfigOption[]> => {
-            record.modelSelection.current = selection
+          const options = await queueConfig(record, async () => {
+            const route = configId === MODEL_CONFIG_ID ? parseModelValue(value) : currentModel(record)
+            if (route === undefined) {
+              throw invalidParams(configId === MODEL_CONFIG_ID
+                ? `unknown model: ${value}`
+                : 'reasoning effort requires a selected model')
+            }
+            // Start a model switch with the new route's defaults. Only an
+            // explicit thought selection may override the provider's effort.
+            const selection: ModelSelection = { provider: route.provider, model: route.model }
+            if (configId === EFFORT_CONFIG_ID) {
+              const picker = await effortPicker(route)
+              const effort = picker?.efforts.find(item => item.id === value)
+              if (effort) selection.reasoningEffort = effort.id
+              else if (value !== picker?.automatic) throw invalidParams(`unknown reasoning effort: ${value}`)
+            }
+            const resolved = await llm.resolveCallConfig(selection).catch((error: unknown) => {
+              throw invalidParams(`cannot use ${configId} "${value}": ${errorChain(error)}`)
+            })
+            record.modelSelection.current = {
+              provider: resolved.provider,
+              model: resolved.model,
+              ...resolved.reasoningEffort === undefined ? {} : { reasoningEffort: resolved.reasoningEffort },
+            }
             return await sessionOptions(record)
-          }
-          const queuedPick = (record.configSwitch ?? Promise.resolve()).then(pick)
-          record.configSwitch = queuedPick.then(() => undefined, () => undefined)
-          return { configOptions: await queuedPick }
+          })
+          return { configOptions: options }
         }
+        if (configId !== PRESET_CONFIG_ID) throw invalidParams(`unknown config option: ${configId}`)
         if (record.workspace || presets === undefined) throw invalidParams('this session offers no modes')
-        if (typeof params.value !== 'string') {
+        if (typeof value !== 'string') {
           throw invalidParams(`"${PRESET_CONFIG_ID}" is a select option, not a boolean`)
         }
-        const id = params.value
+        const id = value
         const swap = async (): Promise<SessionConfigOption[]> => {
           const target = (await presets.list()).find(preset => preset.id === id)
           if (target === undefined) throw invalidParams(`unknown mode: ${id}`)
@@ -1013,10 +1059,7 @@ export function apply(ctx: Context, config: AcpConfig): void {
           }
           return await sessionOptions(record)
         }
-        const queued = record.configSwitch ?? Promise.resolve()
-        const turn = queued.then(swap)
-        record.configSwitch = turn.then(() => undefined, () => undefined)
-        return { configOptions: await turn }
+        return { configOptions: await queueConfig(record, swap) }
       },
 
       async prompt(params: PromptRequest): Promise<PromptResponse> {

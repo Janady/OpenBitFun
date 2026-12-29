@@ -39,6 +39,11 @@ model your dsh providers advertise as the `model` session config option,
 grouped by provider, starting on the default above. Picking one applies from
 the next message and lasts that session — it does not rewrite your dsh default.
 
+When the selected model offers reasoning levels, the bridge publishes them as
+the ACP `thought_level` option. Choosing a level affects only that session.
+Switching models refreshes the choices and uses the new model's default.
+Opening the picker leaves your dsh settings unchanged.
+
 ## Using DeepSeek Harness on another device
 
 Select the DeepSeek Harness entry for another online device on your OpenBitFun

@@ -324,7 +324,11 @@ pub(crate) async fn get_acp_delegation_models(
     let workspace_path = request.workspace_path(&state.workspace_service).await?;
     let models = acp_service()
         .await?
-        .delegation_models(&request.client_id, workspace_path.as_deref())
+        .delegation_models_for(
+            &request.client_id,
+            workspace_path.as_deref(),
+            request.model_id.as_deref(),
+        )
         .await
         .map_err(|e| e.to_string())?;
     serde_json::to_value(models).map_err(|e| format!("Failed to serialize ACP models: {e}"))

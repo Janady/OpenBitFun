@@ -30,11 +30,17 @@ pub fn fleet_acp_tool_input_schema() -> Value {
         "client".into(),
         json!({
             "type": "string",
-            "description": "Exact fleet:<device>/<agent> client from the user's ACP reference."
+            "description": "Exact fleet:<device>/<agent> client from acp__list_models or the user’s ACP reference."
         }),
     );
     schema["required"] = json!(["client", "prompt"]);
-    schema["x-property-order"] = json!(["client", "prompt", "model_id", "timeout_seconds"]);
+    schema["x-property-order"] = json!([
+        "client",
+        "prompt",
+        "model_id",
+        "thought_level",
+        "timeout_seconds"
+    ]);
     schema
 }
 

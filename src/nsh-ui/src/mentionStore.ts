@@ -10,6 +10,7 @@ import {
   listSessionCommands,
   searchWorkspaceFiles,
   type WorkspaceEntry,
+  type AcpDelegationModels,
 } from "./api";
 import { addFileAttachment, addSessionReference, toRelativeWorkspacePath, type FileAttachment } from "./attachmentStore";
 import { fleetActive, invokeCommand, invokeRawCommand } from "./bridge";
@@ -57,12 +58,20 @@ export interface MentionHit {
   relativePath?: string;
   session?: SessionReferenceCandidate;
   prompt?: { kind: MentionPromptKind; token: string; scope: string };
-  acpModels?: { clientId: string; toolName: string };
+  /** Picker only. Routing and the inserted reference use the complete client id. */
+  acpDeviceName?: string;
+  acpModels?: AcpMenu;
 }
 
-interface AcpModelTarget {
+interface AcpMenu {
   clientId: string;
   toolName: string;
+  model?: { id: string; name: string; level?: AcpDelegationModels["thoughtLevel"] };
+}
+
+interface AcpModelTarget extends AcpMenu {
+  deviceName?: string;
+  parent?: AcpModelTarget;
   name: string;
   scope: string;
   query: string;
@@ -491,7 +500,9 @@ async function loadMentionOverview(): Promise<void> {
 export function setMentionQuery(query: string): void {
   ++mentionReqSeq;
   const target = mentionAcpModelTarget();
-  if (target && mentionInline() && !query.startsWith(target.query)) mentionAcpModelTarget.set(null);
+  if (target && mentionInline() && !query.startsWith(target.query)) {
+    mentionAcpModelTarget.set(target.parent && query.startsWith(target.parent.query) ? target.parent : null);
+  }
   mentionQuery.set(query);
   mentionNotice.set("");
   mentionRetryable.set(false);
@@ -690,7 +701,12 @@ export function mentionFilterQuery(): string {
 
 export function browseMentionAcpModels(hit: MentionHit): void {
   if (!hit.acpModels || !mentionOpen() || !mentionOwnerCurrent() || hit.prompt?.scope !== mentionCatalogScope()) return;
-  const target = { ...hit.acpModels, name: hit.name, scope: hit.prompt.scope, query: mentionQuery() };
+  const parent = mentionAcpModelTarget();
+  if (hit.acpModels.model && (!parent || parent.model || parent.clientId !== hit.acpModels.clientId)) return;
+  const target = {
+    ...hit.acpModels, name: parent?.name ?? hit.name, scope: hit.prompt.scope, query: mentionQuery(),
+    deviceName: parent?.deviceName ?? hit.acpDeviceName, parent: parent ?? undefined,
+  };
   mentionAcpModelTarget.set(target);
   setMentionQuery(mentionInline() ? target.query : "");
 }
@@ -698,7 +714,7 @@ export function browseMentionAcpModels(hit: MentionHit): void {
 export function leaveMentionAcpModels(composer?: ComposerInputHandle): void {
   const target = mentionAcpModelTarget();
   if (!target || !mentionOwnerCurrent()) return;
-  mentionAcpModelTarget.set(null);
+  mentionAcpModelTarget.set(target.parent ?? null);
   // Inline filter keystrokes temporarily belong to the @token. Going back
   // restores the agent query, without touching surrounding draft text.
   if (mentionInline() && inlineToken && target.query !== mentionQuery()) {
@@ -714,7 +730,7 @@ export function leaveMentionAcpModels(composer?: ComposerInputHandle): void {
     queueMicrotask(() => composer?.setSelection(caret));
   }
   setMentionQuery(target.query);
-  mentionSelectedPath.set(`acp:${target.clientId}`);
+  mentionSelectedPath.set(target.model ? `acp-model:${target.model.id}` : `acp:${target.clientId}`);
 }
 
 /** The host's rows: `search_files` answers a list, and a host that wraps it says `results`. */
@@ -1157,15 +1173,15 @@ async function readAcpMentionCatalog(
     const toolName = readAcpString(record, ["toolName", "tool_name"]);
     const status = readAcpString(record, ["status"]);
     const command = readAcpString(record, ["command"]);
-    const deviceName = readAcpString(record, ["deviceName", "device_name"]) || device?.name;
+    const deviceName = readAcpString(record, ["deviceName", "device_name"]) || device?.name || unnamedHostLabel();
     const subtitle = [
-      record.showDevice === true ? deviceName || unnamedHostLabel() : "",
       readAcpString(record, ["defaultModelId"]),
       status === "running" ? tr("common.running") : "",
     ].filter(Boolean).join(" · ");
     entries.push({
       hit: {
         path: `acp:${id}`,
+        acpDeviceName: deviceName,
         acpModels: record.supportsModelSelection === true ? { clientId: id, toolName } : undefined,
         name,
         directory: false,
@@ -1176,7 +1192,7 @@ async function readAcpMentionCatalog(
           scope,
         },
       },
-      keywords: ["acp", id, name, deviceName ?? "", toolName, command, status].filter(Boolean),
+      keywords: ["acp", id, name, deviceName, toolName, command, status].filter(Boolean),
     });
   }
   return { entries };
@@ -1185,13 +1201,40 @@ async function readAcpMentionCatalog(
 async function readAcpModelCatalog(target: AcpModelTarget): Promise<MentionCatalog> {
   const { clientId, toolName, name, scope } = target;
   if (scope !== mentionCatalogScope()) return { entries: [], notice: "sessions.mentionAcpModelsUnavailable" };
-  const reply = await getAcpDelegationModels({ clientId, workspaceId: owner.workspaceId() ?? undefined }, mentionRoute());
+  const request = { clientId, workspaceId: owner.workspaceId() ?? undefined };
+  if (target.model) {
+    const model = target.model;
+    // Reuse the current model's options. For other models the backend probes an
+    // isolated session, since switching can replace the effort list entirely.
+    let level = model.level;
+    if (!level) {
+      const reply = await getAcpDelegationModels({ ...request, modelId: model.id }, mentionRoute());
+      if (reply?.clientId !== clientId || reply.currentModelId !== model.id) {
+        return { entries: [], notice: "sessions.mentionAcpLevelsFailed" };
+      }
+      level = reply.thoughtLevel;
+    }
+    if (!level?.options.length) return { entries: [], notice: "sessions.mentionAcpLevelsEmpty" };
+    return { entries: level.options.map(option => ({
+      hit: {
+        path: `acp-level:${option.value}`, name: option.name || option.value, directory: false,
+        relativePath: option.value === level.currentValue ? tr("common.default") : option.description,
+        prompt: { kind: "acp", token: acpPromptToken(clientId, name, toolName, model.id, option.value), scope },
+      },
+      keywords: [option.value, option.description ?? ""],
+    })) };
+  }
+  const reply = await getAcpDelegationModels(request, mentionRoute());
   if (reply?.clientId !== clientId || !Array.isArray(reply.availableModels)) {
     return { entries: [], notice: "sessions.mentionAcpModelsUnavailable" };
   }
   const entries: MentionCatalog["entries"] = reply.availableModels.map(model => ({
     hit: {
       path: `acp-model:${model.id}`,
+      acpModels: reply.supportsThoughtLevelQuery && (model.id !== reply.currentModelId || reply.thoughtLevel)
+        ? { clientId, toolName, model: { id: model.id, name: model.name || model.id,
+          level: model.id === reply.currentModelId ? reply.thoughtLevel : undefined } }
+        : undefined,
       name: model.name || model.id,
       directory: false,
       relativePath: [
@@ -1207,7 +1250,8 @@ async function readAcpModelCatalog(target: AcpModelTarget): Promise<MentionCatal
 }
 
 function mentionCatalogKey(source: MentionSource, scope: string): string {
-  return JSON.stringify([source, scope, source === "acp" ? mentionAcpModelTarget()?.clientId : undefined]);
+  const target = source === "acp" ? mentionAcpModelTarget() : null;
+  return JSON.stringify([source, scope, target?.clientId, target?.model?.id]);
 }
 
 function readMentionCatalog(source: PromptSource): Promise<MentionCatalog> {
@@ -1325,7 +1369,8 @@ async function searchCatalogMentions(source: PromptSource, query: string): Promi
       mentionRetryable.set(!unavailable);
     } else if (source === "acp" && mentionAcpModelTarget()) {
       const unavailable = isMissingCommand(failure, "get_acp_delegation_models");
-      mentionNotice.set(tr(unavailable ? "sessions.mentionAcpModelsUnavailable" : "sessions.mentionAcpModelsFailed"));
+      mentionNotice.set(tr(mentionAcpModelTarget()?.model ? "sessions.mentionAcpLevelsFailed"
+        : unavailable ? "sessions.mentionAcpModelsUnavailable" : "sessions.mentionAcpModelsFailed"));
       mentionRetryable.set(!unavailable);
     } else if (source === "acp") {
       const unavailable =

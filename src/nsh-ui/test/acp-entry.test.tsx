@@ -386,10 +386,10 @@ test("the owner refreshes its ACP choices and receives the full peer identity fo
   await app.press("agent-picker");
   await app.hover("label:agent-submenu-external");
   await app.waitFor("label:agent-option-" + FLEET_ACP.id + " >> text:" + FLEET_ACP.name);
-  expect(app.shows("label:agent-option-acp:claude-code")).toBe(true);
+  expect(app.shows("label:agent-option-acp:claude-code >> text:Developer host")).toBe(true);
   expect(app.shows("label:agent-option-" + FLEET_ACP.id + " >> text:Studio")).toBe(true);
   expect(app.shows("label:agent-option-" + custom.id + " >> text:Code · Review")).toBe(true);
-  expect(app.shows("label:agent-option-" + custom.id + " >> text:Studio")).toBe(false);
+  expect(app.shows("label:agent-option-" + custom.id + " >> text:Studio")).toBe(true);
   const hint = "text:The session host checks permissions and runs project tools. The agent’s built-in tools run on the remote device.";
   expect(app.shows(hint)).toBe(true);
   await app.press("label:agent-option-" + FLEET_ACP.id);
@@ -712,8 +712,9 @@ test("localizeHostError translates raw ACP resume provider-mismatch and active-w
 });
 
 test("compact agent picker drills down into external agents submenu and backs out cleanly", async () => {
+  const longDevice = "Build workstation with a very long device name";
   const backend = createBackend({
-    agentModes: ACP_MODES as never,
+    agentModes: [...ACP_MODES, { ...FLEET_ACP, description: longDevice }] as never,
     sessions: [
       {
         sessionId: "sess-compact",
@@ -742,6 +743,13 @@ test("compact agent picker drills down into external agents submenu and backs ou
   await app.press("label:agent-submenu-external");
   await app.waitFor("label:agent-submenu-back");
   expect(app.shows("label:agent-option-acp:claude-code")).toBe(true);
+  const row = "label:agent-option-" + FLEET_ACP.id;
+  const name = app.layout(row + " >> text:" + FLEET_ACP.name)!;
+  const device = app.layout(row + " >> text:" + longDevice)!;
+  expect(name.width).toBeGreaterThan(0);
+  expect(device.width).toBeGreaterThan(0);
+  expect(device.x).toBeGreaterThanOrEqual(name.x + name.width);
+  expect(device.x + device.width).toBeLessThanOrEqual(app.layout(row)!.x + app.layout(row)!.width);
   expect(app.shows("label:agent-picker-manage-acp")).toBe(true);
   expect(app.shows("label:agent-option-Standard")).toBe(false);
 

@@ -33,11 +33,16 @@ def delegate():
     models = call('ListAvailableAgents', agent_type=target['agent_type'])
     assert models['turn_ref'] == listing['turn_ref']
     assert models['current_model_id'] == 'native'
+    assert 'thought_level' not in models
     assert models['default_model_id'] == 'provider/quick'
     choices = {m['name']:m['id'] for m in models['available_models']}
     args = dict(agent_type=models['agent_type'],turn_ref=models['turn_ref'],prompt='report')
     call('AgentSpawn', **args, agent_id='invalid', model_id=' ', expect_error=True)
-    first = call('AgentSpawn', **args, agent_id='explicit', model_id=choices['Deep'])
+    details = call('ListAvailableAgents', agent_type=target['agent_type'], model_id=choices['Deep'])
+    assert details['current_model_id']==choices['Deep']
+    level = details['thought_level']['options'][1]['value']
+    call('AgentSpawn', **args, agent_id='invalid', thought_level=level, expect_error=True)
+    first = call('AgentSpawn', **args, agent_id='explicit', model_id=choices['Deep'], thought_level=level)
     second = call('AgentSpawn', **args, agent_id='inherited')
     tasks = [first['bg_task_id'], second['bg_task_id']]
     answer = call('AgentWait', turn_ref=models['turn_ref'], bg_task_ids=tasks, timeout_seconds=15)
@@ -56,6 +61,11 @@ for line in sys.stdin:
                 assert server['name'] == 'openbitfun'
             else:
                 model = 'native'
+                level = 'low'
+                def efforts():
+                    return [dict(id='effort',name='Effort',category='thought_level',type='select',
+                        currentValue=level,options=[dict(value=v,name=v) for v in ['low','high']])]
+                result['configOptions'] = efforts()
                 result['models'] = dict(currentModelId=model,availableModels=[
                     dict(modelId=model,name='Native'),dict(modelId='provider/quick',name='Quick'),
                     dict(modelId='provider/deep',name='Deep')])
@@ -63,8 +73,13 @@ for line in sys.stdin:
             assert not parent
             model = row['params']['modelId']
             result = {}
+        elif method == 'session/set_config_option':
+            assert not parent and model == 'provider/deep'
+            assert row['params']['configId']=='effort'
+            level=row['params']['value']
+            result=dict(configOptions=efforts())
         elif method == 'session/prompt':
-            text = delegate() if parent else model
+            text = delegate() if parent else model + ':' + level
             send(method='session/update',params=dict(sessionId='test',update=dict(
                 sessionUpdate='agent_message_chunk',content=dict(type='text',text=text))))
             result = dict(stopReason='end_turn')
@@ -134,7 +149,7 @@ async fn mcp_delegation_selects_explicit_and_default_models() -> OpenBitFunResul
     result?;
     assert_eq!(
         serde_json::from_str::<Value>(&response)?,
-        json!({"explicit":"provider/deep","inherited":"provider/quick"})
+        json!({"explicit":"provider/deep:high","inherited":"provider/quick:low"})
     );
     Ok(())
 }
@@ -185,7 +200,7 @@ for line in sys.stdin:
         service: Arc::downgrade(&service),
         chain: vec![],
         depth: 1,
-        model_id: None,
+        selection: None,
         native_parent: None,
     };
     let cwd = root.path().display().to_string();

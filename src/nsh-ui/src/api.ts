@@ -1259,11 +1259,14 @@ export interface AcpDelegationModels {
   defaultModelId?: string | null;
   currentModelId?: string | null;
   availableModels: AcpSessionModelOption[];
+  supportsThoughtLevelQuery?: boolean;
+  thoughtLevel?: Extract<AcpSessionConfigOption, { type: "select" }>;
 }
 
 /** Explicit discovery only. Opening a settings page or mention catalog must not start every agent. */
 export const getAcpDelegationModels = (request: {
   clientId: string;
+  modelId?: string;
   workspaceId?: string;
 }, route?: InvokeCommandOptions) =>
   invokeCommand<AcpDelegationModels>("get_acp_delegation_models", request, route);

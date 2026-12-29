@@ -38,7 +38,7 @@ async fn live_delegation_models() -> OpenBitFunResult<()> {
             data.available_models.len()
         );
         assert!(host.clients.is_empty());
-        if data.available_models.len() > 1 {
+        if data.available_models.len() > 1 || data.thought_level.is_some() {
             // Reopen as a delegate to catch discrepancies between the picker
             // and a fresh task. Do not rely on a cached probe session.
             let key = uuid::Uuid::new_v4().to_string();
@@ -58,19 +58,44 @@ async fn live_delegation_models() -> OpenBitFunResult<()> {
                 .publish_metadata()
                 .current_model_id
                 .expect("current model");
-            let other = data
+            let selected = data
                 .available_models
                 .iter()
                 .find(|m| m.id != original)
-                .unwrap();
-            session.switch_delegated_model(&other.id, deadline).await?;
+                .map(|m| m.id.as_str())
+                .unwrap_or(&original);
+            session.switch_delegated_model(selected, deadline).await?;
+            let snapshot = session.publish_metadata();
+            let probe = host
+                .delegation_models_for(&target, root.path().to_str(), Some(selected))
+                .await?;
+            assert_eq!(probe.current_model_id.as_deref(), Some(selected));
+            if let Some(option) = &probe.thought_level {
+                let crate::client::AcpSessionConfigKind::Select {
+                    current_value,
+                    options,
+                } = &option.kind
+                else {
+                    panic!("expected an effort picker");
+                };
+                assert!(snapshot.config_options.contains(option));
+                let level = options
+                    .iter()
+                    .find(|option| option.value != *current_value)
+                    .unwrap_or(&options[0]);
+                session
+                    .switch_delegated_thought_level(selected, &level.value, deadline)
+                    .await?;
+                eprintln!("{target} verified thought level, {} options", options.len());
+            }
             drop(session);
             host.release_openbitfun_session(&key).await;
             let next = host
                 .delegation_models(&target, root.path().to_str())
                 .await?;
             assert_eq!(next.current_model_id.as_deref(), Some(original.as_str()));
-            eprintln!("{target} switched and retained the original default");
+            assert_eq!(data.thought_level, next.thought_level);
+            eprintln!("{target} retained the original default");
         }
     }
     assert!(!pair
@@ -87,8 +112,12 @@ import json,sys
 def send(**kwargs):
     print(json.dumps(dict(jsonrpc='2.0', **kwargs)),flush=True)
 def options():
-    return [dict(id='engine',name='Engine',type='select',category='model',
+    rows = [dict(id='engine',name='Engine',type='select',category='model',
         currentValue=model,options=[dict(value=m,name=m) for m in ['native','fast','deep','refused']])]
+    if model == 'deep':
+        rows.append(dict(id='effort-choice',name='Thought level',category='thought_level',type='select',
+            currentValue=level,options=[dict(value=v,name=v) for v in ['low','high','ignored','drift']]))
+    return rows
 for line in sys.stdin:
     row=json.loads(line)
     if 'id' not in row: continue
@@ -99,8 +128,19 @@ for line in sys.stdin:
         result=dict(protocolVersion=1,agentCapabilities=dict(mcpCapabilities=dict(http=True)))
     elif method=='session/new':
         model='native'
+        level='low'
         result=dict(sessionId='protocol-id',configOptions=options())
     elif method=='session/set_config_option':
+        if params['configId']=='effort-choice':
+            assert model=='deep'
+            # A delayed notification from the model change may arrive just
+            # before the response that confirms the new reasoning effort.
+            send(method='session/update',params=dict(sessionId='protocol-id',update=dict(
+                sessionUpdate='config_option_update',configOptions=options())))
+            if params['value']!='ignored': level=params['value']
+            if level=='drift': model='fast'
+            send(id=row['id'],result=dict(configOptions=options()))
+            continue
         assert params['configId']=='engine'
         # A custom startup model may disappear from the selectable list
         # after switching. A host must never rely on switching back.
@@ -110,6 +150,7 @@ for line in sys.stdin:
         if params['value']!='refused': model=params['value']
         result=dict(configOptions=options())
     elif method=='session/prompt':
+        if level!='low': model += ':' + level
         with open(sys.argv[1], 'a') as log: print(model,file=log)
         send(method='session/update',params=dict(sessionId='protocol-id',update=dict(
             sessionUpdate='agent_message_chunk',content=dict(type='text',text=model))))
@@ -151,6 +192,8 @@ async fn model_discovery_is_targeted_and_single_use_choices_never_leak() -> Open
     let rows = value(&targets)["agents"].as_array().unwrap();
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[1]["client"], CLIENT);
+    assert_eq!(rows[1]["device_name"], "Office");
+    assert!(rows[0]["device_name"].is_null());
     assert_eq!(rows[1]["default_model_id"], "deep");
     assert!(host.clients.is_empty());
     assert!(pair
@@ -165,6 +208,11 @@ async fn model_discovery_is_targeted_and_single_use_choices_never_leak() -> Open
             matches!(&result[0],ToolResult::Result { result_for_assistant: Some(text), .. } if text.contains("available_models") && text.contains("fast"))
         );
         assert_eq!(value(&result)["current_model_id"], "native");
+        assert!(value(&result).get("thought_level").is_none());
+        assert!(value(&result)["thought_level_query"]
+            .as_str()
+            .unwrap()
+            .contains("model_id"));
         assert_eq!(value(&result)["available_models"][1]["id"], "fast");
         assert!(host.clients.is_empty());
     }
@@ -178,6 +226,17 @@ async fn model_discovery_is_targeted_and_single_use_choices_never_leak() -> Open
         .collect();
     assert_eq!(probe_keys.len(), 2);
     assert_eq!(probe_keys[0], probe_keys[1]);
+    for id in ["demo", CLIENT] {
+        let result = catalog
+            .call_impl(&json!({"client":id,"model_id":"deep"}), &ctx)
+            .await?;
+        assert_eq!(value(&result)["current_model_id"], "deep");
+        assert_eq!(
+            value(&result)["thought_level"]["options"][1]["value"],
+            "high"
+        );
+        assert!(host.clients.is_empty());
+    }
     assert!(!prompts.exists());
     let tool = AcpAgentTool::new(
         "demo".into(),
@@ -197,6 +256,20 @@ async fn model_discovery_is_targeted_and_single_use_choices_never_leak() -> Open
     host.set_client_default_model("demo", Some("fast")).await?;
     assert_eq!(value(&ask(default.clone()).await?)["response"], "fast");
     assert_eq!(value(&ask(single).await?)["response"], "deep");
+    let level =
+        |model: &str, level: &str| json!({"prompt":"go","model_id":model,"thought_level":level});
+    assert_eq!(
+        value(&ask(level("deep", "high")).await?)["response"],
+        "deep:high"
+    );
+    for (model, level_id) in [
+        ("fast", "high"),
+        ("deep", "missing"),
+        ("deep", "ignored"),
+        ("deep", "drift"),
+    ] {
+        assert!(ask(level(model, level_id)).await.is_err());
+    }
     assert_eq!(value(&ask(default.clone()).await?)["response"], "fast");
     assert!(ask(json!({"prompt":"go","model_id":"refused"}))
         .await
@@ -222,7 +295,7 @@ async fn model_discovery_is_targeted_and_single_use_choices_never_leak() -> Open
             .await?
             .lines()
             .collect::<Vec<_>>(),
-        ["native", "fast", "deep", "fast", "native"]
+        ["native", "fast", "deep", "deep:high", "fast", "native"]
     );
     host.release_openbitfun_session(ctx.session_id.as_deref().unwrap())
         .await;

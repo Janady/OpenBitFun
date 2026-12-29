@@ -458,6 +458,9 @@ fn standard_prompt_respects_runtime_permissions_and_available_capabilities() {
         "deferred tools and Code Mode",
         "`FindSkill` if exposed or consult the supplied skill list",
         "Delegate only when available subagents",
+        "acp__list_models",
+        "model_id",
+        "thought_level",
         "`OpenBitFunControl` when available",
         "Never silently fall back to this host",
     ] {
