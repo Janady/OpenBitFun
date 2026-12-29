@@ -10,7 +10,6 @@ import { keyHintTokenGap, splitKeyHintTokens } from "./selection";
 // adjacent tooltip within 380ms opens it immediately with zero entrance delay.
 const tooltipWarm = signal(false);
 const tooltipDismissEpoch = signal(0);
-let tooltipDismissedUntil = 0;
 let tooltipCoolTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** Closes tooltips when their owning action changes the displayed content. */
@@ -20,9 +19,6 @@ export function dismissAllTooltips(): void {
     tooltipCoolTimer = null;
   }
   tooltipWarm.set(false);
-  // Prevent the same parked pointer from immediately reopening the tooltip with
-  // zero delay right after the user clicks a toolbar or navigation button.
-  tooltipDismissedUntil = Date.now() + 600;
   tooltipDismissEpoch.update(epoch => epoch + 1);
 }
 
@@ -84,12 +80,18 @@ export function TooltipBubble(props: TooltipBubbleProps) {
   const textLineHeight = (size: number, ratio: number) => props.textLineHeight?.(size, ratio) ?? textSize(size) * ratio;
   const fade = createPopupFade(open, 60, () => (dismissedInstantly() ? 0 : MOTION_DURATION.fast));
   let lastEpoch = tooltipDismissEpoch();
+  let reopenBlockedUntil = 0;
   effect(() => {
     const epoch = tooltipDismissEpoch();
     if (epoch === lastEpoch) return;
     lastEpoch = epoch;
-    dismissedInstantly.set(true);
-    open.set(false);
+    if (open()) {
+      dismissedInstantly.set(true);
+      // Prevent the already-open tooltip that was just dismissed by a click from
+      // bouncing back open on the same pointer sequence without blocking other tooltips.
+      reopenBlockedUntil = Date.now() + 250;
+      open.set(false);
+    }
   });
   return (
     <Tooltip
@@ -99,7 +101,7 @@ export function TooltipBubble(props: TooltipBubbleProps) {
       offset={props.offset ?? 5}
       delay={props.delay !== undefined ? props.delay : tooltipWarm() ? 0 : 420}
       onOpenChange={event => {
-        if (event.open && Date.now() < tooltipDismissedUntil) {
+        if (event.open && Date.now() < reopenBlockedUntil) {
           open.set(false);
           return;
         }
@@ -107,7 +109,9 @@ export function TooltipBubble(props: TooltipBubbleProps) {
         open.set(event.open);
       }}
       onOpen={markTooltipOpened}
-      onClose={markTooltipClosed}
+      onClose={() => {
+        if (!dismissedInstantly()) markTooltipClosed();
+      }}
       disabled={props.compact}
       endingStyle={{ opacity: 0 }}
       style={{

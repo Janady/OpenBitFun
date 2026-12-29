@@ -15,7 +15,6 @@ import { SelectDropdown as SharedSelectDropdown, type SelectDropdownProps as Sha
 import { ToastHost as SharedToastHost, pushToast } from "../../../../design-system/packages/nsh-ui/src/notifications";
 import { overlayFrameStyle } from "../../../../design-system/packages/nsh-ui/src/surfaces";
 import { tr } from "../i18n";
-import { drawerOpen } from "../state";
 import { compactLayout, componentAppearance, componentFilterAppearance, controlHeight, designControlColors, inputFontSans, layout, palette, textLineHeight, touchSlop } from "../theme";
 import { isHeadlessMotionSync } from "./motion";
 import { openPhoneActionSheet } from "./phone/PhoneActionSheet";
@@ -166,9 +165,8 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
   return false;
 }
 
-function defaultDesktopToastBottomOffset(): number {
-  return !compactLayout() && windowSize().width >= layout.mediumDockMinWidth && drawerOpen() ? 48 : 0;
-}
+/** Bottom clearance for in-overlay toasts synced by App when a docked desktop sidebar is open. */
+export const overlayToastBottomOffset = signal(0);
 
 // The toast host can mount before the saved appearance and locale are restored.
 const toastOptions = {
@@ -176,12 +174,17 @@ const toastOptions = {
   get copiedLabel() { return tr("common.copied"); },
   onCopy: copyTextToClipboard,
   get surfaceColor() { return palette().glassOverlayBg; },
-  get bottomOffset() { return defaultDesktopToastBottomOffset(); },
+  get bottomOffset() { return overlayToastBottomOffset(); },
 };
 
 /** Product labels and clipboard error handling for the shared notification stack. */
 export function ToastHost(props: { inOverlay?: boolean; bottomOffset?: number } = {}) {
   return <UiTheme.Provider value={componentAppearance()}>
-    <SharedToastHost {...toastOptions} inOverlay={props.inOverlay} bottomOffset={props.bottomOffset ?? defaultDesktopToastBottomOffset()} compact={compactLayout()} />
+    <SharedToastHost
+      {...toastOptions}
+      inOverlay={props.inOverlay}
+      bottomOffset={props.bottomOffset ?? (props.inOverlay ? overlayToastBottomOffset() : 0)}
+      compact={compactLayout()}
+    />
   </UiTheme.Provider>;
 }

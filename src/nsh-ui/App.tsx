@@ -313,6 +313,7 @@ import {
   SelectDropdown,
   ModalDialog,
   ToastHost,
+  overlayToastBottomOffset,
   pushToast,
   registerEscapeDismiss,
   type DropdownMenuItem,
@@ -4365,6 +4366,10 @@ function StudioApp() {
  * once a device is connected.
  */
 function App() {
+  effect(() => {
+    overlayToastBottomOffset.set(!compactShell() && sidebarDocked() ? 48 : 0);
+  });
+  cleanup(() => overlayToastBottomOffset.set(0));
   const toastBottomOffset = computed(() => {
     if (!compactShell()) return sidebarDocked() ? 48 : 0;
     if (auxPaneOpen() && auxFillsScene()) return 0;
