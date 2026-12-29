@@ -999,8 +999,9 @@ export function SkillsScene(props: { embedded?: boolean }) {
 
   return (
     <View
+      testID="skills-scene"
       onLayout={trackStudioWidth}
-      style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: "column", backgroundColor: palette().canvas }}
+      style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: "column" }}
     >
       <Scroll wheelLineHeight={desktopWheelLineHeight()} smoothWheel style={{ flex: 1, minHeight: 0 }}>
         <If

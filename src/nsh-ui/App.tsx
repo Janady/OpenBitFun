@@ -2881,15 +2881,11 @@ const sidebarPresentation = computed(() => {
 const overlayDrawerOpen = signal(false);
 const sidebarDocked = computed(() => sidebarPresentation() === "docked" && dockedSidebarOpen());
 const drawerOpen = computed(() => sidebarDocked() || overlayDrawerOpen());
-// Keep both wallpaper owners outside the keyed scene swap. Opening Settings
-// replaces the foreground only, even for a conversation-only player.
-const sessionBackdrop = computed(() => {
-  const group = sceneGroupKey();
-  return group === "settings" || (group === "sessions" && !compactChatOpen());
-});
-const workspaceBackdrop = computed(() =>
-  (sessionBackdrop() || (sceneGroupKey() === "all-sessions" && !compactChatOpen())) && hasWorkspaceMedia(),
-);
+// Backgrounds belong to physical surfaces, never the tab in SmoothSwap.
+// Compact chat owns a separate surface. On phones the session list occupies
+// the navigation region instead of the main pane.
+const workspaceBackdrop = computed(() => !compactChatOpen() && hasWorkspaceMedia());
+const mainPaneBackdrop = computed(() => !compactChatOpen() && !(compactShell() && sceneGroupKey() === "all-sessions"));
 
 function toggleDrawer(): void {
   switch (sidebarPresentation()) {
@@ -2995,7 +2991,7 @@ const backdropFrame = computed(() => {
   const full = auxPaneOpen() && auxFillsScene();
   const docked = auxPaneOpen() && !auxAsOverlay() && !auxAsSheet();
   return {
-    session: sessionBackdrop() && !full && skin?.corners,
+    session: mainPaneBackdrop() && !full && skin?.corners,
     navigation: sidebarDocked() && skin?.navigation?.corners,
     auxiliary: docked && skin?.auxiliary?.corners ? auxPaneSide() : undefined,
   };
@@ -3005,8 +3001,16 @@ const auxAtCanvasRight = computed(() =>
   auxPaneOpen() && (auxFillsScene() || (auxPaneSide() === "right" && !auxAsSheet())),
 );
 
+// Inline and standalone tab bars occupy the same main pane. Only span the
+// entire canvas when the window controls or a leading inspector require it.
+const mainPaneLeads = computed(() =>
+  !auxPaneOpen() || (!auxFillsScene() && (auxPaneSide() !== "left" || auxAsSheet())),
+);
+const canvasWideTitleBar = computed(() =>
+  !mainPaneLeads() || pageDrawsWindowControls() || (auxAtCanvasRight() && toolbarRightInset() > 0),
+);
 const sceneCanHostNavigation = computed(() => {
-  if (auxPaneOpen() && (auxFillsScene() || (auxPaneSide() === "left" && !auxAsSheet()))) return false;
+  if (!mainPaneLeads()) return false;
   switch (sceneGroupKey()) {
     case "sessions": return !compactChatOpen();
     case "openbitfun": return openBitFunSceneReady() && Boolean(activeConversationId());
@@ -3175,7 +3179,6 @@ function SceneTopBar() {
         flexDirection: "row",
         alignItems: "center",
         gap: space.sm,
-        backgroundColor: palette().canvas,
         borderBottomWidth: layout.chromeBorderWidth,
         borderColor: palette().borderSubtle,
       }}
@@ -4161,20 +4164,11 @@ function StudioApp() {
         radius={layout.canvasRadius} fill={workspaceBackdrop() ? "transparent" : palette().canvas}
         border={palette().borderSubtle} shadow={workspaceBackdrop() ? undefined : palette().shadowSceneEdge}
       >
-        <If
-          when={!compactShell()}
-          else={
-            <View style={{ flexShrink: 0, paddingTop: safeArea().top,
-              backgroundColor: workspaceBackdrop() ? "transparent" : palette().canvas }}>
-              <If when={activeScene() !== "sessions" && !(auxPaneOpen() && auxFillsScene())}>
-                <PhoneTopBar />
-              </If>
-            </View>
-          }
-        >
-          <If when={showSceneTopBar()}>
-            <SceneTopBar />
-          </If>
+        <If when={compactShell()}>
+          <View style={{ flexShrink: 0, height: safeArea().top }} />
+        </If>
+        <If when={!compactShell() && showSceneTopBar() && canvasWideTitleBar()}>
+          <SceneTopBar />
         </If>
 
         <PhoneEdgeBackGesture enabled={compactShell()}>
@@ -4189,7 +4183,9 @@ function StudioApp() {
                 onFileDrop={event => void handleSceneFileDrop(event.uris)}
                 style={{ flexDirection: "column", overflow: "visible" }}
               >
-                <If when={sessionBackdrop()}><SessionSkin /></If>
+                <If when={mainPaneBackdrop()}><SessionSkin /></If>
+                <If when={compactShell() && activeScene() !== "sessions"}><PhoneTopBar /></If>
+                <If when={!compactShell() && showSceneTopBar() && !canvasWideTitleBar()}><SceneTopBar /></If>
                 <ErrorBoundary
                   fallback={(error, reset) => (
                     <>

@@ -4,7 +4,7 @@
   "title": "OpenBitFun Playbook",
   "origin": "https://playbook.openbitfun.com",
   "source": "src/shared/interactive-capabilities/catalog.json",
-  "digest": "2d86d71058ee7ed4306eb559c9979ae32409e8aa9b4fab2c2311378d4bba3c1e",
+  "digest": "fd2f16b4c6f2ad9c9fb828259f9b00a7c2de40b59d6fe54ee51b6e806d5dd054",
   "ownerDigest": "82d91507f8fa5a7a688ace700774274e8d97412cf12a4253b025de293fa0e985",
   "searchAcceptance": [
     {
@@ -39829,7 +39829,7 @@
         "把外观主题改成跟随系统",
         "把界面语言切成英文",
         "帮我删除之前创建的深海主题",
-        "把我上传的 MP4 设为当前主题的会话背景",
+        "把我上传的 MP4 设为当前主题的主区域背景",
         "为当前主题画一个纸飞机发送图标，把左侧栏的设置图标换成我上传的 SVG"
       ],
       "agentExamplesEn": [
@@ -39840,7 +39840,7 @@
         "Set the theme to follow system appearance",
         "Change the interface language to English",
         "Delete the custom Deep Ocean theme",
-        "Use my uploaded MP4 as the chat background for the current theme",
+        "Use my uploaded MP4 as the main pane background for the current theme",
         "Draw a paper plane for the send icon and use my SVG for Settings in the navigation pane"
       ],
       "destination": {
@@ -41670,8 +41670,8 @@
           "id": "theme-media",
           "titleZh": "更换或移除主题背景",
           "titleEn": "Change or remove a theme background",
-          "descriptionZh": "使用全局背景让一张图片或一个视频连续铺满三个区域，或单独修改某一区域。支持本机 MP4、WebM 视频及 WebP、PNG、JPEG 图片。在 value_object 中传入 customThemes 中的准确 id、region 和 media，设置全局背景时使用 workspace，移除时用 clear=true 代替 media 即可恢复分区背景。",
-          "descriptionEn": "Span the workspace with one continuous background or change a single region of a custom theme. Supports local MP4, WebM, WebP, PNG and JPEG files. In value_object use the exact id from customThemes, region and media. Use workspace for one continuous background. Clear it with clear=true instead of media to restore region backgrounds.",
+          "descriptionZh": "在 value_object 中传入 customThemes 中的准确 id、region 和 media。region 选 workspace 时，一张图片或一个视频横跨三栏。session 指会话、资料库和设置等标签页共用的主区域，navigation 指导航栏，auxiliary 指工具面板。支持本机 MP4、WebM 视频及 WebP、PNG、JPEG 图片。移除背景时用 clear=true 代替 media，移除全局背景后恢复各区背景。",
+          "descriptionEn": "In value_object send the exact id from customThemes, region and media. Use workspace for one continuous background across all panes, session for the main pane shared by chat, Library, Settings and other tabs, navigation for the sidebar or auxiliary for the tools pane. Supports local MP4, WebM, WebP, PNG and JPEG files. Replace media with clear=true to remove a background. Clearing workspace restores individual pane backgrounds.",
           "valueSchema": {
             "type": "object",
             "properties": {
@@ -42064,7 +42064,7 @@
         "把外观主题改成跟随系统",
         "把界面语言切成英文",
         "帮我删除之前创建的深海主题",
-        "把我上传的 MP4 设为当前主题的会话背景",
+        "把我上传的 MP4 设为当前主题的主区域背景",
         "为当前主题画一个纸飞机发送图标，把左侧栏的设置图标换成我上传的 SVG",
         "Use a graphite sidebar with a yellow cut-corner selection and a frosted tool panel with hazard stripes",
         "Create and apply an industrial skin with yellow accents, cut corners on buttons and the composer, a fine grid, hazard stripes, and a slow scan",
@@ -42073,7 +42073,7 @@
         "Set the theme to follow system appearance",
         "Change the interface language to English",
         "Delete the custom Deep Ocean theme",
-        "Use my uploaded MP4 as the chat background for the current theme",
+        "Use my uploaded MP4 as the main pane background for the current theme",
         "Draw a paper plane for the send icon and use my SVG for Settings in the navigation pane"
       ],
       "docsUrl": "https://playbook.openbitfun.com/capabilities/setting.application.appearance/"

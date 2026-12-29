@@ -1,5 +1,5 @@
 {
-  "digest": "2d86d71058ee7ed4306eb559c9979ae32409e8aa9b4fab2c2311378d4bba3c1e",
+  "digest": "fd2f16b4c6f2ad9c9fb828259f9b00a7c2de40b59d6fe54ee51b6e806d5dd054",
   "capabilities": [
     {
       "id": "feature.home-search",
@@ -3271,7 +3271,7 @@
         "把外观主题改成跟随系统",
         "把界面语言切成英文",
         "帮我删除之前创建的深海主题",
-        "把我上传的 MP4 设为当前主题的会话背景",
+        "把我上传的 MP4 设为当前主题的主区域背景",
         "为当前主题画一个纸飞机发送图标，把左侧栏的设置图标换成我上传的 SVG",
         "Use a graphite sidebar with a yellow cut-corner selection and a frosted tool panel with hazard stripes",
         "Create and apply an industrial skin with yellow accents, cut corners on buttons and the composer, a fine grid, hazard stripes, and a slow scan",
@@ -3280,7 +3280,7 @@
         "Set the theme to follow system appearance",
         "Change the interface language to English",
         "Delete the custom Deep Ocean theme",
-        "Use my uploaded MP4 as the chat background for the current theme",
+        "Use my uploaded MP4 as the main pane background for the current theme",
         "Draw a paper plane for the send icon and use my SVG for Settings in the navigation pane"
       ],
       "destination": {

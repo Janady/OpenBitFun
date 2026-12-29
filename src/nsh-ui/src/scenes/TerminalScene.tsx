@@ -105,7 +105,7 @@ import {
 } from "../ui/primitives";
 import { RemoteWorkspaceStatusBanner } from "../ui/RemoteWorkspaceStatusBanner";
 import { createSceneWidth, DocumentTabSurface, documentTabStyle, toolBarStyle, WORKBENCH_TOUCH_MIN } from "../ui/workbenchLayout";
-import { paneSelectionFill, paneSelectionText, toolCanvas } from "../ui/skinStyle";
+import { paneSelectionFill, paneSelectionText } from "../ui/skinStyle";
 import { ToolbarSeparator } from "../ui/Toolbar";
 import { createTerminalColorOutput, encodeTerminalPaste } from "../ui/terminalColors";
 
@@ -674,7 +674,12 @@ function TerminalViewport(props: TerminalViewportProps) {
         onSelectionChange={event => selectedText.set(event.text)}
         onContextMenu={viewportMenuTrigger.onContextMenu}
         onLongPress={viewportMenuTrigger.onLongPress}
-        style={{ flex: 1, minHeight: 0, minWidth: 0 }}
+        style={{
+          flex: 1, minHeight: 0, minWidth: 0,
+          // Keep measuring the grid while attaching, without exposing the
+          // previous workspace's scrollback behind a transparent empty state.
+          visibility: visibleTerminalTabs().some(tab => tab.id === terminalId()) ? "visible" : "hidden",
+        }}
         onFocusIn={() => {
           viewportFocused.set(true);
           viewport.focus();
@@ -899,7 +904,6 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
         minHeight: 0,
         minWidth: 0,
         flexDirection: "column",
-        backgroundColor: toolCanvas(),
       }}
     >
       <If when={!props.compact}>
@@ -1280,7 +1284,7 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
           minHeight: 0,
           minWidth: 0,
           position: "relative",
-          backgroundColor: visibleTerminalTabs().length > 0 ? palette().canvas : toolCanvas(),
+          backgroundColor: visibleTerminalTabs().length > 0 ? palette().canvas : undefined,
           padding: space.sm,
         }}
       >
@@ -1306,7 +1310,6 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
               left: 0,
               right: 0,
               bottom: 0,
-              backgroundColor: toolCanvas(),
               alignItems: "center",
               justifyContent: "center",
               padding: props.compact ? space.lg : space.x3l,

@@ -1641,7 +1641,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "settings.appearance.mediaReuse": "立即使用{{region}}背景",
   "settings.appearance.mediaCovered": "全域背景正覆蓋此區域。移除「全域」裡的背景後，即可看到在此設定的背景。",
   "settings.appearance.mediaRestore": "儲存後將移除全域背景，恢復各區域原有的背景。",
-  "settings.appearance.mediaSession": "對話",
+  "settings.appearance.mediaSession": "主區域",
   "settings.appearance.mediaNavigation": "導覽列",
   "settings.appearance.mediaAuxiliary": "工具面板",
   "settings.appearance.mediaEmpty": "未設定背景檔案",

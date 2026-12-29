@@ -2208,7 +2208,6 @@ function SessionHeaderBar(props: {
         paddingBottom: toolbarBottomPadding(),
         justifyContent: "center",
         gap: space.hair,
-        backgroundColor: activeSkin() ? tintedInk(palette().canvas, 0.62) : palette().canvas,
         borderBottomWidth: layout.chromeBorderWidth,
         borderColor: props.bordered?.() ? palette().borderSubtle : "transparent",
         flexShrink: 0,
@@ -8941,7 +8940,6 @@ function ComposerOverlays() {
 
 /** Shared outer pane shell reused identically by Primary, Secondary Split, and BTW sessions. */
 function SessionPaneShell(props: {
-  hasHistory: boolean;
   column: ReturnType<typeof createSessionColumn>;
   travel: PaneTravel;
   widthSession: () => string | null;
@@ -8971,8 +8969,6 @@ function SessionPaneShell(props: {
       style={{
         minHeight: 0,
         flexDirection: "column",
-        backgroundColor: WorkspaceMediaContext()() ? "transparent"
-          : activeSkin() ? props.hasHistory ? tintedInk(palette().canvas, 0.68) : "transparent" : palette().canvas,
         transform: [{ translateX: props.travel.pane.offset }],
         ...props.style(),
       }}
@@ -15668,7 +15664,6 @@ function SessionPaneHeader(props: {
               flexDirection: "row",
               alignItems: "center",
               gap: space.xs,
-              backgroundColor: palette().canvas,
             }}
           >
             <TouchTargetButton
@@ -16599,7 +16594,6 @@ function SessionPane(props: {
         column={column}
         travel={travel}
         widthSession={() => compact ? null : model.contextSessionKey()}
-        hasHistory={model.turns().length > 0}
         testID={compact ? undefined : model.ids.paneTestID}
         controlsTestID={model.ids.controlsTestID}
         accessibilityLabel={model.ids.accessibilityLabel}

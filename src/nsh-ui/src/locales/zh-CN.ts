@@ -1641,7 +1641,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "settings.appearance.mediaReuse": "立即使用{{region}}背景",
   "settings.appearance.mediaCovered": "全局背景正在覆盖此区域。移除“全局”里的背景后，即可看到此处设置的背景。",
   "settings.appearance.mediaRestore": "保存后将移除全局背景，恢复各区域原有的背景。",
-  "settings.appearance.mediaSession": "会话",
+  "settings.appearance.mediaSession": "主区域",
   "settings.appearance.mediaNavigation": "导航栏",
   "settings.appearance.mediaAuxiliary": "工具面板",
   "settings.appearance.mediaEmpty": "未设置背景文件",

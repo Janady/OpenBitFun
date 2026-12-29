@@ -1642,7 +1642,7 @@ export const enUSMessages = {
   "settings.appearance.mediaReuse": "Use {{region}} background now",
   "settings.appearance.mediaCovered": "The global background covers this area. Remove it under Global to see this background.",
   "settings.appearance.mediaRestore": "Save to remove the global background and restore each area’s own background.",
-  "settings.appearance.mediaSession": "Chat",
+  "settings.appearance.mediaSession": "Main pane",
   "settings.appearance.mediaNavigation": "Sidebar",
   "settings.appearance.mediaAuxiliary": "Tools",
   "settings.appearance.mediaEmpty": "No background file",

@@ -185,7 +185,7 @@ import {
   StackBackButton,
   WORKBENCH_TOUCH_MIN,
 } from "../ui/workbenchLayout";
-import { navigationAppearance, paneSelectionFill, paneSelectionText, toolCanvas, toolRowStyle } from "../ui/skinStyle";
+import { navigationAppearance, paneSelectionFill, paneSelectionText, toolRowStyle } from "../ui/skinStyle";
 
 export interface GitSceneProps {
   compact?: boolean;
@@ -700,7 +700,6 @@ function WorkingCopyView(props: { compact?: boolean; stacked?: boolean; aux?: bo
           flexShrink: singlePane() ? 1 : 0,
           overflow: "hidden",
           flexDirection: "column",
-          backgroundColor: toolCanvas(),
         }}
       >
         <If when={!clean()}>
@@ -1233,7 +1232,7 @@ function WorkingCopyView(props: { compact?: boolean; stacked?: boolean; aux?: bo
           minHeight: 0,
           overflow: "hidden",
           flexDirection: "column",
-          backgroundColor: selectedGitFile() ? palette().canvas : toolCanvas(),
+          backgroundColor: selectedGitFile() ? palette().canvas : undefined,
         }}
       >
         <If when={props.stacked}>
@@ -1418,7 +1417,6 @@ function BranchesView(props: { compact?: boolean }) {
         minHeight: 0,
         minWidth: 0,
         alignItems: "center",
-        backgroundColor: toolCanvas(),
       }}
     >
       <View
@@ -2279,7 +2277,6 @@ function HistoryView(props: { compact?: boolean; stacked?: boolean }) {
         minWidth: 0,
         overflow: "hidden",
         flexDirection: props.compact ? "column" : "row",
-        backgroundColor: toolCanvas(),
       }}
     >
       {/* Stacked: a selected commit is pushed over the list (back clears the selection). */}
@@ -2460,7 +2457,6 @@ function WorktreesView(props: { compact?: boolean }) {
         minHeight: 0,
         minWidth: 0,
         alignItems: "center",
-        backgroundColor: toolCanvas(),
       }}
     >
       <View
@@ -2970,7 +2966,6 @@ export function GitScene(props: GitSceneProps = {}) {
         minHeight: 0,
         overflow: "hidden",
         flexDirection: "column",
-        backgroundColor: toolCanvas(),
       }}
     >
       <If when={!props.compact}>
