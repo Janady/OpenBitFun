@@ -190,6 +190,7 @@ import {
   WorkspaceMediaContext,
   activePaneSkin,
   regionPalette,
+  regionSkin,
   appearanceId,
   appearanceMode,
   concentricRadius,
@@ -222,6 +223,7 @@ import {
   uiFontScale,
   uiFontWeight,
 } from "./src/theme";
+import { BackdropFrame } from "./src/ui/SkinBackdrop";
 import { hasWorkspaceMedia, SessionSkin, SkinMediaPrompt, WorkspaceSkin } from "./src/ui/SessionSkin";
 import { navigationAppearance, paneSelectionText, skinPaint, skinSurfaceStyle, toolCanvas, toolRowStyle } from "./src/ui/skinStyle";
 import { applyAppearance, loadAppearance, syncAppearanceFromHost } from "./src/themeStore";
@@ -2989,6 +2991,17 @@ const auxAsSheet = computed(() => {
   return canvasAllowance < (twoSessionPanes() ? layout.splitCanvasMinWidth : dockedCanvasMinWidth());
 });
 
+const backdropFrame = computed(() => {
+  const skin = regionSkin("session");
+  const full = auxPaneOpen() && auxFillsScene();
+  const docked = auxPaneOpen() && !auxAsOverlay() && !auxAsSheet();
+  return {
+    session: sessionBackdrop() && !full && skin?.corners,
+    navigation: sidebarDocked() && skin?.navigation?.corners,
+    auxiliary: docked && skin?.auxiliary?.corners ? auxPaneSide() : undefined,
+  };
+});
+
 const auxAtCanvasRight = computed(() =>
   auxPaneOpen() && (auxFillsScene() || (auxPaneSide() === "right" && !auxAsSheet())),
 );
@@ -4104,6 +4117,7 @@ function StudioApp() {
         backgroundColor: palette().chromeBg,
       }}
     >
+      <BackdropFrame.Provider value={backdropFrame}>
       <WorkspaceMediaContext.Provider value={workspaceBackdrop}>
       <If when={workspaceBackdrop()}><WorkspaceSkin /></If>
       {/* Left Recessed Navigation Chrome */}
@@ -4276,6 +4290,7 @@ function StudioApp() {
         </If>
       </WorkbenchCanvas>
       </WorkspaceMediaContext.Provider>
+      </BackdropFrame.Provider>
 
       <If when={auxAsSheet()}>
         <AuxPaneSheet />

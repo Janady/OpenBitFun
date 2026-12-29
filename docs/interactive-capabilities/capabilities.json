@@ -4,8 +4,8 @@
   "title": "OpenBitFun Playbook",
   "origin": "https://playbook.openbitfun.com",
   "source": "src/shared/interactive-capabilities/catalog.json",
-  "digest": "2eee8be1153126de48ecae8c42d082dac868a2101a85a5da964115d1b2f318fb",
-  "ownerDigest": "4d996e30395154654d5929fd2bee8387d202d008ea45e35d7122bf39c0a9a126",
+  "digest": "31763ee0eceb7f1c5a7230bc30b4832e9c607d1e259b775325b89553332f4e8d",
+  "ownerDigest": "4f9d561d4ee14d18bad8f4d2769ebb1d546172d8d623ddb60885d8a4cc360e5c",
   "searchAcceptance": [
     {
       "id": "native-office-generation",
@@ -16685,6 +16685,7 @@
           },
           "skin": {
             "additionalProperties": false,
+            "description": "Choose only effects supported by the request or reference. Stripes, glow and motion are optional. Avoid repeating decorations across panes. To remove corner marks, turn off corners in the session and both existing panes, preserving every other field.",
             "properties": {
               "auxiliary": {
                 "additionalProperties": false,
@@ -16726,6 +16727,7 @@
                     "type": "string"
                   },
                   "corners": {
+                    "description": "Decorative marks at the four corners of this region. Omit by default. Enable only when explicitly requested or clearly visible in the reference for this region. A cut control shape is independent.",
                     "type": "boolean"
                   },
                   "font": {
@@ -17711,6 +17713,7 @@
                 "type": "object"
               },
               "corners": {
+                "description": "Decorative marks at the four corners of this region. Omit by default. Enable only when explicitly requested or clearly visible in the reference for this region. A cut control shape is independent.",
                 "type": "boolean"
               },
               "font": {
@@ -17816,6 +17819,7 @@
                     "type": "string"
                   },
                   "corners": {
+                    "description": "Decorative marks at the four corners of this region. Omit by default. Enable only when explicitly requested or clearly visible in the reference for this region. A cut control shape is independent.",
                     "type": "boolean"
                   },
                   "font": {
@@ -40216,6 +40220,7 @@
               },
               "skin": {
                 "additionalProperties": false,
+                "description": "Choose only effects supported by the request or reference. Stripes, glow and motion are optional. Avoid repeating decorations across panes. To remove corner marks, turn off corners in the session and both existing panes, preserving every other field.",
                 "properties": {
                   "auxiliary": {
                     "additionalProperties": false,
@@ -40257,6 +40262,7 @@
                         "type": "string"
                       },
                       "corners": {
+                        "description": "Decorative marks at the four corners of this region. Omit by default. Enable only when explicitly requested or clearly visible in the reference for this region. A cut control shape is independent.",
                         "type": "boolean"
                       },
                       "font": {
@@ -41242,6 +41248,7 @@
                     "type": "object"
                   },
                   "corners": {
+                    "description": "Decorative marks at the four corners of this region. Omit by default. Enable only when explicitly requested or clearly visible in the reference for this region. A cut control shape is independent.",
                     "type": "boolean"
                   },
                   "font": {
@@ -41347,6 +41354,7 @@
                         "type": "string"
                       },
                       "corners": {
+                        "description": "Decorative marks at the four corners of this region. Omit by default. Enable only when explicitly requested or clearly visible in the reference for this region. A cut control shape is independent.",
                         "type": "boolean"
                       },
                       "font": {

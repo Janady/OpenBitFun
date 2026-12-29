@@ -17,6 +17,7 @@ function Scene() {
     video: { ...look, pattern: "diagonal", motion: "particles", media: { kind: "video", src: "https://cdn.example.org/clip.mp4" } },
     dots: { ...look, pattern: "dots", motion: "pulse", media: undefined },
     lines: { ...look, pattern: "scanlines", motion: undefined, media: undefined },
+    cut: { shape: "cut", mediaOpacity: 25, spacing: 36, patternOpacity: 8 },
     preview: look,
     off: undefined,
   } satisfies Record<string, Skin | undefined>;

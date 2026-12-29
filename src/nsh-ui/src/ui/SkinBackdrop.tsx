@@ -1,5 +1,5 @@
 import {
-  Animated, Canvas, cleanup, createAnimatedValue, Image, lifecycle, platform, signal, Video, View, type ViewStyle,
+  Animated, Canvas, cleanup, context, createAnimatedValue, Image, lifecycle, platform, signal, Video, View, type ViewStyle,
 } from "nsh";
 import { tr } from "../i18n";
 import { customThemes, palette, resolvedAppearanceId, space, type Palette, type Skin, type SkinRegion } from "../theme";
@@ -8,6 +8,29 @@ import { isHeadlessMotionSync, MOTION_DURATION, motionReduced } from "./motion";
 import { pushToast } from "./overlays";
 import { EmbeddedMediaPlayer, wallpaperPaused } from "./FileMediaPlayer";
 import { useSkinTransfer, useWallpaper } from "./skinMedia";
+
+type Frame = { session?: boolean; navigation?: boolean; auxiliary?: "left" | "right" | "bottom" };
+export const BackdropFrame = context<() => Frame>(() => ({}));
+
+export function previewFrame(skin?: Skin): Frame {
+  return { session: skin?.corners, navigation: skin?.navigation?.corners,
+    auxiliary: skin?.auxiliary?.corners ? "right" : undefined };
+}
+
+/** Adjacent marked panes share one frame. Floating panes and drawers stand alone. */
+export function frameCorner(frame: Frame, region: SkinRegion, left: boolean, top: boolean): boolean {
+  const { navigation, session, auxiliary } = frame;
+  if (region === "navigation") return !navigation || left || (!session && !auxiliary);
+  if (region === "session") {
+    if (left && (navigation || auxiliary === "left")) return false;
+    if (!left && auxiliary === "right") return false;
+    return top || auxiliary !== "bottom";
+  }
+  if (!auxiliary) return true;
+  if (left && navigation) return false;
+  if (!session) return true;
+  return auxiliary === "bottom" ? !top : auxiliary === "left" ? left : !left;
+}
 
 const layer = {
   position: "absolute", left: 0, top: 0, width: "100%", height: "100%", pointerEvents: "none",
@@ -128,6 +151,7 @@ function SkinMotion(props: { kind: NonNullable<Skin["motion"]>; ink: string; can
 /** A skin lives behind its scene. Gallery swatches use their own palette and
  * never fetch artwork, mount a player, or schedule animation. */
 export function SkinBackdrop(props: { skin: Skin; preview?: boolean; colors?: Palette; region?: SkinRegion; workspace?: boolean; overlay?: boolean }) {
+  const frame = BackdropFrame();
   const colors = () => props.colors ?? palette();
   const pane = () => !!props.region && props.region !== "session";
   const suffix = () => props.workspace ? "-workspace" : pane() ? "-" + props.region : "";
@@ -206,14 +230,16 @@ export function SkinBackdrop(props: { skin: Skin; preview?: boolean; colors?: Pa
           ctx.fill();
         }
         if (corners) {
-          const inset = (props.preview ? space.xs : space.md) + 0.5;
-          const arm = Math.min(props.preview ? space.sm : space.x3l, Math.min(width, height) / 8);
+          const inset = (props.preview ? space.hair : space.xs) + 0.5;
+          const arm = Math.min(props.preview ? space.xs : space.sm, Math.min(width, height) / 8);
+          const edges = frame();
           ctx.strokeStyle = colors().accent;
-          ctx.globalAlpha = 0.58;
+          ctx.globalAlpha = 0.34;
           ctx.lineWidth = 1;
           ctx.beginPath();
           for (const dx of [1, -1]) {
             for (const dy of [1, -1]) {
+              if (!frameCorner(edges, props.region ?? "session", dx === 1, dy === 1)) continue;
               const x = dx === 1 ? inset : width - inset;
               const y = dy === 1 ? inset : height - inset;
               ctx.moveTo(x + dx * arm, y);

@@ -488,6 +488,24 @@ fn claw_routes_theme_creation_and_selection_through_product_control() {
 }
 
 #[test]
+fn claw_keeps_decorations_opt_in_and_independent_of_control_shapes() {
+    let prompt = agent_prompt("claw_mode").expect("Claw prompt");
+    for required in [
+        "Omit `corners` by default",
+        "explicitly asks for those marks or the reference clearly shows them",
+        "avoid repeating them across panes",
+        "`shape: \"cut\"` for clipped controls",
+        "set `corners` to `false` wherever present in `skin`, `skin.navigation` and `skin.auxiliary`",
+        "Preserve every other field",
+        "`stripes`, `glow` and motion off by default",
+    ] {
+        assert!(prompt.contains(required), "missing Claw guidance: {required}");
+    }
+    assert!(!prompt.contains("stripes and corner marks for an industrial look"));
+    assert!(!prompt.contains("use native decoration"));
+}
+
+#[test]
 fn standard_prompt_respects_runtime_permissions_and_available_capabilities() {
     let prompt = agent_prompt("standard_mode").expect("Standard prompt");
     for required in [

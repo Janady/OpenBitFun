@@ -140,7 +140,11 @@ fn custom_theme() -> ProductControlValueSchema {
             "pattern": {"type": "string", "enum": ["grid", "dots", "diagonal", "scanlines"]},
             "patternOpacity": {"type": "integer", "minimum": 2, "maximum": 30, "description": "Percent. Defaults to 8."},
             "spacing": {"type": "integer", "minimum": 12, "maximum": 96, "description": "Pattern spacing in points. Defaults to 36."},
-            "corners": {"type": "boolean"}, "stripes": {"type": "boolean"},
+            "corners": {
+                "type": "boolean",
+                "description": "Decorative marks at the four corners of this region. Omit by default. Enable only when explicitly requested or clearly visible in the reference for this region. A cut control shape is independent."
+            },
+            "stripes": {"type": "boolean"},
             "motion": {"type": "string", "enum": ["scan", "pulse", "particles"]},
             "media": skin_media(),
             "mediaOpacity": {"type": "integer", "minimum": 5, "maximum": 60, "description": "Percent. Defaults to 25."}
@@ -153,6 +157,7 @@ fn custom_theme() -> ProductControlValueSchema {
         pane["properties"][key] = color.clone();
     }
     pane["properties"]["selectedShape"] = shape.clone();
+    skin["description"] = json!("Choose only effects supported by the request or reference. Stripes, glow and motion are optional. Avoid repeating decorations across panes. To remove corner marks, turn off corners in the session and both existing panes, preserving every other field.");
     skin["properties"]["controls"] = skin_controls(&shape, &color);
     skin["properties"]["workspaceMedia"] = skin_media();
     skin["properties"]["composerShape"] = shape.clone();
@@ -2602,6 +2607,36 @@ mod tests {
             json!({"id":"custom-a","region":"session","clear":false}),
         ] {
             assert!(option.validate_value(&edit).is_err());
+        }
+    }
+
+    #[test]
+    fn skin_corner_marks_are_optional_in_every_region_and_independent_of_cut_shapes() {
+        let schema = custom_theme();
+        let skin = &schema.properties.as_ref().unwrap()["skin"];
+        for region in [
+            skin,
+            &skin["properties"]["navigation"],
+            &skin["properties"]["auxiliary"],
+        ] {
+            let corners = &region["properties"]["corners"];
+            assert_eq!(corners["type"], "boolean");
+            assert!(corners.get("default").is_none());
+            let hint = corners["description"].as_str().unwrap();
+            assert!(hint.contains("Omit by default"));
+            assert!(hint.contains("explicitly requested or clearly visible in the reference"));
+            assert!(hint.contains("cut control shape is independent"));
+        }
+        let mut seed = json!({
+            "name":"Storm", "scheme":"dark", "background":"#112233", "accent":"#eeff44",
+            "skin":{"shape":"cut", "navigation":{"selectedShape":"cut"}, "auxiliary":{"buttonShape":"cut"}}
+        });
+        crate::product_control::validate_option_value(&schema, &seed).unwrap();
+        for enabled in [true, false] {
+            for path in ["/skin", "/skin/navigation", "/skin/auxiliary"] {
+                seed.pointer_mut(path).unwrap()["corners"] = json!(enabled);
+            }
+            crate::product_control::validate_option_value(&schema, &seed).unwrap();
         }
     }
 

@@ -544,7 +544,7 @@ import {
   type CustomTheme,
 } from "../theme";
 import { allowSkinMedia, externalSkinHost, skinMediaAllowed } from "../ui/SessionSkin";
-import { SkinBackdrop } from "../ui/SkinBackdrop";
+import { BackdropFrame, previewFrame, SkinBackdrop } from "../ui/SkinBackdrop";
 import { navigationAppearance, paneSelectionText, skinSurfaceStyle } from "../ui/skinStyle";
 import { UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearance";
 import { Button as SharedButton, FIELD_SAVE_MIN_WIDTH } from "../../../../design-system/packages/nsh-ui/src/controls";
@@ -6398,6 +6398,7 @@ function AppearanceSwatchGallery() {
                     gap: space.hair,
                   }}
                 >
+                  <BackdropFrame.Provider value={() => previewFrame(preset().skin)}>
                   <If when={preset().skin?.navigation} else={
                     <View
                       style={{
@@ -6520,6 +6521,7 @@ function AppearanceSwatchGallery() {
                   <If when={preset().skin?.auxiliary}>
                     {pane => <PanePreview region="auxiliary" skin={pane()} small />}
                   </If>
+                  </BackdropFrame.Provider>
                   {/* Check mark on the active preset */}
                   <If when={active()}>
                     <View
@@ -6689,9 +6691,11 @@ function AppearanceSection() {
             <If when={activeSkin()}>
               {skin => <View testID="skin-preview" style={{ height: 124, overflow: "hidden", position: "relative",
                 alignItems: "center", justifyContent: "center", gap: space.md, borderRadius: radii.lg }}>
+                <BackdropFrame.Provider value={() => previewFrame(skin())}>
                 <SkinBackdrop skin={skin()} preview />
                 <If when={skin().navigation}>{pane => <PanePreview region="navigation" skin={pane()} />}</If>
                 <If when={skin().auxiliary}>{pane => <PanePreview region="auxiliary" skin={pane()} />}</If>
+                </BackdropFrame.Provider>
                 <Text style={{ ...textStyle("sectionTitle", { color: palette().text }), numberOfLines: 1,
                   maxWidth: skin().navigation || skin().auxiliary ? "56%" : "75%" }}>
                   {appearancePresets().find(item => item.id === appearanceId())?.label}
