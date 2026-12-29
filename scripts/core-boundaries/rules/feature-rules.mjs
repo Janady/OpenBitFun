@@ -43,7 +43,9 @@ export const optionalDependencyFeatureOwnerRules = [
       'services-core optional implementation dependencies must stay behind their exact owner capability',
     dependencies: [
       { depName: 'tempfile', ownerFeatures: ['offline-renderer'] },
-      { depName: 'image', ownerFeatures: ['pet-packages', 'workspace-icons'] },
+      { depName: 'image', ownerFeatures: ['pet-packages', 'skin-icons', 'workspace-icons'] },
+      { depName: 'resvg', ownerFeatures: ['skin-icons'] },
+      { depName: 'svgtypes', ownerFeatures: ['skin-icons'] },
       { depName: 'zip', ownerFeatures: ['pet-packages'] },
       { depName: 'uuid', ownerFeatures: ['offline-renderer', 'pet-packages', 'resource-capacity', 'workspace-icons'] },
       { depName: 'aes-gcm', ownerFeatures: ['credential-vault'] },
@@ -951,6 +953,7 @@ export const coreClosedFeatureProfileRules = [
       'openbitfun-services-core/session-event-format',
       'openbitfun-services-core/permission',
       'openbitfun-services-core/runtime-ownership',
+      'openbitfun-services-core/skin-icons',
       'openbitfun-services-core/session-git',
       'openbitfun-services-core/token-usage-statistics',
       'openbitfun-services-core/workspace-text-runtime',
@@ -1772,6 +1775,13 @@ export const coreClosedFeatureProfileRules = [
     allowedTransitiveFeatureRefs: ['filesystem', 'local-storage', 'process-runtime'],
     exact: true,
     reason: 'workspace icon metadata must compose only the workspace catalog and bounded asset service',
+  },
+  {
+    manifestPath: 'src/crates/services/services-core/Cargo.toml',
+    featureName: 'skin-icons',
+    requiredFeatureRefs: ['dep:image', 'image/png', 'image/ico', 'dep:resvg', 'dep:svgtypes'],
+    exact: true,
+    reason: 'theme icons need only PNG and ICO codecs and static vector parsing and rendering',
   },
   {
     manifestPath: 'src/crates/services/services-core/Cargo.toml',

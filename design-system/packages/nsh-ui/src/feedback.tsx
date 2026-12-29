@@ -1,7 +1,7 @@
 import { cleanup, effect, Overlay, safeArea, Scroll, signal, split, View, windowSize, type JSX, type OverlayProps, type ScrollProps,
   type StyleProp, type TextStyle, type ViewProps, type ViewStyle } from "nsh";
 import { Dialog as NativeDialog, Popover, Sheet as NativeSheet, Toast as NativeToast, Tooltip as NativeTooltip } from "nsh/base";
-import { Glyph, sizeToken, space, TextLabel, textRecipe, token, type GlyphArtwork } from "./appearance";
+import { Glyph, sizeToken, space, surfacePaint, TextLabel, textRecipe, token, type GlyphArtwork } from "./appearance";
 import { ScrollArea } from "./content";
 import { Button, IconButton } from "./controls";
 import { Spinner } from "./spinner";
@@ -114,7 +114,7 @@ export function Dialog(props: DialogProps) {
       alignItems: "center", justifyContent: "center", pointerEvents: "box-none",
     }}>
     <View style={[overlayFrameStyle("dialog"), { width: Math.max(0, width()),
-      maxHeight: maxHeight(), minHeight: 0, flexShrink: 1, overflow: "hidden", pointerEvents: "auto" }, props.style]}>
+      maxHeight: maxHeight(), minHeight: 0, flexShrink: 1, overflow: "hidden", pointerEvents: "auto" }, props.style, surfacePaint("dialog").style]}>
       <DialogHeader title={props.title} description={props.description} actions={props.headerActions} />
       <If when={props.children != null}><DialogBody scroll={props.scroll} contentStyle={{ paddingHorizontal: gutter() }}>
         {props.children}
@@ -146,11 +146,13 @@ export function DialogHeading(props: { children?: JSX.Element; style?: SurfaceSt
 }
 
 export function DialogTitle(props: { children?: JSX.Element; style?: StyleProp<TextStyle> }) {
-  return <TextLabel heading={2} style={[textRecipe("type.heading.dialog"), props.style]}>{props.children}</TextLabel>;
+  return <TextLabel heading={2} style={[textRecipe("type.heading.dialog"), props.style,
+    surfacePaint("dialog").ink ? { color: surfacePaint("dialog").ink } : undefined]}>{props.children}</TextLabel>;
 }
 
 export function DialogDescription(props: { children?: JSX.Element; style?: StyleProp<TextStyle> }) {
-  return <TextLabel tone="secondary" style={[textRecipe("type.body.sm"), props.style]}>{props.children}</TextLabel>;
+  return <TextLabel tone="secondary" style={[textRecipe("type.body.sm"), props.style,
+    surfacePaint("dialog").ink ? { color: surfacePaint("dialog").ink } : undefined]}>{props.children}</TextLabel>;
 }
 
 export function DialogHeaderLeading(props: { children?: JSX.Element; style?: SurfaceStyle }) {
@@ -197,8 +199,8 @@ export function OverlayRegion(props: { label?: string; style?: SurfaceStyle; chi
 }
 
 export function SelectionPopover(props: Parameters<typeof Popover>[0]) {
-  return <Popover {...props} popupStyle={[overlayFrameStyle("menu"), { padding: space(2), gap: space(2),
-    backgroundColor: token("color.surface.raised") }, props.popupStyle]} />;
+  return <Popover {...props} popupStyle={[overlayFrameStyle("picker"), { padding: space(2), gap: space(2),
+    backgroundColor: token("color.surface.raised") }, props.popupStyle, surfacePaint("picker").style]} />;
 }
 
 export function ConfirmDialog(props: {
@@ -263,7 +265,7 @@ export function Sheet(props: { open: boolean; title: string; description?: strin
     closeOnEscape={props.dismissible !== false} closeOnBackdropPress={props.dismissible !== false}
     popupStyle={[{ backgroundColor: token("color.surface.raised"), padding: space(4), borderRadius: sizeToken("overlay.dialog.surfaceRadius"),
       minHeight: 0, gap: space(3), borderWidth: 1, borderColor: token("color.border.subtle"),
-    }, props.style]} backdropStyle={{ backgroundColor: token("color.overlay.scrim") }}
+    }, props.style, surfacePaint("dialog").style]} backdropStyle={{ backgroundColor: token("color.overlay.scrim") }}
     onOpenChange={event => props.onOpenChange(event.open)} footer={props.footer}>
     <DialogHeader title={props.title} description={props.description} />
     <ScrollArea style={{ flexShrink: 1 }}>{props.children}</ScrollArea>
@@ -280,12 +282,12 @@ export function Tooltip(props: {
     backgroundColor: token("color.surface.raised"), borderWidth: 1, borderColor: token("color.border.subtle"), boxShadow: token("shadow.menu") });
   return <If when={!props.disabled && (props.interactive || props.openOnClick)} else={
     <View tooltip={props.disabled ? undefined : <NativeTooltip open={props.open} delay={props.delay} placement={props.placement}
-      onOpenChange={event => props.onOpenChange?.(event.open)} style={[paint(), props.style]}>{props.content}</NativeTooltip>}>
+      onOpenChange={event => props.onOpenChange?.(event.open)} style={[paint(), props.style, surfacePaint("tooltip").style]}>{props.content}</NativeTooltip>}>
       {props.children}
     </View>
   }>
     <Popover open={props.open} placement={props.placement} onOpenChange={event => props.onOpenChange?.(event.open)}
-      trigger={props.children} popupStyle={[paint(), props.style]}>{props.content}</Popover>
+      trigger={props.children} popupStyle={[paint(), props.style, surfacePaint("tooltip").style]}>{props.content}</Popover>
   </If>;
 }
 

@@ -30,7 +30,7 @@ import {
 } from "./motion";
 import { pushToast, ToastHost, registerEscapeDismiss } from "./overlays";
 import { IconButton, TooltipBubble, focusRingStyle } from "./primitives";
-import { Toolbar, ToolbarSeparator } from "./Toolbar";
+import { Toolbar, ToolbarSeparator, toolbarTextStyle } from "./Toolbar";
 
 export interface LightboxImage {
   src: string | (() => string);
@@ -470,15 +470,15 @@ export function ImageViewerSurface(props: ImageViewerSurfaceProps) {
           style={{ opacity: props.motion?.chrome, pointerEvents: expandedElsewhere() ? "none" : "auto" }}>
           <Toolbar size="sm" leading={<View style={{ flex: 1, minWidth: 0, flexDirection: "row",
             alignItems: "center", gap: space.sm }}>
-            <Text style={{ ...textStyle("caption", { color: palette().text }),
+            <Text style={{ ...toolbarTextStyle("caption", { color: palette().text }),
               fontWeight: uiFontWeight("600"), flexShrink: 1, numberOfLines: 1, textOverflow: "ellipsis-middle" }}>{props.fileName}</Text>
             <If when={(stageSize()?.width ?? 0) >= 560 ? naturalSize() : null}>{size =>
-              <Text style={{ ...textStyle("caption", { color: palette().textMuted, tabular: true }), flexShrink: 0 }}>
+              <Text style={{ ...toolbarTextStyle("caption", { color: palette().textMuted, tabular: true }), flexShrink: 0 }}>
                 {`${formatCount(size().width)} × ${formatCount(size().height)}`}
               </Text>}
             </If>
             <If when={(stageSize()?.width ?? 0) >= 560 && fileSize() > 0}>
-              <Text style={{ ...textStyle("caption", { color: palette().textMuted, tabular: true }), flexShrink: 0 }}>
+              <Text style={{ ...toolbarTextStyle("caption", { color: palette().textMuted, tabular: true }), flexShrink: 0 }}>
                 {formatBytes(fileSize())}
               </Text>
             </If>

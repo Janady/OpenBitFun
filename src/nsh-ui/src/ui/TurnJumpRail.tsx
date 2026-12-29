@@ -28,6 +28,7 @@ import {
   compactLayout,
   controlHeight,
   palette,
+  skinPaint,
   radii,
   space,
   lineBoxHeight,
@@ -434,6 +435,7 @@ function TurnJumpPreview(props: {
             borderColor: palette().borderStrong,
             backgroundColor: palette().surfaceElevated,
             boxShadow: palette().shadowOverlay,
+            ...skinPaint("tooltip").style,
             gap: space.xs,
             pointerEvents: "none",
           }}
@@ -441,7 +443,7 @@ function TurnJumpPreview(props: {
           <If when={current().prompt}>
             <Text
               style={{
-                color: palette().text,
+                color: skinPaint("tooltip").ink ?? palette().text,
                 fontSize: textSize(13),
                 lineHeight: textLineHeight(13, 1.4),
                 fontWeight: uiFontWeight("600"),
@@ -455,7 +457,7 @@ function TurnJumpPreview(props: {
           <If when={current().reply}>
             <Text
               style={{
-                color: palette().textSecondary,
+                color: skinPaint("tooltip").ink ?? palette().textSecondary,
                 fontSize: textSize(12),
                 lineHeight: textLineHeight(12, 1.45),
                 numberOfLines: 3,
@@ -476,7 +478,7 @@ function TurnJumpPreview(props: {
           >
             <Text
               style={{
-                color: palette().textMuted,
+                color: skinPaint("tooltip").ink ?? palette().textMuted,
                 fontSize: textSize(12),
                 lineHeight: textLineHeight(12, 1.3),
                 fontVariant: ["tabular-nums"],
@@ -488,7 +490,7 @@ function TurnJumpPreview(props: {
               {formatted => (
                 <Text
                   style={{
-                    color: palette().textMuted,
+                    color: skinPaint("tooltip").ink ?? palette().textMuted,
                     fontSize: textSize(12),
                     lineHeight: textLineHeight(12, 1.3),
                     fontVariant: ["tabular-nums"],
@@ -679,7 +681,7 @@ function TurnJumpGroupPopover(props: {
           style={{
             flex: 1,
             minWidth: 0,
-            color: palette().text,
+            color: skinPaint("picker").ink ?? palette().text,
             fontSize: textSize(12),
             lineHeight: textLineHeight(12, 1.35),
             fontWeight: uiFontWeight(isCurrent() ? "600" : "400"),
@@ -714,6 +716,7 @@ function TurnJumpGroupPopover(props: {
             borderColor: palette().borderStrong,
             backgroundColor: palette().surfaceElevated,
             boxShadow: palette().shadowOverlay,
+            ...skinPaint("picker").style,
             gap: space.xs,
           }}
         >
@@ -734,7 +737,7 @@ function TurnJumpGroupPopover(props: {
             <View style={{ flexDirection: "row", alignItems: "baseline", gap: space.chip, minWidth: 0 }}>
               <Text
                 style={{
-                  color: palette().text,
+                  color: skinPaint("picker").ink ?? palette().text,
                   fontSize: textSize(12),
                   lineHeight: textLineHeight(12, 1.3),
                   fontWeight: uiFontWeight("600"),
@@ -748,7 +751,7 @@ function TurnJumpGroupPopover(props: {
               </Text>
               <Text
                 style={{
-                  color: palette().textMuted,
+                  color: skinPaint("picker").ink ?? palette().textMuted,
                   fontSize: textSize(11),
                   lineHeight: textLineHeight(11, 1.3),
                   fontVariant: ["tabular-nums"],
@@ -761,7 +764,7 @@ function TurnJumpGroupPopover(props: {
               {span => (
                 <Text
                   style={{
-                    color: palette().textMuted,
+                    color: skinPaint("picker").ink ?? palette().textMuted,
                     fontSize: textSize(11),
                     lineHeight: textLineHeight(11, 1.3),
                     fontVariant: ["tabular-nums"],
@@ -799,6 +802,8 @@ function TurnJumpGroupPopover(props: {
               <Each of={subRanges()} key={sub => `${sub.startIndex}-${sub.endIndex}`}>
                 {(sub, subIdx) => {
                   const isSelected = () => resolvedSubRangeIndex() === subIdx();
+                  const hovered = signal(false);
+                  const paint = () => skinPaint("pickerItem", { selected: isSelected(), hovered: hovered() });
                   const hasActive = () => {
                     const active = props.activeIndex();
                     return active >= sub().startIndex && active <= sub().endIndex;
@@ -808,6 +813,8 @@ function TurnJumpGroupPopover(props: {
                       role="button"
                       accessibilityLabel={`turn-jump-subrange-${sub().startIndex + 1}-${sub().endIndex + 1}`}
                       accessibilityState={{ selected: isSelected() }}
+                      onMouseEnter={() => hovered.set(true)}
+                      onMouseLeave={() => hovered.set(false)}
                       onPress={() => {
                         props.onSelectSubRange(subIdx());
                         listRef?.scrollToOffset({ offset: 0, animated: false });
@@ -826,8 +833,9 @@ function TurnJumpGroupPopover(props: {
                         cursor: "pointer",
                         userSelect: "none",
                         ...pressTransition(MOTION_DURATION.fast),
+                        ...paint().style,
                       }}
-                      hoverStyle={{ backgroundColor: listRowHoverBg() }}
+                      hoverStyle={{ backgroundColor: paint().style?.backgroundColor ?? listRowHoverBg() }}
                       focusVisibleStyle={{ ...focusRingStyle(), outlineOffset: -1 }}
                     >
                       <If when={hasActive()}>
@@ -842,7 +850,7 @@ function TurnJumpGroupPopover(props: {
                       </If>
                       <Text
                         style={{
-                          color: isSelected() ? palette().text : palette().textMuted,
+                          color: paint().ink ?? (isSelected() ? palette().text : palette().textMuted),
                           fontSize: textSize(11),
                           lineHeight: textLineHeight(11, 1.25),
                           fontWeight: uiFontWeight(isSelected() ? "600" : "400"),
@@ -865,7 +873,7 @@ function TurnJumpGroupPopover(props: {
               <View style={{ paddingVertical: space.lg, alignItems: "center" }}>
                 <Text
                   style={{
-                    color: palette().textMuted,
+                    color: skinPaint("picker").ink ?? palette().textMuted,
                     fontSize: textSize(12),
                     lineHeight: textLineHeight(12, 1.35),
                   }}

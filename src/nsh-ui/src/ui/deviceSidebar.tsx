@@ -15,6 +15,7 @@
 import { cleanup, computed, effect, platform, signal, Text, untracked, View, type JSX, type Point, type ViewRef } from "nsh";
 import { TextLabel, UiTheme, textRecipe } from "../../../../design-system/packages/nsh-ui/src/appearance";
 import { NavigationHeading, NavigationItem, NavigationLabel } from "../../../../design-system/packages/nsh-ui/src/navigation";
+import { navigationAppearance, paneSelectionText, skinSurfaceStyle } from "./skinStyle";
 import { backendConnection, fleetActive, invokeCommand, invokeRawCommand, listenEvent } from "../bridge";
 import { assistantAvatarWritten } from "../assistantStore";
 import { agentLabel, isAcpAgentType } from "../agentModeStore";
@@ -209,25 +210,28 @@ function TreeRow(props: {
   const contextTrigger = createContextMenuTrigger(pos => setContextAt(pos));
   return (
     <>
-      <NavigationItem
-        label={props.accessibilityLabel}
-        testID={props.testID}
-        height={compactLayout() ? layout.touchTarget : undefined}
-        surfaceHeight={compactLayout() ? layout.phoneFieldHeight : undefined}
-        indent={props.indent}
-        selected={props.active}
-        expanded={props.expanded}
-        disabledReason={props.disabledReason}
-        tooltip={props.disabledReason && !compactLayout() ? <TooltipBubble text={props.disabledReason} /> : undefined}
-        onPress={props.onPress}
-        onHover={props.onHover}
-        onContextMenu={props.contextMenuItems ? contextTrigger.onContextMenu : undefined}
-        onLongPress={props.contextMenuItems ? contextTrigger.onLongPress : undefined}
-        leading={props.leading}
-        actions={props.trailing}
-      >
-        {props.children}
-      </NavigationItem>
+      <UiTheme.Provider value={navigationAppearance(props.active, componentChromeAppearance())}>
+        <NavigationItem
+          label={props.accessibilityLabel}
+          testID={props.testID}
+          height={compactLayout() ? layout.touchTarget : undefined}
+          surfaceHeight={compactLayout() ? layout.phoneFieldHeight : undefined}
+          indent={props.indent}
+          selected={props.active}
+          style={skinSurfaceStyle("navigation", { selected: props.active })}
+          expanded={props.expanded}
+          disabledReason={props.disabledReason}
+          tooltip={props.disabledReason && !compactLayout() ? <TooltipBubble text={props.disabledReason} /> : undefined}
+          onPress={props.onPress}
+          onHover={props.onHover}
+          onContextMenu={props.contextMenuItems ? contextTrigger.onContextMenu : undefined}
+          onLongPress={props.contextMenuItems ? contextTrigger.onLongPress : undefined}
+          leading={props.leading}
+          actions={props.trailing}
+        >
+          {props.children}
+        </NavigationItem>
+      </UiTheme.Provider>
       <If when={Boolean(props.contextMenuItems) && contextMounted()}>
         <ContextMenuOverlay
           open={Boolean(props.contextMenuItems && contextAt())}
@@ -258,6 +262,7 @@ function HoverActions(props: { visible: boolean; children: JSX.Element }) {
 /** A row's ⋯ menu on the chrome surface. */
 function RowMenuButton(props: {
   items: () => ReadonlyArray<DropdownMenuItem>;
+  ink?: string;
   accessibilityLabel: string;
   tooltip: string;
   label?: string;
@@ -274,7 +279,7 @@ function RowMenuButton(props: {
   return (
     <View ref={el => anchor.set(el)} style={{ flexShrink: 0 }}>
       <If when={props.label} else={
-        <IconButton icon="more" size={compactLayout() ? "sm" : "xs"} surface="chrome" active={open()}
+        <IconButton icon="more" iconColor={props.ink} size={compactLayout() ? "sm" : "xs"} surface="chrome" active={open()}
           tooltip={props.tooltip} accessibilityLabel={props.accessibilityLabel} onPress={() => setOpen(!open())} />
       }>
         {label => <Button label={label()} size="xs" variant="ghost" surface="chrome" trailingIcon="chevron-down"
@@ -350,7 +355,7 @@ function SessionRow(props: { node: DeviceTreeNode; workspaceId: string; row: Tre
         openSessionRow(props.row.sessionId, props.node.deviceId, props.workspaceId);
         props.onNavigate?.();
       }}
-      leading={<If when={shownMark(props.row.mark)}>{mark => <StateMark state={mark()} />}</If>}
+      leading={<If when={shownMark(props.row.mark)}>{mark => <StateMark state={mark()} ink={paneSelectionText(active())} />}</If>}
       contextMenuItems={() => sessionMenuItems(sessionTarget(props.row, props.node.deviceId, props.workspaceId))}
       onContextMenuOpenChange={open => menuOpen.set(open)}
       trailing={
@@ -364,7 +369,7 @@ function SessionRow(props: { node: DeviceTreeNode; workspaceId: string; row: Tre
                   tone="muted"
                   style={{
                     ...textRecipe("type.meta"),
-                    color: tintedInk(palette().textMuted, 0.72),
+                    color: paneSelectionText(active()) ?? tintedInk(palette().textMuted, 0.72),
                     fontVariant: ["tabular-nums"],
                     flexShrink: 0,
                     paddingLeft: space.xs,
@@ -380,6 +385,7 @@ function SessionRow(props: { node: DeviceTreeNode; workspaceId: string; row: Tre
           <HoverActions visible={true}>
             <RowMenuButton
               items={() => sessionMenuItems(sessionTarget(props.row, props.node.deviceId, props.workspaceId))}
+              ink={paneSelectionText(active())}
               accessibilityLabel={`sidebar-session-actions-${props.row.sessionId}`}
               tooltip={tr("session.actions")}
               onOpenChange={open => menuOpen.set(open)}
@@ -393,6 +399,7 @@ function SessionRow(props: { node: DeviceTreeNode; workspaceId: string; row: Tre
         <If when={Boolean(props.row.importedSource || props.row.source)}>
           <Badge
             label={externalSessionSourceLabel(props.row.importedSource || props.row.source || "")}
+            ink={paneSelectionText(active())}
             size="xs"
             surface="chrome"
             accessibilityLabel={tr("session.importedSource", { source: externalSessionSourceLabel(props.row.importedSource || props.row.source || "") })}
@@ -401,6 +408,7 @@ function SessionRow(props: { node: DeviceTreeNode; workspaceId: string; row: Tre
         <If when={!props.row.importedSource && !props.row.source && isAcpAgentType(agent())}>
           <Badge
             label={agentLabel(agent()!)}
+            ink={paneSelectionText(active())}
             size="xs"
             surface="chrome"
             accessibilityLabel={`acp-session-badge-${props.row.sessionId}`}

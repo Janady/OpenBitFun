@@ -7,7 +7,10 @@ import { Scroll, Text, View, type JSX, type ViewRef } from "nsh";
 import { ControlBackground } from "../../../../design-system/packages/nsh-ui/src/fieldSurface";
 import { openGlobalSearchFromRef } from "../globalSearchStore";
 import { tr } from "../i18n";
-import { layout, palette, radii, space, textStyle } from "../theme";
+import { UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearance";
+import { componentAppearance, layout, palette, radii, SkinRegionContext, space, textStyle, WorkspaceMediaContext } from "../theme";
+import { SessionSkin, SkinMediaPrompt } from "../ui/SessionSkin";
+import { skinSurfaceStyle } from "../ui/skinStyle";
 import { DeviceSidebarTree } from "../ui/deviceSidebar";
 import { SpaceShortcuts } from "../ui/SpaceShortcuts";
 import { Icon } from "../ui/icons";
@@ -48,22 +51,31 @@ function SearchEntry(): JSX.Element {
 
 export function SessionListScene(): JSX.Element {
   return (
-    <Scroll
-      wheelLineHeight={desktopWheelLineHeight()}
-      smoothWheel
-      accessibilityLabel="session-list-scene"
-      scrollbar={true}
-      style={{ flex: 1, minHeight: 0, backgroundColor: palette().canvas }}
-      contentStyle={{
-        paddingHorizontal: layout.phoneGutter,
-        paddingTop: 0,
-        paddingBottom: space.x5l,
-        gap: space.sm,
-      }}
-    >
-      <SearchEntry />
-      <SpaceShortcuts />
-      <DeviceSidebarTree />
-    </Scroll>
+    <SkinRegionContext.Provider value="navigation">
+      <UiTheme.Provider value={componentAppearance("navigation")}>
+        <View style={{ flex: 1, minHeight: 0,
+          backgroundColor: WorkspaceMediaContext()() ? "transparent" : palette().canvas, ...skinSurfaceStyle("pane") }}>
+          <SessionSkin region="navigation" />
+          <SkinMediaPrompt region="navigation" />
+          <Scroll
+            wheelLineHeight={desktopWheelLineHeight()}
+            smoothWheel
+            accessibilityLabel="session-list-scene"
+            scrollbar={true}
+            style={{ flex: 1, minHeight: 0 }}
+            contentStyle={{
+              paddingHorizontal: layout.phoneGutter,
+              paddingTop: 0,
+              paddingBottom: space.x5l,
+              gap: space.sm,
+            }}
+          >
+            <SearchEntry />
+            <SpaceShortcuts />
+            <DeviceSidebarTree />
+          </Scroll>
+        </View>
+      </UiTheme.Provider>
+    </SkinRegionContext.Provider>
   );
 }

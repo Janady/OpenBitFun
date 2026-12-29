@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "digest": "fnv1a64:a3a0c46a787f0b9e",
+  "digest": "fnv1a64:c3df67390bba74cf",
   "capabilities": {
     "ids": [
       "model_routing_v1",
@@ -9042,6 +9042,29 @@
       }
     },
     {
+      "id": "theme_media_local",
+      "surface": "tauri_command",
+      "remoteWorkspace": "LocalOnly",
+      "peer": {
+        "kind": "controller_local"
+      },
+      "cliPeer": {
+        "kind": "unsupported",
+        "reason": "the controller keeps this command; peer hosts refuse it before dispatch"
+      }
+    },
+    {
+      "id": "theme_media_transfer",
+      "surface": "tauri_command",
+      "remoteWorkspace": "WorkspaceAgnostic",
+      "peer": {
+        "kind": "proxied"
+      },
+      "cliPeer": {
+        "kind": "handled"
+      }
+    },
+    {
       "id": "toggle_main_window_fullscreen",
       "surface": "tauri_command",
       "remoteWorkspace": "LocalOnly",
@@ -14317,6 +14340,18 @@
     },
     {
       "id": "test_image_generation_service",
+      "route": {
+        "kind": "by_target"
+      }
+    },
+    {
+      "id": "theme_media_local",
+      "route": {
+        "kind": "entry_local"
+      }
+    },
+    {
+      "id": "theme_media_transfer",
       "route": {
         "kind": "by_target"
       }

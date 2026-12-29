@@ -1,7 +1,7 @@
 import { cleanup, computed, PanResponder, reduceMotion, signal, View, type JSX, type Point, type StyleProp, type TextStyle, type ViewProps, type ViewRef, type ViewStyle } from "nsh";
 import { ResizablePanel, ResizablePanelGroup, Tab, Tabs, Toolbar as NativeToolbar,
   ToolbarGroup as NativeToolbarGroup, ToolbarSeparator as NativeToolbarSeparator } from "nsh/base";
-import { focusPaint, lineBoxHeight, sizeToken, space, TextLabel, token, useAppearance, type UiAppearance } from "./appearance";
+import { focusPaint, lineBoxHeight, shapeStyle, sizeToken, space, SurfaceInk, surfacePaint, TextLabel, token, useAppearance, type UiAppearance } from "./appearance";
 import { NumberBadge, ScrollArea } from "./content";
 import { IconButton } from "./controls";
 import { ControlBackground } from "./fieldSurface";
@@ -66,7 +66,8 @@ export function NavigationItem(props: {
 }) {
   const disabled = () => props.disabled || Boolean(props.disabledReason);
   const search = () => props.variant === "search";
-  const radius = () => navigationSize("itemRadius");
+  const shape = computed(() => shapeStyle("control", props.style));
+  const radius = () => shape()?.borderRadius ?? navigationSize("itemRadius");
   const resting = () => props.selected ? token("color.selection.surface") : "transparent";
   const size = () => props.leadingSize ?? (search() ? sizeToken("control.iconButton.xsSize") : navigationSize("itemIconSize"));
   const row = () => ({ flexDirection: "row" as const, alignItems: "center" as const, gap: navigationSize("itemGap"), minWidth: 0 });
@@ -75,7 +76,7 @@ export function NavigationItem(props: {
     onContextMenu={props.onContextMenu}
     style={[{
       ...row(), minHeight: props.height ?? (search() ? navigationSize("itemHeight") + space(1) : navigationSize("itemHeight")),
-      borderRadius: radius(),
+      borderRadius: radius(), ...shape(),
       borderCurve: "continuous", backgroundColor: props.surfaceHeight ? "transparent" : resting(),
       paddingLeft: navigationSize("itemPaddingInline") + (props.indent ?? 0), paddingRight: navigationSize("itemPaddingInline"),
       outlineWidth: search() ? 1 : undefined, outlineOffset: -1,
@@ -84,7 +85,8 @@ export function NavigationItem(props: {
     hoverStyle={disabled() || props.selected || props.surfaceHeight ? undefined : { backgroundColor: token("color.action.neutral.surface") }}
     activeStyle={disabled() || props.selected ? undefined : { backgroundColor: token("color.action.neutral.surfacePressed") }}>
     <If when={props.selected ? props.surfaceHeight : undefined}>{height =>
-      <ControlBackground maxHeight={height()} style={{ borderRadius: radius(), backgroundColor: resting() }} />
+      <ControlBackground maxHeight={height()} testID={props.testID && props.testID + "-surface"}
+        style={{ borderRadius: radius(), ...shape(), backgroundColor: resting() }} />
     }</If>
     <View ref={node => props.pressRef?.(node)} role="button" testID={props.testID} accessibilityLabel={props.label} accessibilityHint={props.disabledReason}
       accessibilityState={{ disabled: disabled(), selected: props.expanded === undefined ? Boolean(props.selected) : undefined, expanded: props.expanded }}
@@ -153,6 +155,8 @@ export interface DocumentTab {
   labelTestID?: string;
   leading?: JSX.Element;
   trailing?: JSX.Element;
+  renderLeading?: (ink?: string) => JSX.Element;
+  renderTrailing?: (ink?: string) => JSX.Element;
 }
 
 export interface DocumentTabFrame {
@@ -245,6 +249,9 @@ export function DocumentTabs(props: {
     <Each of={props.items} key={item => item.id}>{(item, index) => {
       const id = item().id;
       const active = () => props.activeId === id;
+      const paint = computed(() => surfacePaint("tab", { selected: active(), hovered: hoveredId() === id },
+        active() ? activeAppearance() : useAppearance()));
+      const hasLeading = () => item().leading != null || !!item().renderLeading;
       const showClose = () => highlighted(id);
       const capsuleReady = () => Boolean(props.selectionIndicator?.ready());
       const clearHover = () => {
@@ -276,37 +283,38 @@ export function DocumentTabs(props: {
           style={{
             position: "relative", flexDirection: "row", alignItems: "center",
             ...tabSizing(), height: tabHeight(),
-            borderRadius: tabRadius(), borderCurve: "continuous",
+            borderRadius: paint().style?.borderRadius ?? tabRadius(), borderCurve: "continuous",
             backgroundColor: active() && !capsuleReady() ? tabFill(row(), true, activeAppearance()) : "transparent",
             flexShrink: 0,
+            ...(active() && capsuleReady() ? undefined : paint().style),
           }}
-          hoverStyle={active() ? undefined : { backgroundColor: tabFill(row(), false) }}>
+          hoverStyle={active() ? undefined : { backgroundColor: surfacePaint("tab", { hovered: true }).style?.backgroundColor ?? tabFill(row(), false) }}>
           <Tab selected={active()} testID={id} accessibilityLabel={item().label}
             tooltip={resolveTooltipElement(item().label)} onPress={() => props.onSelect(id)} focusVisibleStyle={focusPaint()}
             style={{ position: "relative", flexGrow: 1, flexShrink: 1, minWidth: 0, height: "100%", flexDirection: "row",
-              borderRadius: tabRadius(), borderCurve: "continuous", cursor: "pointer" }}>
+              borderRadius: paint().style?.borderRadius ?? tabRadius(), borderCurve: "continuous", cursor: "pointer" }}>
             <View
               onLongPress={props.onContextMenu ? event => props.onContextMenu?.(id, event?.pagePosition ?? { x: 0, y: 0 }) : undefined}
               style={{ flexGrow: 1, flexShrink: 1, minWidth: 0, height: "100%",
-                paddingLeft: row() ? rowLeadingInset(item().leading != null) : closeInset(), paddingRight: closeInset(),
+                paddingLeft: row() ? rowLeadingInset(hasLeading()) : closeInset(), paddingRight: closeInset(),
                 flexDirection: "row", alignItems: "center", justifyContent: row() ? "flex-start" : "center",
                 gap: sizeToken("control.tabGroup.itemGap") }}>
-              <If when={item().leading != null}>
+              <If when={hasLeading()}>
                 <View testID={`${id}-leading`} style={{ flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
-                  {item().leading}
+                  {item().renderLeading?.(paint().ink) ?? item().leading}
                 </View>
               </If>
               <TextLabel testID={item().labelTestID} size={labelSize()} lineHeight={labelLine()}
                 tone={active() ? undefined : "secondary"} weight="500"
                 style={{
-                  color: active() ? token("color.content.primary", activeAppearance()) : token("color.content.secondary"),
+                  color: paint().ink ?? (active() ? token("color.content.primary", activeAppearance()) : token("color.content.secondary")),
                   flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis", userSelect: "none",
                 }}>
                 {item().label}
               </TextLabel>
-              <If when={item().trailing != null}>
+              <If when={item().trailing != null || !!item().renderTrailing}>
                 <View style={{ flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
-                  {item().trailing}
+                  {item().renderTrailing?.(paint().ink) ?? item().trailing}
                 </View>
               </If>
             </View>
@@ -320,7 +328,7 @@ export function DocumentTabs(props: {
           }}>
             <IconButton label={item().closeLabel} name="xmark"
               size={actionSize()} iconSize={closeIconSize()} shape="circle"
-              iconColor={active() && props.activeAppearance ? token("color.content.secondary", props.activeAppearance) : undefined}
+              iconColor={paint().ink ?? (active() && props.activeAppearance ? token("color.content.secondary", props.activeAppearance) : undefined)}
               hoverStyle={active() && props.activeAppearance ? { backgroundColor: token("color.action.neutral.surfaceHover", props.activeAppearance) } : undefined}
               activeStyle={active() && props.activeAppearance ? { backgroundColor: token("color.action.neutral.surfacePressed", props.activeAppearance) } : undefined}
               testID={`${id}-close`} onPress={() => props.onClose(id)} />
@@ -375,11 +383,13 @@ export function PillTabs(props: {
   return <View role={props.role ?? "tablist"} accessibilityLabel={props.label} style={[{
     position: "relative", flexDirection: "row", alignItems: "center",
     gap: space(1) / 2, flexShrink: 0,
-  }, props.style]}>
+  }, props.style, surfacePaint("tabBar").style]}>
     {props.selectionIndicator?.view}
     <Each of={props.items} key={item => item.id}>{item => {
       const hovered = signal(false);
       const active = () => props.activeId === item().id;
+      const paint = computed(() => surfacePaint("tab", { selected: active(), hovered: hovered() },
+        active() ? activeAppearance() : useAppearance()));
       const showLabel = () => !props.compactInactive || active();
       const capsuleReady = () => Boolean(props.selectionIndicator?.ready());
       return <View
@@ -400,7 +410,7 @@ export function PillTabs(props: {
           gap: space(1), height: tabHeight(), minWidth: showLabel() ? undefined : tabHeight(),
           flexShrink: 0,
           paddingHorizontal: showLabel() ? space(2) : space(1),
-          borderRadius: tabRadius(), borderCurve: "continuous",
+          borderRadius: paint().style?.borderRadius ?? tabRadius(), borderCurve: "continuous",
           backgroundColor: active()
             ? capsuleReady()
               ? "transparent"
@@ -412,6 +422,7 @@ export function PillTabs(props: {
           transitionProperty: "background-color, transform",
           transitionDuration: MOTION_DURATION.fast,
           transitionTimingFunction: MOTION_EASE_OUT,
+          ...(active() && capsuleReady() ? undefined : paint().style),
         }}
         activeStyle={{ transform: [{ scale: 0.97 }] }}
         focusVisibleStyle={focusPaint()}
@@ -421,7 +432,7 @@ export function PillTabs(props: {
           <TextLabel size={labelSize()} lineHeight={labelLine()} tone={active() ? undefined : "secondary"}
             weight="500"
             style={{
-              color: active() ? token("color.content.primary", activeAppearance()) : token("color.content.secondary"),
+              color: paint().ink ?? (active() ? token("color.content.primary", activeAppearance()) : token("color.content.secondary")),
               minWidth: 0, flexShrink: 1, numberOfLines: 1, textOverflow: "ellipsis", userSelect: "none",
             }}>
             {item().label}
@@ -448,22 +459,25 @@ export function Toolbar(props: { label?: string; leading?: JSX.Element; center?:
   style?: StyleProp<ViewStyle>; testID?: string }) {
   const md = () => props.size !== "sm";
   const metric = (name: string) => sizeToken(`layout.toolbar.${name}`);
-  return <NativeToolbar testID={props.testID} accessibilityLabel={props.label} disabled={props.disabled} style={[{
-    display: "grid", gridTemplateColumns: props.center != null ? "minmax(0, 1fr) auto minmax(0, 1fr)" : "minmax(0, 1fr) auto",
-    width: "100%", minWidth: 0, alignItems: "center", columnGap: metric("contentGap"),
-    minHeight: metric(md() ? "mdHeight" : "smHeight"), paddingLeft: metric(md() ? "mdPaddingInlineStart" : "smPaddingInline"),
-    paddingRight: metric(md() ? "mdPaddingInlineEnd" : "smPaddingInline"), paddingTop: metric(md() ? "mdPaddingBlockStart" : "smPaddingBlock"),
-    paddingBottom: metric(md() ? "mdPaddingBlockEnd" : "smPaddingBlock"), borderBottomWidth: props.bordered ? 1 : 0,
-    borderBottomColor: token("color.border.subtle"), backgroundColor: token("color.surface.raised"),
-  }, props.style]}>
-    <If when={props.leadingOverflow === "scroll"} else={<ToolbarGroup>{props.leading ?? props.children}</ToolbarGroup>}>
-      <ScrollArea orientation="horizontal" edgeFade scrollbarVisibility="hidden" style={{ flex: 1 }}>
-        <ToolbarGroup>{props.leading ?? props.children}</ToolbarGroup>
-      </ScrollArea>
-    </If>
-    <If when={props.center != null}><ToolbarGroup>{props.center}</ToolbarGroup></If>
-    <ToolbarGroup style={{ justifySelf: "end" }}>{props.trailing}</ToolbarGroup>
-  </NativeToolbar>;
+  const paint = computed(() => surfacePaint("toolbar", { disabled: props.disabled }));
+  return <SurfaceInk.Provider value={() => paint().ink}>
+    <NativeToolbar testID={props.testID} accessibilityLabel={props.label} disabled={props.disabled} style={[{
+      display: "grid", gridTemplateColumns: props.center != null ? "minmax(0, 1fr) auto minmax(0, 1fr)" : "minmax(0, 1fr) auto",
+      width: "100%", minWidth: 0, alignItems: "center", columnGap: metric("contentGap"),
+      minHeight: metric(md() ? "mdHeight" : "smHeight"), paddingLeft: metric(md() ? "mdPaddingInlineStart" : "smPaddingInline"),
+      paddingRight: metric(md() ? "mdPaddingInlineEnd" : "smPaddingInline"), paddingTop: metric(md() ? "mdPaddingBlockStart" : "smPaddingBlock"),
+      paddingBottom: metric(md() ? "mdPaddingBlockEnd" : "smPaddingBlock"), borderBottomWidth: props.bordered ? 1 : 0,
+      borderBottomColor: token("color.border.subtle"), backgroundColor: token("color.surface.raised"),
+    }, props.style, paint().style]}>
+      <If when={props.leadingOverflow === "scroll"} else={<ToolbarGroup>{props.leading ?? props.children}</ToolbarGroup>}>
+        <ScrollArea orientation="horizontal" edgeFade scrollbarVisibility="hidden" style={{ flex: 1 }}>
+          <ToolbarGroup>{props.leading ?? props.children}</ToolbarGroup>
+        </ScrollArea>
+      </If>
+      <If when={props.center != null}><ToolbarGroup>{props.center}</ToolbarGroup></If>
+      <ToolbarGroup style={{ justifySelf: "end" }}>{props.trailing}</ToolbarGroup>
+    </NativeToolbar>
+  </SurfaceInk.Provider>;
 }
 
 export function ToolbarGroup(props: { children?: JSX.Element; label?: string; gap?: "sm" | "md"; style?: StyleProp<ViewStyle> }) {

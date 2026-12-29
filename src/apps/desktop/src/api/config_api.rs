@@ -7,6 +7,7 @@ use crate::startup_trace::DesktopStartupTrace;
 use log::{error, info};
 use openbitfun_core::service::config::{
     ConfigExport, SaveCloudSpeechConfigRequest, SaveCloudSpeechConfigResult,
+    SkinMediaTransferRequest,
 };
 use openbitfun_core::util::errors::OpenBitFunError;
 use serde::{Deserialize, Serialize};
@@ -85,6 +86,68 @@ fn is_expected_config_path_not_found(error: &OpenBitFunError, path: Option<&str>
         }
         _ => false,
     }
+}
+
+mod skin_playback;
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
+pub enum LocalThemeMediaRequest {
+    Import { path: std::path::PathBuf },
+    ImportIcon { path: std::path::PathBuf },
+    Open { src: String },
+    Release { url: String },
+}
+
+/// Controller-local only. A browser, phone or peer can never submit a path
+/// or obtain a loopback playback URL through the transfer protocol.
+// @backend-command
+pub async fn theme_media_local(
+    state: State<'_, AppState>,
+    request: LocalThemeMediaRequest,
+) -> Result<Value, String> {
+    match request {
+        LocalThemeMediaRequest::Import { path } => {
+            if !path.is_absolute() {
+                return Err("Choose a local media file".into());
+            }
+            state
+                .config_service
+                .import_skin_media_file(path)
+                .await
+                .map_err(|error| error.to_string())
+        }
+        LocalThemeMediaRequest::ImportIcon { path } => {
+            if !path.is_absolute() {
+                return Err("Choose a local icon file".into());
+            }
+            state
+                .config_service
+                .save_skin_icon_file(path)
+                .await
+                .map(Value::String)
+                .map_err(|error| error.to_string())
+        }
+        LocalThemeMediaRequest::Open { src } => skin_playback::open(&state.config_service, &src)
+            .await
+            .map(Value::String),
+        LocalThemeMediaRequest::Release { url } => {
+            skin_playback::release(&url);
+            Ok(Value::Null)
+        }
+    }
+}
+
+// @backend-command
+pub async fn theme_media_transfer(
+    state: State<'_, AppState>,
+    request: SkinMediaTransferRequest,
+) -> Result<Value, String> {
+    state
+        .config_service
+        .skin_media_transfer(request)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 // @backend-command

@@ -109,6 +109,8 @@ pub mod routing_state;
 pub mod session_projection_format;
 #[cfg(feature = "local-storage")]
 pub use obf_agent_runtime::host::storage::storage_error;
+#[cfg(feature = "skin-icons")]
+pub mod skin_icon_assets;
 #[cfg(not(feature = "local-storage"))]
 #[path = "../../../../../third_party/agent-sdk/src/crates/runtime/src/local/storage_error.rs"]
 pub mod storage_error;

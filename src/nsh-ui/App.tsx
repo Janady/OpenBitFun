@@ -186,6 +186,10 @@ import {
 import {
   APPEARANCE_PRESETS,
   SurfaceContext,
+  SkinRegionContext,
+  WorkspaceMediaContext,
+  regionPalette,
+  regionSkin,
   appearanceId,
   appearanceMode,
   concentricRadius,
@@ -218,6 +222,9 @@ import {
   uiFontScale,
   uiFontWeight,
 } from "./src/theme";
+import { BackdropFrame } from "./src/ui/SkinBackdrop";
+import { hasWorkspaceMedia, SessionSkin, SkinMediaPrompt, WorkspaceSkin } from "./src/ui/SessionSkin";
+import { navigationAppearance, paneSelectionText, skinPaint, skinSurfaceStyle, toolCanvas, toolRowStyle } from "./src/ui/skinStyle";
 import { applyAppearance, loadAppearance, syncAppearanceFromHost } from "./src/themeStore";
 import { loadFontPreference, loadLocalFontPreference } from "./src/fontPreferenceStore";
 import { loadContentWidth, syncContentWidthFromHost } from "./src/contentWidthStore";
@@ -861,7 +868,7 @@ function sceneElementForGroup(group: string) {
             </View>
           }
         >
-          <SessionsScene overlayInset={sessionPanelOverlayInset} auxPaneHosted />
+          <SessionsScene overlayInset={sessionPanelOverlayInset} auxPaneHosted backdropHosted />
         </If>
       );
   }
@@ -1075,7 +1082,8 @@ function AccountRow() {
       style={{ flexDirection: "row", alignItems: "center", gap: space.xs, paddingLeft: navPanelLeftPadding(), paddingRight: space.sm, paddingBottom: space.sm }}
     >
       <UiTheme.Provider value={componentChromeAppearance()}>
-        <NavigationItem label="account-row" expanded={accountMenuOpen()} style={{ flex: 1 }}
+        <NavigationItem label="account-row" expanded={accountMenuOpen()}
+          style={{ flex: 1, ...skinSurfaceStyle("navigation") }}
           onPress={() => accountMenuOpen.update(open => !open)}
           leading={<AccountAvatar size={space.xl} testID="sidebar-account-avatar" />}
           actions={<>
@@ -2138,6 +2146,14 @@ function resolveAuxDockTarget(dx: number, dy: number, pos: PanPoint | null): Aux
 }
 
 function AuxPane(props: { captionInset?: () => number } = {}) {
+  return <SkinRegionContext.Provider value="auxiliary">
+    <UiTheme.Provider value={componentAppearance("auxiliary")}>
+      <AuxPaneContent captionInset={props.captionInset} />
+    </UiTheme.Provider>
+  </SkinRegionContext.Provider>;
+}
+
+function AuxPaneContent(props: { captionInset?: () => number }) {
   const headerWidth = signal(0);
   const scopeMenuOpen = signal(false);
   const scopeAnchor = signal<ViewRef | null>(null);
@@ -2346,6 +2362,7 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
         size="sm"
         compactInactive={useCompactTabPills()}
         activeId={auxPaneTab()}
+        activeAppearance={navigationAppearance(true, componentAppearance())}
         onSelect={id => auxPaneTab.set(id as AuxPaneTab)}
         selectionIndicator={{
           ready: () => Boolean(auxTabFrames()[auxPaneTab()]),
@@ -2354,6 +2371,7 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
             borderRadius: radii.md,
             borderCurve: "continuous",
             backgroundColor: palette().panelHover,
+            ...skinPaint("tab", { selected: true }).style,
           })} />,
         }}
         style={{ height: "100%" }}
@@ -2366,7 +2384,7 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
             <Icon
               name={tab.icon}
               size={13}
-              color={active ? palette().text : hovered ? palette().textSecondary : palette().textMuted}
+              color={skinPaint("tab", { selected: active, hovered }).ink ?? paneSelectionText(active) ?? (active ? palette().text : hovered ? palette().textSecondary : palette().textMuted)}
             />
           ),
         }))}
@@ -2405,6 +2423,7 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
   });
   return (
     <View
+      testID="aux-pane-surface"
       style={{
         flex: 1,
         minWidth: 0,
@@ -2412,9 +2431,11 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
         flexDirection: "column",
         paddingBottom: compactShell() && keyboardFrame().height === 0 && (auxFillsScene() || !phoneTabScenes().includes(activeScene()))
           ? safeArea().bottom : 0,
-        backgroundColor: palette().canvas,
+        backgroundColor: WorkspaceMediaContext()() ? "transparent" : palette().canvas,
+        ...skinSurfaceStyle("pane"),
       }}
     >
+      <SessionSkin region="auxiliary" />
       <View
         testID="aux-pane-header"
         onLayout={event => headerWidth.set(event.bounds.size.width)}
@@ -2429,7 +2450,7 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
           alignItems: "stretch",
           gap: space.xs,
           flexShrink: 0,
-          backgroundColor: palette().canvas,
+          backgroundColor: toolCanvas(),
           borderBottomWidth: 1,
           borderColor: palette().borderSubtle,
         }}
@@ -2498,8 +2519,10 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
             <MobileTabBar
               label="aux-tool-tabs"
               height={layout.phoneTopBarHeight - 1}
+              selectedStyle={toolRowStyle(true)}
+              selectedColor={paneSelectionText(true)}
               safeAreaBottom={0}
-              style={{ flex: 1, minWidth: 0, borderTopWidth: 0, backgroundColor: palette().canvas }}
+              style={{ flex: 1, minWidth: 0, borderTopWidth: 0, backgroundColor: toolCanvas() }}
               tabs={AUX_TABS.map(tab => ({
                 id: tab.id,
                 testID: `aux-tab-${tab.id}`,
@@ -2515,6 +2538,7 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
         <If when={!controlsLead()}>{controls}</If>
       </View>
 
+      <SkinMediaPrompt region="auxiliary" />
       <View style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: "column" }}>
         <ErrorBoundary
           fallback={(error, reset) => <SceneErrorCard error={error} reset={reset} area="aux" />}
@@ -2857,6 +2881,15 @@ const sidebarPresentation = computed(() => {
 const overlayDrawerOpen = signal(false);
 const sidebarDocked = computed(() => sidebarPresentation() === "docked" && dockedSidebarOpen());
 const drawerOpen = computed(() => sidebarDocked() || overlayDrawerOpen());
+// Keep both wallpaper owners outside the keyed scene swap. Opening Settings
+// replaces the foreground only, even for a conversation-only player.
+const sessionBackdrop = computed(() => {
+  const group = sceneGroupKey();
+  return group === "settings" || (group === "sessions" && !compactChatOpen());
+});
+const workspaceBackdrop = computed(() =>
+  (sessionBackdrop() || (sceneGroupKey() === "all-sessions" && !compactChatOpen())) && hasWorkspaceMedia(),
+);
 
 function toggleDrawer(): void {
   switch (sidebarPresentation()) {
@@ -2955,6 +2988,17 @@ const auxAsSheet = computed(() => {
   if (width <= 0) return false;
   const canvasAllowance = auxCanvasWidth() - AUX_MIN_WIDTH - AUX_RESIZE_HANDLE_WIDTH;
   return canvasAllowance < (twoSessionPanes() ? layout.splitCanvasMinWidth : dockedCanvasMinWidth());
+});
+
+const backdropFrame = computed(() => {
+  const skin = regionSkin("session");
+  const full = auxPaneOpen() && auxFillsScene();
+  const docked = auxPaneOpen() && !auxAsOverlay() && !auxAsSheet();
+  return {
+    session: sessionBackdrop() && !full && skin?.corners,
+    navigation: sidebarDocked() && skin?.navigation?.corners,
+    auxiliary: docked && skin?.auxiliary?.corners ? auxPaneSide() : undefined,
+  };
 });
 
 const auxAtCanvasRight = computed(() =>
@@ -3320,19 +3364,23 @@ function NavigationDrawer(props: {
   const sheet = createSheetMotion({ open: props.open, edge: () => "left", extent: props.width, onDismiss: close });
   effect(() => (props.open() ? registerEscapeDismiss(close) : undefined));
   return <If when={sheet.present()}>
-    <SurfaceContext.Provider value="chrome">
-      <UiTheme.Provider value={componentChromeAppearance()}>
-        <SideDrawer label={props.label} panelLabel={props.panelLabel} dismissLabel={props.dismissLabel}
-          width={props.width()} safeTop={safeArea().top} safeBottom={safeArea().bottom}
-          interactive={props.open()} onClose={close} panHandlers={sheet.panHandlers}
-          dialogAnimation="none"
-          backdropStyle={{ opacity: sheet.backdropOpacity }}
-          style={{ opacity: sheet.surfaceOpacity(), transform: sheet.surfaceTransform() }}
-          overlay={<ToastHost inOverlay />}>
-          {props.children}
-        </SideDrawer>
-      </UiTheme.Provider>
-    </SurfaceContext.Provider>
+    <SkinRegionContext.Provider value="navigation">
+      <SurfaceContext.Provider value="chrome">
+        <UiTheme.Provider value={componentChromeAppearance()}>
+          <SideDrawer label={props.label} panelLabel={props.panelLabel} dismissLabel={props.dismissLabel}
+            width={props.width()} safeTop={safeArea().top} safeBottom={safeArea().bottom}
+            interactive={props.open()} onClose={close} panHandlers={sheet.panHandlers}
+            dialogAnimation="none"
+            backdropStyle={{ opacity: sheet.backdropOpacity }}
+            style={{ opacity: sheet.surfaceOpacity(), transform: sheet.surfaceTransform(), ...skinSurfaceStyle("pane") }}
+            overlay={<ToastHost inOverlay />}>
+            <SessionSkin region="navigation" />
+            <SkinMediaPrompt region="navigation" />
+            {props.children}
+          </SideDrawer>
+        </UiTheme.Provider>
+      </SurfaceContext.Provider>
+    </SkinRegionContext.Provider>
   </If>;
 }
 
@@ -3464,10 +3512,10 @@ function AuxPaneSheet() {
             height: "100%",
             minHeight: 0,
             flexDirection: "column",
-            backgroundColor: palette().canvas,
+            backgroundColor: regionPalette("auxiliary").canvas,
             borderLeftWidth: onLeft() ? 0 : 1,
             borderRightWidth: onLeft() ? 1 : 0,
-            borderColor: palette().border,
+            borderColor: regionPalette("auxiliary").border,
             boxShadow: elevationShadow(3),
             opacity: sheet.surfaceOpacity(),
             transform: sheet.surfaceTransform(),
@@ -3524,10 +3572,12 @@ function DockedSidebarFrame(props: { handle: JSX.Element }) {
           maxWidth: layout.navMaxWidth - canvasTopInset(),
           minHeight: 0,
           flexDirection: "column",
-          backgroundColor: palette().chromeBg,
-        }, enter?.style]}
+          backgroundColor: WorkspaceMediaContext()() ? "transparent" : palette().chromeBg,
+        }, skinSurfaceStyle("pane"), enter?.style]}
       >
+        <SessionSkin region="navigation" />
         <If when={!hasWindowsTitleBar()}><NavBar windowInset={canvasTopInset()} /></If>
+        <SkinMediaPrompt region="navigation" />
         <NavPanel />
       </View>
       {props.handle}
@@ -3599,7 +3649,7 @@ function SideAuxPane() {
         flex: 1, minWidth: 0, minHeight: 0, flexDirection: "column", overflow: "hidden",
         borderLeftWidth: !auxAsOverlay() && !left() ? layout.chromeBorderWidth : 0,
         borderRightWidth: !auxAsOverlay() && left() ? layout.chromeBorderWidth : 0,
-        borderColor: palette().borderSubtle,
+        borderColor: regionPalette("auxiliary").borderSubtle,
       }, enter.style]}>
         <AuxPane captionInset={() => left() ? 0 : canvasCaptionInset()} />
       </View>
@@ -4066,35 +4116,40 @@ function StudioApp() {
         backgroundColor: palette().chromeBg,
       }}
     >
+      <BackdropFrame.Provider value={backdropFrame}>
+      <WorkspaceMediaContext.Provider value={workspaceBackdrop}>
+      <If when={workspaceBackdrop()}><WorkspaceSkin /></If>
       {/* Left Recessed Navigation Chrome */}
       <If when={sidebarDocked()}>
-        <SurfaceContext.Provider value="chrome">
-          <DockedSidebarFrame
-            handle={
-              <SplitHandle
-                surface="chrome"
-                seam={false}
-                accessibilityLabel="nav-split-handle"
-                style={{ position: "absolute", top: 0, bottom: 0, right: -6, width: 12 }}
-                keyboardResize={{ value: navWidth(), min: layout.navMinWidth, max: layout.navMaxWidth, setValue: setNavWidth }}
-                onDragStateChange={dragging => {
-                  navDragWidth = dragging ? navWidth() : null;
-                }}
-                onDelta={delta => {
-                  // The drag follows the pointer past the minimum; far enough left, it folds.
-                  navDragWidth = (navDragWidth ?? navWidth()) + delta;
-                  if (navDragWidth < NAV_COLLAPSE_WIDTH) {
-                    navDragWidth = null;
-                    dockedSidebarOpen.set(false);
-                    return;
-                  }
-                  setNavWidth(navDragWidth);
-                }}
-                onReset={() => setNavWidth(NAV_DEFAULT_WIDTH)}
-              />
-            }
-          />
-        </SurfaceContext.Provider>
+        <SkinRegionContext.Provider value="navigation">
+          <SurfaceContext.Provider value="chrome">
+            <DockedSidebarFrame
+              handle={
+                <SplitHandle
+                  surface="chrome"
+                  seam={false}
+                  accessibilityLabel="nav-split-handle"
+                  style={{ position: "absolute", top: 0, bottom: 0, right: -6, width: 12 }}
+                  keyboardResize={{ value: navWidth(), min: layout.navMinWidth, max: layout.navMaxWidth, setValue: setNavWidth }}
+                  onDragStateChange={dragging => {
+                    navDragWidth = dragging ? navWidth() : null;
+                  }}
+                  onDelta={delta => {
+                    // The drag follows the pointer past the minimum; far enough left, it folds.
+                    navDragWidth = (navDragWidth ?? navWidth()) + delta;
+                    if (navDragWidth < NAV_COLLAPSE_WIDTH) {
+                      navDragWidth = null;
+                      dockedSidebarOpen.set(false);
+                      return;
+                    }
+                    setNavWidth(navDragWidth);
+                  }}
+                  onReset={() => setNavWidth(NAV_DEFAULT_WIDTH)}
+                />
+              }
+            />
+          </SurfaceContext.Provider>
+        </SkinRegionContext.Provider>
       </If>
 
       <WorkbenchCanvas
@@ -4103,12 +4158,14 @@ function StudioApp() {
         insetTop={canvasTopInset()} insetOutside={canvasEdgeInset()} insetLeading={canvasLeftInset()}
         paddingLeft={compactShell() ? safeArea().left : 0} paddingRight={compactShell() ? safeArea().right : 0}
         paddingBottom={canvasBottomPadding()}
-        radius={layout.canvasRadius} fill={palette().canvas} border={palette().borderSubtle} shadow={palette().shadowSceneEdge}
+        radius={layout.canvasRadius} fill={workspaceBackdrop() ? "transparent" : palette().canvas}
+        border={palette().borderSubtle} shadow={workspaceBackdrop() ? undefined : palette().shadowSceneEdge}
       >
         <If
           when={!compactShell()}
           else={
-            <View style={{ flexShrink: 0, paddingTop: safeArea().top, backgroundColor: palette().canvas }}>
+            <View style={{ flexShrink: 0, paddingTop: safeArea().top,
+              backgroundColor: workspaceBackdrop() ? "transparent" : palette().canvas }}>
               <If when={activeScene() !== "sessions" && !(auxPaneOpen() && auxFillsScene())}>
                 <PhoneTopBar />
               </If>
@@ -4132,6 +4189,7 @@ function StudioApp() {
                 onFileDrop={event => void handleSceneFileDrop(event.uris)}
                 style={{ flexDirection: "column", overflow: "visible" }}
               >
+                <If when={sessionBackdrop()}><SessionSkin /></If>
                 <ErrorBoundary
                   fallback={(error, reset) => (
                     <>
@@ -4160,7 +4218,9 @@ function StudioApp() {
             </If>
 
             <If when={auxPaneOpen() && auxPaneSide() !== "bottom" && !auxFillsScene() && !auxAsSheet()}>
-              <SideAuxPane />
+              <WorkspaceMediaContext.Provider value={() => workspaceBackdrop() && !auxAsOverlay()}>
+                <SideAuxPane />
+              </WorkspaceMediaContext.Provider>
             </If>
 
             <If when={auxPaneOpen() && auxFillsScene()}>
@@ -4228,6 +4288,8 @@ function StudioApp() {
           <PhoneTabs />
         </If>
       </WorkbenchCanvas>
+      </WorkspaceMediaContext.Provider>
+      </BackdropFrame.Provider>
 
       <If when={auxAsSheet()}>
         <AuxPaneSheet />

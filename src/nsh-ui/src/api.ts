@@ -4,12 +4,15 @@
 // `request` object, sessions use `workspace_id`, workspace and file commands use
 // `workspaceId`. Keep those names as they are; they are the host contract.
 
+import { Buffer } from "buffer";
+import type { SkinMediaRegion, SkinRegion } from "./theme";
 import {
   backendConnection,
   entryDeviceId,
   fleetActive,
   invokeCommand,
   invokeDesktopPaste,
+  invokeLocalThemeMedia,
   invokeRawCommand,
   settleFleetHandshake,
   type InvokeCommandOptions,
@@ -554,10 +557,13 @@ export const testImageGenerationService = (service: ImageServiceConfig, route?: 
     error_kind?: string | null;
   }>("test_image_generation_service", { service }, route);
 
-async function withEntryConfig(readOrWrite: (route?: InvokeCommandOptions) => Promise<unknown>): Promise<unknown> {
+async function withEntryConfig<T>(readOrWrite: (route?: InvokeCommandOptions) => Promise<T>): Promise<T> {
   const connection = backendConnection();
+  const entry = entryDeviceId();
   await settleFleetHandshake();
-  if (backendConnection() !== connection) throw new Error("The settings connection changed.");
+  if (backendConnection() !== connection || (entry && entryDeviceId() !== entry)) {
+    throw new Error("The settings connection changed.");
+  }
   if (!fleetActive()) return readOrWrite();
   const target = entryDeviceId();
   if (!target) throw new Error("The connection has no entry device for preferences.");
@@ -571,6 +577,120 @@ export function getEntryConfig(path: string): Promise<unknown> {
 
 export function setEntryConfig(path: string, value: unknown): Promise<unknown> {
   return withEntryConfig(route => setConfig(path, value, route));
+}
+
+export function deleteEntryTheme(id: string) {
+  return withEntryConfig(route => invokeCommand<{
+    configured: boolean; effectiveValue?: { id: string; deletedId: string };
+  }>("product_control_invoke", {
+    action: "configure", capabilityId: "setting.application.appearance",
+    optionId: "delete-custom-theme", value: id, source: "gui",
+  }, route));
+}
+
+/** Ask the entry for the names it can edit only when the icon picker opens. */
+export async function entryThemeIconNames(): Promise<string[]> {
+  const result = await withEntryConfig(route => invokeCommand<{
+    capability: { options: Array<{ id: string; valueSchema?: { properties?: { name?: { enum?: string[] } } } }> };
+  }>("product_control_invoke", {
+    action: "get", capabilityId: "setting.application.appearance", source: "gui",
+  }, route));
+  return result.capability.options.find(option => option.id === "theme-icon")?.valueSchema?.properties?.name?.enum ?? [];
+}
+
+export function setEntryThemeIcon(id: string, region: SkinRegion, name: string, path: string | null, sameHost: () => boolean) {
+  return withEntryConfig(async route => {
+    if (!sameHost()) throw new Error("The settings connection changed.");
+    const src = path === null ? null : await invokeLocalThemeMedia<string>(backendConnection(), { action: "importIcon", path });
+    if (!sameHost() || (path !== null && !src)) throw new Error("The selected icon could not be imported on this host.");
+    return invokeCommand<{ configured: boolean; effectiveValue?: { id: string; themeId: string } }>("product_control_invoke", {
+      action: "configure", capabilityId: "setting.application.appearance", optionId: "theme-icon",
+      value: src ? { id, region, name, icon: { src } } : { id, region, name, clear: true }, source: "gui",
+    }, route);
+  });
+}
+
+const localMediaOwners = new Map<string, ReturnType<typeof backendConnection>>();
+
+export async function localSkinMediaUrl(src: string): Promise<string> {
+  const connection = backendConnection();
+  const url = await invokeLocalThemeMedia<string>(connection, { action: "open", src });
+  if (!/^http:\/\/127\.0\.0\.1:\d+\//.test(url)) throw new Error("Invalid local media origin");
+  localMediaOwners.set(url, connection);
+  return url;
+}
+
+export function releaseLocalSkinMediaUrl(url: string): void {
+  const connection = localMediaOwners.get(url);
+  if (!connection) return;
+  localMediaOwners.delete(url);
+  void invokeLocalThemeMedia(connection, { action: "release", url }).catch(() => {});
+}
+
+export function readThemeMedia(src: string, offset: number) {
+  return withEntryConfig(route => invokeCommand<{
+    mime: "video/mp4" | "video/webm" | "image/png" | "image/jpeg" | "image/webp";
+    contentBase64: string; nextOffset: number | null; totalBytes?: number;
+  }>("theme_media_transfer", { action: "read", src, offset }, route));
+}
+
+interface ThemeMedia {
+  kind: "image" | "video";
+  src: string;
+}
+
+// Keep every slice on the confirmed settings entry, even if the user
+// switches the workspace device while uploading. Never send a path or name.
+export function setEntryThemeMedia(
+  id: string, region: SkinMediaRegion, source: File | { localPath: string } | ThemeMedia | null,
+  sameHost: () => boolean, progress?: (fraction: number) => void,
+) {
+  return withEntryConfig(async route => {
+    const assertHost = () => {
+      if (!sameHost()) throw new Error("The settings connection changed.");
+    };
+    const transfer = <T>(request: Record<string, unknown>) => {
+      assertHost();
+      return invokeCommand<T>("theme_media_transfer", request, route);
+    };
+    let media: ThemeMedia | undefined;
+    if (source && "localPath" in source) {
+      assertHost();
+      media = await invokeLocalThemeMedia<ThemeMedia>(backendConnection(), { action: "import", path: source.localPath });
+      if (!media?.src) throw new Error("The desktop did not return a media reference.");
+    } else if (source && "src" in source) {
+      media = source;
+    } else if (source) {
+      const file = source;
+      const { uploadId } = await transfer<{ uploadId: string }>({ action: "begin", totalBytes: file.size });
+      try {
+        let offset = 0;
+        while (offset < file.size) {
+          assertHost();
+          const end = Math.min(file.size, offset + 384 * 1024);
+          const bytes = await file.slice(offset, end).arrayBuffer();
+          const result = await transfer<{ offset: number }>({
+            action: "append", uploadId, offset, contentBase64: Buffer.from(bytes).toString("base64"),
+          });
+          if (result.offset !== end) throw new Error("The settings host returned an unexpected upload offset.");
+          offset = end;
+          progress?.(offset / file.size);
+        }
+        media = await transfer<ThemeMedia>({ action: "finish", uploadId });
+        if (!media?.src) throw new Error("The settings host did not return a media reference.");
+      } catch (error) {
+        if (sameHost()) await transfer({ action: "cancel", uploadId }).catch(() => {});
+        throw error;
+      }
+    }
+    assertHost();
+    return invokeCommand<{
+      configured: boolean; effectiveValue?: { id: string; themeId: string };
+    }>("product_control_invoke", {
+      action: "configure", capabilityId: "setting.application.appearance", optionId: "theme-media",
+      value: media ? { id, region, media } : { id, region, clear: true }, source: "gui",
+    }, route);
+  });
 }
 
 export const getFileTree = (workspaceId: string, path: string, maxDepth: number, route?: InvokeCommandOptions) =>

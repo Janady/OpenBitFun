@@ -626,6 +626,7 @@ const THIRD_PARTY_CAPABILITY_PROFILES = new Map([
         useDefaultFeatures: false,
         ownerFeatureCapabilities: new Map([
           ['pet-packages', ['gif', 'jpeg', 'png', 'webp']],
+          ['skin-icons', ['ico', 'png']],
           ['workspace-icons', ['jpeg', 'png', 'webp']],
         ]),
       })],
@@ -959,7 +960,7 @@ const RESOLVED_THIRD_PARTY_CAPABILITY_POLICIES = new Map([
     ignoredVersionPrefixes: ['0.24.'],
     // macOS clipboard support currently adds TIFF through arboard. The other
     // formats are the codecs selected by reviewed OpenBitFun owners.
-    allowedFeatures: new Set(['bmp', 'gif', 'jpeg', 'png', 'tiff', 'webp']),
+    allowedFeatures: new Set(['bmp', 'gif', 'ico', 'jpeg', 'png', 'tiff', 'webp']),
   }],
 ]);
 

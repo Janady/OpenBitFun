@@ -1,6 +1,6 @@
 import { Text, View, effect, signal, type Align, type JSX, type Placement, type ViewProps } from "nsh";
 import { Tooltip } from "nsh/base";
-import { sizeToken, token, useAppearance, type UiAppearance } from "./appearance";
+import { sizeToken, surfacePaint, token, useAppearance, type UiAppearance } from "./appearance";
 import { createPopupFade, MOTION_DURATION, MOTION_LINEAR } from "./motion";
 import { keyHintTokenGap, splitKeyHintTokens } from "./selection";
 
@@ -72,6 +72,7 @@ export interface TooltipBubbleProps {
 export function TooltipBubble(props: TooltipBubbleProps) {
   const open = signal(false);
   const theme = () => props.theme ?? useAppearance();
+  const paint = () => surfacePaint("tooltip", undefined, theme());
   const space = (step: number) => sizeToken(`space.${step}`, theme());
   const color = (name: string) => token(name, theme());
   const textSize = (size: number) => props.textSize?.(size) ?? theme().scaleText?.(size) ?? size;
@@ -121,6 +122,7 @@ export function TooltipBubble(props: TooltipBubbleProps) {
           backgroundColor: props.appearance?.popoverBg ?? color("color.surface.raised"),
           boxShadow: props.appearance?.shadowTooltip ?? color("shadow.overlay"),
           maxWidth: 260,
+          ...paint().style,
         }}
       >
         <If
@@ -131,7 +133,7 @@ export function TooltipBubble(props: TooltipBubbleProps) {
                 style={{
                   flexShrink: 1,
                   minWidth: 0,
-                  color: props.appearance?.text ?? color("color.content.primary"),
+                  color: paint().ink ?? props.appearance?.text ?? color("color.content.primary"),
                   fontSize: textSize(12),
                   fontWeight: "400",
                   lineHeight: textLineHeight(12, 16 / 12),
@@ -157,7 +159,7 @@ export function TooltipBubble(props: TooltipBubbleProps) {
                           <Text
                             style={{
                               flexShrink: 0,
-                              color: props.appearance?.textElevatedMuted ?? color("color.content.muted"),
+                              color: paint().ink ?? props.appearance?.textElevatedMuted ?? color("color.content.muted"),
                               fontFamily: props.monospace ?? theme().monospace,
                               fontSize: textSize(11),
                               fontWeight: "500",

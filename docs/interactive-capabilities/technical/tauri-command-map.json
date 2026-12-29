@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "9bf4f75a024668aa70e561141d233354fdcf8752db1b161f4dcef8ed53d8cd5f",
-  "commandCount": 759,
+  "catalogDigest": "2d86d71058ee7ed4306eb559c9979ae32409e8aa9b4fab2c2311378d4bba3c1e",
+  "commandCount": 761,
   "coverage": {
-    "commandCount": 759,
-    "documentedCommandCount": 664,
+    "commandCount": 761,
+    "documentedCommandCount": 666,
     "implementationCommandCount": 95,
     "implementationDigest": "298ff97393760cfc4804040fb814b52e55df73729c97fd47a3a039ef6b531c84"
   },
@@ -11469,6 +11469,38 @@
       "rustPath": "test_image_generation_service",
       "sourceFile": "src/apps/desktop/src/api/commands.rs",
       "signature": "fn test_image_generation_service( request: openbitfun_core::agentic::image_generation::TestImageGenerationServiceRequest, ) -> Result<openbitfun_core::agentic::image_generation::ImageServiceTestOutcome, String>",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
+    },
+    {
+      "id": "theme_media_local",
+      "moduleId": "config",
+      "capabilityId": "setting.application.appearance",
+      "capabilityIds": [
+        "setting.application.appearance"
+      ],
+      "documentedItemIds": [
+        "setting.application.appearance:theme-media"
+      ],
+      "visibility": "documented",
+      "rustPath": "theme_media_local",
+      "sourceFile": "src/apps/desktop/src/api/config_api.rs",
+      "signature": "fn theme_media_local( state: State<'_, AppState>, request: LocalThemeMediaRequest, ) -> Result<Value, String>",
+      "remoteWorkspacePolicy": "LocalOnly"
+    },
+    {
+      "id": "theme_media_transfer",
+      "moduleId": "config",
+      "capabilityId": "setting.application.appearance",
+      "capabilityIds": [
+        "setting.application.appearance"
+      ],
+      "documentedItemIds": [
+        "setting.application.appearance:theme-media"
+      ],
+      "visibility": "documented",
+      "rustPath": "theme_media_transfer",
+      "sourceFile": "src/apps/desktop/src/api/config_api.rs",
+      "signature": "fn theme_media_transfer( state: State<'_, AppState>, request: SkinMediaTransferRequest, ) -> Result<Value, String>",
       "remoteWorkspacePolicy": "WorkspaceAgnostic"
     },
     {

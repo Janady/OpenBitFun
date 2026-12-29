@@ -13,6 +13,7 @@ import { SceneAtWindowTop, SceneCaptionInset, SceneLeadingNavigation, SceneToolb
 import { DeviceBadge, deviceException } from "./fleet";
 import { SegmentedTabs, type SegmentedTabOption } from "./primitives";
 import { createSceneWidth } from "./workbenchLayout";
+import { toolCanvas } from "./skinStyle";
 import { desktopWheelLineHeight } from "./motion";
 
 export type ToolSceneId = "files" | "git" | "terminal" | "browser";
@@ -77,7 +78,7 @@ export function ToolPaneHeader() {
         gap: stacked() ? space.sm : space.md,
         borderBottomWidth: layout.chromeBorderWidth,
         borderColor: palette().borderSubtle,
-        backgroundColor: palette().canvas,
+        backgroundColor: toolCanvas(),
       }}
     >
       <If when={leading()}>{navigation => navigation().actions()}</If>

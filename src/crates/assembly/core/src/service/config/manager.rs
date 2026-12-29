@@ -743,6 +743,16 @@ impl ConfigManager {
         })?;
 
         reject_protected_metadata_path(path)?;
+        if path == "appearance.custom_themes"
+            || path == "appearance.skin_image"
+            || path.starts_with("appearance.skin_image.")
+            || path == "appearance.skin_icon"
+            || path.starts_with("appearance.skin_icon.")
+        {
+            return Err(OpenBitFunError::validation(
+                "The theme projection is read-only",
+            ));
+        }
         if path == "ai.agent_model_defaults" || path.starts_with("ai.agent_model_defaults.") {
             return Err(OpenBitFunError::validation(
                 "Legacy Agent model defaults are read-only; use ai.agent_model_selections",
@@ -813,6 +823,17 @@ impl ConfigManager {
         }
         let mut candidate = self.config_with_value(path, json_value)?;
         let config = &mut candidate.config;
+        if matches!(path, "appearance" | "appearance.selection")
+            && config.appearance.selection.starts_with("custom-")
+            && !config
+                .appearance
+                .custom_themes()
+                .any(|theme| theme.id == config.appearance.selection)
+        {
+            return Err(OpenBitFunError::validation(
+                "Unknown custom theme on this device. Inspect Appearance for saved theme IDs.",
+            ));
+        }
         if path == "ai.btw" || path.starts_with("ai.btw.") {
             openbitfun_config_contracts::btw::validate_model_selection(&config.ai)
                 .map_err(OpenBitFunError::validation)?;
@@ -1070,6 +1091,13 @@ impl ConfigManager {
         config: &GlobalConfig,
         path: &str,
     ) -> OpenBitFunResult<serde_json::Value> {
+        // Compute the render projection only on demand. Persist and sync the
+        // compact inputs, never raw UI styles or a copy of the derived palette.
+        if path == "appearance.custom_themes" {
+            return Ok(serde_json::to_value(
+                config.appearance.custom_themes().collect::<Vec<_>>(),
+            )?);
+        }
         let config_value = config
             .settings_value()
             .map_err(|e| OpenBitFunError::config(format!("Failed to serialize config: {}", e)))?;

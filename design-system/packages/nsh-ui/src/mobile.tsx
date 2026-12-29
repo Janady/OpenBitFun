@@ -2,7 +2,7 @@ import type { GlyphArtwork } from "./appearance";
 import { cleanup, effect, Picker, safeAreaInsets, Scroll, signal, View, windowSize, type JSX, type PickedFile, type PickFilesOptions,
   type PanResponder, type StyleProp, type ViewStyle } from "nsh";
 import { Button as NativeButton, Collapsible, Dialog, RadioGroup, Sheet, Tab, Tabs } from "nsh/base";
-import { focusPaint, Glyph, sizeToken, space, TextLabel, textRecipe, token, uiFontWeight } from "./appearance";
+import { focusPaint, Glyph, sizeToken, space, surfacePaint, TextLabel, textRecipe, token, uiFontWeight } from "./appearance";
 import { Button, Link, TabGroup } from "./controls";
 import { Avatar, Card } from "./content";
 import { Alert, type AlertTone } from "./feedback";
@@ -79,6 +79,7 @@ export function MobileSheet(props: {
   testID?: string;
 }) {
   const insets = safeAreaInsets();
+  const dialogShape = () => surfacePaint("dialog").style;
   return <Sheet open={props.open} side="bottom" accessibilityLabel={props.title}
     closeOnEscape={props.dismissible !== false} closeOnBackdropPress={props.dismissible !== false} closeOnSwipe={props.dismissible !== false}
     onOpenChange={event => { if (!event.open && props.dismissible !== false) props.onClose(); }}
@@ -86,7 +87,8 @@ export function MobileSheet(props: {
     backdropStyle={{ backgroundColor: token("color.overlay.scrim") }}>
     <View testID={props.testID} style={{ width: "100%", maxWidth: props.maxWidth ?? 520, minWidth: 0, maxHeight: Math.min(windowSize().height * 0.88, 760),
       overflow: "hidden", borderWidth: 1, borderColor: token("color.border.subtle"),
-      borderTopLeftRadius: Number.parseFloat(token("radius.2xl")), borderTopRightRadius: Number.parseFloat(token("radius.2xl")),
+      borderTopLeftRadius: dialogShape()?.borderRadius ?? sizeToken("radius.2xl"),
+      borderTopRightRadius: dialogShape()?.borderRadius ?? sizeToken("radius.2xl"), clipPath: dialogShape()?.clipPath,
       backgroundColor: token("color.surface.panel"), boxShadow: token("shadow.overlay"), gap: space(2), padding: space(3),
       paddingTop: space(2), paddingBottom: space(3) + (props.safeAreaBottom ?? insets().bottom) }}>
       <View style={{ width: 36, height: 4, alignSelf: "center", backgroundColor: token("color.border.strong"), borderRadius: 9999 }} />
@@ -377,6 +379,8 @@ type MobileNavigationBarProps = {
   badgeUnderlay?: string;
   safeAreaBottom?: number;
   style?: MobileStyle;
+  selectedStyle?: MobileStyle;
+  selectedColor?: string;
 };
 
 function MobileNavigationBar(props: MobileNavigationBarProps) {
@@ -387,15 +391,17 @@ function MobileNavigationBar(props: MobileNavigationBarProps) {
     borderTopWidth: 1, borderColor: token("color.border.subtle"), backgroundColor: token("color.surface.chrome"),
   }, props.style]}>
     <Each of={props.tabs} key={item => item.id}>{item => {
-      const color = () => token(item().selected ? "color.accent.default" : "color.content.muted");
+      const color = () => item().selected
+        ? props.selectedColor ?? token("color.accent.default") : token("color.content.muted");
       const count = () => item().badge ?? 0;
       const iconSize = () => space(5);
       return <Tab selected={item().selected} testID={item().testID}
         accessibilityLabel={item().accessibilityLabel ?? props.itemLabel?.(item().id) ?? item().label}
         onPress={() => item().onPress()} focusVisibleStyle={focusPaint()} activeStyle={{ transform: [{ scale: 0.96 }] }}
-        style={{ flex: 1, minWidth: 0, paddingHorizontal: space(1), alignItems: "center", justifyContent: "center",
+        style={[{ flex: 1, minWidth: 0, paddingHorizontal: space(1), alignItems: "center", justifyContent: "center",
           gap: space(1) / 2, cursor: "pointer", userSelect: "none", transitionProperty: "transform",
-          transitionDuration: MOTION_DURATION.fast, transitionTimingFunction: MOTION_EASE_OUT }}>
+          transitionDuration: MOTION_DURATION.fast, transitionTimingFunction: MOTION_EASE_OUT },
+          item().selected ? props.selectedStyle : undefined]}>
         <View style={{ width: iconSize(), height: iconSize(), alignItems: "center", justifyContent: "center" }}>
           {item().renderIcon(color())}
           <If when={count() > 0}>

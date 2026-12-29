@@ -177,7 +177,7 @@ import {
   type SegmentedTabOption,
 } from "../ui/primitives";
 import { RemoteWorkspaceStatusBanner } from "../ui/RemoteWorkspaceStatusBanner";
-import { Toolbar, ToolbarSeparator } from "../ui/Toolbar";
+import { Toolbar, toolbarInk, ToolbarSeparator } from "../ui/Toolbar";
 import { ReviewPlatformView } from "./ReviewPlatformView";
 import {
   createSceneWidth,
@@ -185,6 +185,7 @@ import {
   StackBackButton,
   WORKBENCH_TOUCH_MIN,
 } from "../ui/workbenchLayout";
+import { navigationAppearance, paneSelectionFill, paneSelectionText, toolCanvas, toolRowStyle } from "../ui/skinStyle";
 
 export interface GitSceneProps {
   compact?: boolean;
@@ -345,6 +346,7 @@ function diffBadgeFor(
 /** One quiet inline status per row (replaces a pile of badges): parts joined by " · ". */
 function QuietStatusText(props: {
   parts: ReadonlyArray<string | false | null | undefined>;
+  ink?: string;
   shrink?: boolean;
   maxWidth?: number;
 }) {
@@ -356,7 +358,7 @@ function QuietStatusText(props: {
             flexShrink: props.shrink ? 1 : 0,
             minWidth: 0,
             maxWidth: props.maxWidth,
-            ...textStyle("caption", { color: palette().textSecondary, tabular: true }),
+            ...textStyle("caption", { color: props.ink ?? palette().textSecondary, tabular: true }),
             numberOfLines: 1,
             textOverflow: "ellipsis",
           }}
@@ -518,14 +520,15 @@ function GitGroupRows<T>(props: {
  * action IconButtons (never nesting interactive controls inside role="button").
  */
 function GitFileRow(props: GitFileRowProps) {
+  const ink = () => paneSelectionText(props.selected);
   return (
-    <DesignSystemProvider appearance={componentWorkbenchAppearance()}>
+    <DesignSystemProvider appearance={navigationAppearance(props.selected, componentWorkbenchAppearance())}>
       <ActionItem
         layout="row"
         touch={props.touch}
         style={{ borderRadius: radii.md,
           minHeight: props.touch ? WORKBENCH_TOUCH_MIN : layout.navItemHeight,
-          paddingVertical: space.hair }}
+          paddingVertical: space.hair, ...toolRowStyle(props.selected) }}
         tooltip={<TooltipBubble text={props.displayPath} />}
         label={props.rowLabel}
         selected={props.selected}
@@ -538,6 +541,7 @@ function GitFileRow(props: GitFileRowProps) {
         actions={<>
           <IconButton
             icon={props.primaryIcon}
+            iconColor={ink()}
             size={props.touch ? "md" : "xs"}
             iconSize={props.touch ? undefined : 12}
             accessibilityLabel={props.primaryLabel}
@@ -547,6 +551,7 @@ function GitFileRow(props: GitFileRowProps) {
           />
           <IconButton
             icon={props.discardIcon ?? "undo"}
+            iconColor={ink()}
             size={props.touch ? "md" : "xs"}
             iconSize={props.touch ? undefined : 12}
             tone="danger"
@@ -568,7 +573,7 @@ function GitFileRow(props: GitFileRowProps) {
           <Text
             style={{
               ...textStyle("mono", {
-                color: fileLetterColor(props.tone),
+                color: ink() ?? fileLetterColor(props.tone),
               }),
               fontWeight: "600",
               textAlign: "center",
@@ -581,7 +586,7 @@ function GitFileRow(props: GitFileRowProps) {
           <Text
             style={{
               ...textStyle("label", {
-                color: palette().text,
+                color: ink() ?? palette().text,
               }),
               fontWeight: uiFontWeight(props.selected ? "600" : "500"),
               flexShrink: 1,
@@ -598,7 +603,7 @@ function GitFileRow(props: GitFileRowProps) {
                 style={{
                   flex: 1,
                   minWidth: 0,
-                  ...textStyle("caption", { color: palette().textMuted }),
+                  ...textStyle("caption", { color: ink() ?? palette().textMuted }),
                   numberOfLines: 1,
                   textOverflow: "ellipsis-start",
                 }}
@@ -695,7 +700,7 @@ function WorkingCopyView(props: { compact?: boolean; stacked?: boolean; aux?: bo
           flexShrink: singlePane() ? 1 : 0,
           overflow: "hidden",
           flexDirection: "column",
-          backgroundColor: palette().canvas,
+          backgroundColor: toolCanvas(),
         }}
       >
         <If when={!clean()}>
@@ -1228,7 +1233,7 @@ function WorkingCopyView(props: { compact?: boolean; stacked?: boolean; aux?: bo
           minHeight: 0,
           overflow: "hidden",
           flexDirection: "column",
-          backgroundColor: palette().canvas,
+          backgroundColor: selectedGitFile() ? palette().canvas : toolCanvas(),
         }}
       >
         <If when={props.stacked}>
@@ -1413,7 +1418,7 @@ function BranchesView(props: { compact?: boolean }) {
         minHeight: 0,
         minWidth: 0,
         alignItems: "center",
-        backgroundColor: palette().canvas,
+        backgroundColor: toolCanvas(),
       }}
     >
       <View
@@ -1775,7 +1780,7 @@ function CommitGraphRail(props: {
 
         // 5. Commit node dot with crisp knockout halo matching the row surface.
         const dotColor = laneColor(lane);
-        cx.fillStyle = props.selected ? p.accentSoft : p.canvas;
+        cx.fillStyle = paneSelectionFill(props.selected) ?? (props.selected ? p.accentSoft : p.canvas);
         cx.beginPath();
         cx.arc(nodeX, cy, isHead ? 6.5 : 5.5, 0, Math.PI * 2);
         cx.fill();
@@ -1846,6 +1851,7 @@ function HistoryRow(props: {
   paneWidth?: number;
 }) {
   const selected = () => selectedCommit()?.hash === props.commit.hash;
+  const ink = () => paneSelectionText(selected());
   const subject = () => props.commit.message.split("\n")[0] || tr("git.noCommitMessage");
   const availableWidth = () => {
     const w = props.paneWidth ?? 0;
@@ -1869,11 +1875,14 @@ function HistoryRow(props: {
         minHeight: compactLayout() ? WORKBENCH_TOUCH_MIN : HISTORY_ROW_HEIGHT,
         paddingRight: narrowRow() ? space.md : space.lg,
         backgroundColor: selected() ? palette().accentSoft : "transparent",
+        ...toolRowStyle(selected()),
         cursor: "pointer",
         userSelect: "none",
         ...paintTransition(MOTION_DURATION.fast),
       }}
-      hoverStyle={compactLayout() ? undefined : { backgroundColor: selected() ? palette().accentSoft : palette().panelHover }}
+      hoverStyle={compactLayout() ? undefined : {
+        backgroundColor: paneSelectionFill(selected()) ?? (selected() ? palette().accentSoft : palette().panelHover),
+      }}
       focusVisibleStyle={focusRingStyle()}
     >
       <CommitGraphRail
@@ -1899,7 +1908,7 @@ function HistoryRow(props: {
             flexShrink: 1,
             minWidth: hideDate() ? 0 : narrowRow() ? 84 : 120,
             ...textStyle("label", {
-              color: palette().text,
+              color: ink() ?? palette().text,
             }),
             fontWeight: uiFontWeight(selected() ? "600" : "500"),
             numberOfLines: 1,
@@ -1911,6 +1920,7 @@ function HistoryRow(props: {
         <If when={!hideRefs()}>
           <QuietStatusText
             shrink
+            ink={ink()}
             maxWidth={hideDate() ? 64 : narrowRow() ? 84 : 168}
             parts={(gitGraphByHash()[props.commit.hash]?.refs ?? []).map(refItem => refItem.name)}
           />
@@ -1920,7 +1930,7 @@ function HistoryRow(props: {
           <Text
             style={{
               maxWidth: 140,
-              ...textStyle("caption", { color: palette().textMuted }),
+              ...textStyle("caption", { color: ink() ?? palette().textMuted }),
               numberOfLines: 1,
               textOverflow: "ellipsis",
               flexShrink: 0,
@@ -1933,7 +1943,7 @@ function HistoryRow(props: {
           <Text
             style={{
               maxWidth: 96,
-              ...textStyle("caption", { color: palette().textMuted, tabular: true }),
+              ...textStyle("caption", { color: ink() ?? palette().textMuted, tabular: true }),
               textAlign: "right",
               numberOfLines: 1,
               textOverflow: "ellipsis",
@@ -1946,7 +1956,7 @@ function HistoryRow(props: {
         <Text
           style={{
             numberOfLines: 1,
-            ...textStyle("mono", { color: palette().textSecondary, tabular: true }),
+            ...textStyle("mono", { color: ink() ?? palette().textSecondary, tabular: true }),
             textAlign: "right",
             flexShrink: 0,
           }}
@@ -2155,12 +2165,14 @@ function CommitDetailsPane(props: { compact?: boolean; stacked?: boolean; flexGr
                         borderRadius: radii.md,
                         borderCurve: "continuous",
                         backgroundColor: selectedCommitFile() === file().path ? palette().accentSoft : "transparent",
+                        ...toolRowStyle(selectedCommitFile() === file().path),
                         cursor: "pointer",
                         userSelect: "none",
                         ...paintTransition(MOTION_DURATION.fast),
                       }}
                       hoverStyle={{
-                        backgroundColor: selectedCommitFile() === file().path ? palette().accentSoft : palette().panelHover,
+                        backgroundColor: paneSelectionFill(selectedCommitFile() === file().path)
+                          ?? (selectedCommitFile() === file().path ? palette().accentSoft : palette().panelHover),
                       }}
                       focusVisibleStyle={focusRingStyle()}
                     >
@@ -2168,7 +2180,8 @@ function CommitDetailsPane(props: { compact?: boolean; stacked?: boolean; flexGr
                         style={{
                           width: space.lg,
                           ...textStyle("mono", {
-                            color: fileLetterColor(changedFileLetter(file().status).tone),
+                            color: paneSelectionText(selectedCommitFile() === file().path)
+                              ?? fileLetterColor(changedFileLetter(file().status).tone),
                           }),
                           fontWeight: "600",
                           textAlign: "center",
@@ -2180,7 +2193,7 @@ function CommitDetailsPane(props: { compact?: boolean; stacked?: boolean; flexGr
                         style={{
                           flex: 1,
                           minWidth: 0,
-                          ...textStyle("caption", { color: palette().text }),
+                          ...textStyle("caption", { color: paneSelectionText(selectedCommitFile() === file().path) ?? palette().text }),
                           numberOfLines: 1,
                           textOverflow: "ellipsis-start",
                         }}
@@ -2266,7 +2279,7 @@ function HistoryView(props: { compact?: boolean; stacked?: boolean }) {
         minWidth: 0,
         overflow: "hidden",
         flexDirection: props.compact ? "column" : "row",
-        backgroundColor: palette().canvas,
+        backgroundColor: toolCanvas(),
       }}
     >
       {/* Stacked: a selected commit is pushed over the list (back clears the selection). */}
@@ -2447,7 +2460,7 @@ function WorktreesView(props: { compact?: boolean }) {
         minHeight: 0,
         minWidth: 0,
         alignItems: "center",
-        backgroundColor: palette().canvas,
+        backgroundColor: toolCanvas(),
       }}
     >
       <View
@@ -2636,10 +2649,10 @@ function GitBranchControls(props: { compact?: boolean }) {
       </If>
       <If when={gitRepoState() !== "trusted"}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 }}>
-          <Icon name="git-branch" size={14} color={palette().textMuted} />
+          <Icon name="git-branch" size={14} color={toolbarInk() ?? palette().textMuted} />
           <Text
             style={{
-              color: palette().text,
+              color: toolbarInk() ?? palette().text,
               fontSize: textSize(13),
               lineHeight: textLineHeight(13, 1.3),
               letterSpacing: textTracking(13),
@@ -2654,6 +2667,7 @@ function GitBranchControls(props: { compact?: boolean }) {
       </If>
 
       <QuietStatusText
+        ink={toolbarInk()}
         parts={[
           (gitStatus()?.ahead ?? 0) > 0 && `↑${formatCount(gitStatus()?.ahead ?? 0)}`,
           (gitStatus()?.behind ?? 0) > 0 && `↓${formatCount(gitStatus()?.behind ?? 0)}`,
@@ -2956,7 +2970,7 @@ export function GitScene(props: GitSceneProps = {}) {
         minHeight: 0,
         overflow: "hidden",
         flexDirection: "column",
-        backgroundColor: palette().canvas,
+        backgroundColor: toolCanvas(),
       }}
     >
       <If when={!props.compact}>

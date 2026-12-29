@@ -706,6 +706,10 @@ A browser runs the exact web UI bundle of the device it controls, never a server
 (`https://super.openbitfun.com/`) signs in, gets the device's manifest over the end-to-end channel, and a Service Worker
 runs the device's bundle from a content-addressed pool on the server, verifying every byte against that manifest.
 
+The gateway browser (`ControllerPort.kind === "web"`) uses built-in themes and keeps the choice in browser
+storage. It skips the device's theme catalog, wallpaper downloads and appearance selection sync. Desktop,
+the native phone app and web pages served directly by a device still follow the entry device's appearance.
+
 - **Launcher and loader** (`src/nsh-ui/web/ui-loader.js`, `src/nsh-ui/web/launcher.js`,
   `src/nsh-ui/web/launcher/host.js`, and the app host `src/nsh-ui/host.js`). After sign-in the launcher opens the newest
   connectable device by itself (`pickUiSourceDevice`, the next one on failure) and calls `ui_bundle_manifest`. When

@@ -105,6 +105,7 @@ import {
 } from "../ui/primitives";
 import { RemoteWorkspaceStatusBanner } from "../ui/RemoteWorkspaceStatusBanner";
 import { createSceneWidth, DocumentTabSurface, documentTabStyle, toolBarStyle, WORKBENCH_TOUCH_MIN } from "../ui/workbenchLayout";
+import { paneSelectionFill, paneSelectionText, toolCanvas } from "../ui/skinStyle";
 import { ToolbarSeparator } from "../ui/Toolbar";
 import { createTerminalColorOutput, encodeTerminalPaste } from "../ui/terminalColors";
 
@@ -181,7 +182,7 @@ function TabChip(props: {
   const hovered = signal(false);
   const menuPosition = signal<Point | null>(null);
   const chipRef = signal<ViewRef | null>(null);
-  const innerRadius = concentricRadius(radii.sm, space.hair);
+  const innerRadius = () => concentricRadius(radii.sm, space.hair);
   effect(() => {
     if (!props.active) return;
     const node = chipRef();
@@ -218,7 +219,8 @@ function TabChip(props: {
         maxWidth: props.maxWidth,
         ...paintTransition(MOTION_DURATION.fast),
       }}
-      hoverStyle={touchAwareHoverStyle({ backgroundColor: props.active ? palette().panelHover : palette().surfaceSubtle })}
+      hoverStyle={touchAwareHoverStyle({ backgroundColor: paneSelectionFill(props.active)
+        ?? (props.active ? palette().panelHover : palette().surfaceSubtle) })}
     >
       <DocumentTabSurface active={props.active} testID="terminal-tab-surface" />
       <UiTheme.Provider value={componentAppearance()}><DocumentTabTrigger
@@ -248,7 +250,7 @@ function TabChip(props: {
           paddingVertical: space.hair,
           paddingLeft: compactLayout() ? space.md : space.hair,
           paddingRight: space.hair,
-          borderRadius: innerRadius,
+          borderRadius: innerRadius(),
           borderCurve: "continuous",
           cursor: "pointer",
           userSelect: "none",
@@ -264,7 +266,7 @@ function TabChip(props: {
               style={{ maxWidth: props.compact ? 112 : 168 }}
               textStyle={{
                 userSelect: "none",
-                color: props.active ? palette().text : palette().textSecondary,
+                color: paneSelectionText(props.active) ?? (props.active ? palette().text : palette().textSecondary),
                 fontSize: textSize(12),
                 lineHeight: textLineHeight(12, 16 / 12),
                 fontWeight: uiFontWeight(props.active ? "600" : "500"),
@@ -297,7 +299,7 @@ function TabChip(props: {
             <Text
               style={{
                 userSelect: "none",
-                color: palette().textMuted,
+                color: paneSelectionText(props.active) ?? palette().textMuted,
                 fontSize: textSize(11),
                 lineHeight: textLineHeight(11, 14 / 11),
               }}
@@ -310,7 +312,7 @@ function TabChip(props: {
           <Text
             style={{
               userSelect: "none",
-              color: stateColor(terminalMarkState(props.status)),
+              color: paneSelectionText(props.active) ?? stateColor(terminalMarkState(props.status)),
               fontSize: textSize(11),
               lineHeight: textLineHeight(11, 14 / 11),
               fontVariant: ["tabular-nums"],
@@ -323,13 +325,14 @@ function TabChip(props: {
       </DocumentTabTrigger></UiTheme.Provider>
       <IconButton
         icon="close"
+        iconColor={paneSelectionText(props.active)}
         size="xs"
         boxSize={compactLayout() ? layout.touchTarget : undefined}
         iconSize={12}
         tooltip={tr("terminal.closeShell")}
         accessibilityLabel={"\u00d7"}
         style={{
-          borderRadius: innerRadius,
+          borderRadius: innerRadius(),
           opacity: compactLayout() || props.active || hovered() ? 0.86 : 0.34,
         }}
         onPress={() => void closeTerminalTab(props.tabId)}
@@ -896,7 +899,7 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
         minHeight: 0,
         minWidth: 0,
         flexDirection: "column",
-        backgroundColor: palette().canvas,
+        backgroundColor: toolCanvas(),
       }}
     >
       <If when={!props.compact}>
@@ -1277,7 +1280,7 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
           minHeight: 0,
           minWidth: 0,
           position: "relative",
-          backgroundColor: palette().canvas,
+          backgroundColor: visibleTerminalTabs().length > 0 ? palette().canvas : toolCanvas(),
           padding: space.sm,
         }}
       >
@@ -1303,7 +1306,7 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
               left: 0,
               right: 0,
               bottom: 0,
-              backgroundColor: palette().canvas,
+              backgroundColor: toolCanvas(),
               alignItems: "center",
               justifyContent: "center",
               padding: props.compact ? space.lg : space.x3l,

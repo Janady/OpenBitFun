@@ -17,11 +17,22 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use tokio::sync::{watch, RwLock};
 
+#[cfg(feature = "agent-runtime")]
+mod skin_icon;
+#[cfg(feature = "agent-runtime")]
+mod skin_image;
+#[cfg(feature = "agent-runtime")]
+mod skin_media;
+#[cfg(feature = "agent-runtime")]
+pub use skin_media::SkinMediaTransferRequest;
+
 /// Configuration service.
 pub struct ConfigService {
     manager: Arc<RwLock<ConfigManager>>,
     runtime_ai_models: Arc<RwLock<BTreeMap<String, AIModelConfig>>>,
     local_changes: watch::Sender<()>,
+    #[cfg(feature = "agent-runtime")]
+    skin_media: skin_media::Transfers,
 }
 
 /// Configuration import/export format.
@@ -173,6 +184,8 @@ impl ConfigService {
             manager: Arc::new(RwLock::new(manager)),
             runtime_ai_models: Arc::new(RwLock::new(BTreeMap::new())),
             local_changes: watch::channel(()).0,
+            #[cfg(feature = "agent-runtime")]
+            skin_media: Default::default(),
         })
     }
 
@@ -186,6 +199,36 @@ impl ConfigService {
     where
         T: serde::de::DeserializeOwned,
     {
+        if let Some(digest) = path.and_then(|path| path.strip_prefix("appearance.skin_icon.")) {
+            #[cfg(feature = "agent-runtime")]
+            {
+                let src = self.selected_skin_icon(digest).await?;
+                return serde_json::from_value(serde_json::Value::String(src))
+                    .map_err(|_| OpenBitFunError::config("Skin icons must be read as strings"));
+            }
+            #[cfg(not(feature = "agent-runtime"))]
+            {
+                let _ = digest;
+                return Err(OpenBitFunError::config(
+                    "Skin icons are unavailable on this host",
+                ));
+            }
+        }
+        if let Some(digest) = path.and_then(|path| path.strip_prefix("appearance.skin_image.")) {
+            #[cfg(feature = "agent-runtime")]
+            {
+                let src = self.selected_skin_image(digest).await?;
+                return serde_json::from_value(serde_json::Value::String(src))
+                    .map_err(|_| OpenBitFunError::config("Skin images must be read as strings"));
+            }
+            #[cfg(not(feature = "agent-runtime"))]
+            {
+                let _ = digest;
+                return Err(OpenBitFunError::config(
+                    "Skin images are unavailable on this host",
+                ));
+            }
+        }
         self.manager.read().await.get(path.unwrap_or_default())
     }
 
@@ -1145,7 +1188,7 @@ mod tests {
         }
     }
 
-    async fn test_service(name: &str) -> (ConfigService, tempfile::TempDir) {
+    pub(super) async fn test_service(name: &str) -> (ConfigService, tempfile::TempDir) {
         let dir = tempfile::tempdir().expect("tempdir");
         let user_root = dir.path().join(name);
         let path_manager = Arc::new(PathManager::with_user_root_for_tests(user_root));

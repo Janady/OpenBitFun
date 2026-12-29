@@ -160,8 +160,10 @@ let initialized = false;
 export function initAccountSync(): void {
   if (initialized) return;
   initialized = true;
-  onAccountSettingsApplied(() => {
-    void syncAppearanceFromHost();
+  onAccountSettingsApplied(keys => {
+    if (!keys.length || keys.some(key => key === "appearance" || key.startsWith("appearance."))) {
+      void syncAppearanceFromHost();
+    }
     void loadFontPreference();
     void syncContentWidthFromHost();
     void syncSidebarPinsFromHost();

@@ -14,8 +14,8 @@ use std::time::Duration;
 use crate::host::HostHandle;
 use openbitfun_core::agentic::tools::openbitfun_control_config::{
     apply_legacy_config_mutation, apply_legacy_config_mutation_with_snapshot, config_handler_path,
-    configure_config_backed_option, exact_config_binding, read_config_backed_option,
-    ProductConfigBinding,
+    configure_config_backed_option, exact_config_binding, inspect_config_contract,
+    read_config_backed_option, restore_custom_theme, ProductConfigBinding,
 };
 use openbitfun_core::agentic::tools::openbitfun_control_host::{
     set_openbitfun_control_port, OpenBitFunControlHostRequest, ProductControlAction,
@@ -24,9 +24,9 @@ use openbitfun_core::agentic::tools::openbitfun_control_host::{
 use openbitfun_core::infrastructure::events::{emit_global_event, BackendEvent};
 use openbitfun_core::service::config::types::{AIExperienceConfig, AgentCompanionPetSelection};
 use openbitfun_product_domains::product_control::{
-    capability as product_capability, inspect_contract, validate_open_target,
-    validate_operation_arguments, validate_option_value, ProductCapabilityOperationHandler,
-    ProductCapabilityOption, ProductCapabilityOptionHandler, ProductControlRisk,
+    capability as product_capability, validate_open_target, validate_operation_arguments,
+    ProductCapabilityOperationHandler, ProductCapabilityOption, ProductCapabilityOptionHandler,
+    ProductControlRisk,
 };
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -285,12 +285,37 @@ async fn emit_applied(
     }
 }
 
-fn option_requires_presentation_commit(option: &ProductCapabilityOption) -> bool {
+fn changes_theme_catalog(option: &ProductCapabilityOption) -> bool {
     matches!(
         option.handler,
-        ProductCapabilityOptionHandler::AppearanceSelection
-            | ProductCapabilityOptionHandler::Language
+        ProductCapabilityOptionHandler::CustomTheme
+            | ProductCapabilityOptionHandler::DeleteCustomTheme
+            | ProductCapabilityOptionHandler::ThemeMedia
+            | ProductCapabilityOptionHandler::ThemeIcon
     )
+}
+
+fn option_requires_presentation_commit(option: &ProductCapabilityOption) -> bool {
+    changes_theme_catalog(option)
+        || matches!(
+            option.handler,
+            ProductCapabilityOptionHandler::AppearanceSelection
+                | ProductCapabilityOptionHandler::Language
+        )
+}
+
+fn presentation_effect<'a>(
+    option: &ProductCapabilityOption,
+    changed_path: &'a str,
+    effective_value: &'a Value,
+) -> (&'a str, &'a Value) {
+    // Even edits to an inactive theme refresh the presenter's list. Keep
+    // the option ID and send the resulting selection.
+    if changes_theme_catalog(option) {
+        ("appearance.selection", &effective_value["id"])
+    } else {
+        (changed_path, effective_value)
+    }
 }
 
 fn config_path_invalidates_ai_client(path: &str) -> bool {
@@ -362,6 +387,22 @@ async fn rollback_config_option(
     option: &ProductCapabilityOption,
     previous_value: &Value,
 ) -> Result<(), String> {
+    if changes_theme_catalog(option) {
+        let selection = restore_custom_theme(&state.config_service, previous_value).await?;
+        let rollback = synchronize_required_effect(
+            capability_id,
+            &option.id,
+            "appearance.selection",
+            &selection,
+            "rollback",
+        )
+        .await;
+        // A timeout can detach a presenter after it repainted but before its
+        // acknowledgement. All connected views must re-read the restored state.
+        emit_applied(capability_id, None, Some(&option.id), &["appearance"], None).await;
+        rollback?;
+        return Ok(());
+    }
     if let Some(applied) =
         configure_config_backed_option(&state.config_service, option, previous_value).await?
     {
@@ -423,9 +464,17 @@ async fn configure_option_transaction(
         .iter()
         .find(|option| option.id == option_id)
         .ok_or_else(|| format!("Unknown option for {capability_id}: {option_id}"))?;
-    validate_option_value(&option.value_schema, value)?;
+    option.validate_value(value)?;
     let state = app.state::<AppState>();
-    let previous_value = current_option_value(app, &state, option).await?;
+    let previous_value = if changes_theme_catalog(option) {
+        state
+            .config_service
+            .get_config(Some("appearance"))
+            .await
+            .map_err(|error| error.to_string())?
+    } else {
+        current_option_value(app, &state, option).await?
+    };
 
     let (changed_path, effective_value) = if let Some(applied) =
         configure_config_backed_option(&state.config_service, option, value).await?
@@ -488,11 +537,13 @@ async fn configure_option_transaction(
     };
 
     let presentation_sync = if option_requires_presentation_commit(option) {
+        let (effect_path, effect_value) =
+            presentation_effect(option, &changed_path, &effective_value);
         match synchronize_required_effect(
             capability_id,
             option_id,
-            &changed_path,
-            &effective_value,
+            effect_path,
+            effect_value,
             "commit",
         )
         .await
@@ -554,7 +605,7 @@ async fn inspect_desktop(
         .ok_or_else(|| "capabilityId is required for get".to_string())?;
     let capability = product_capability(capability_id)?;
     let state = app.state::<AppState>();
-    let mut result = inspect_contract(capability_id)?;
+    let mut result = inspect_config_contract(&state.config_service, capability_id).await?;
     let option_values = result
         .as_object_mut()
         .ok_or_else(|| "Product-control inspection was not an object".to_string())?;
@@ -1514,6 +1565,89 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn deleting_a_theme_presents_the_remaining_selection_and_can_restore_the_catalog() {
+        use openbitfun_core::infrastructure::PathManager;
+        use openbitfun_core::service::config::{ConfigManagerSettings, ConfigService};
+
+        let dir = tempfile::tempdir().unwrap();
+        let service = ConfigService::with_settings(ConfigManagerSettings {
+            path_manager: Some(Arc::new(PathManager::with_user_root_for_tests(
+                dir.path().join("theme-control"),
+            ))),
+            auto_save: true,
+            backup_count: 0,
+        })
+        .await
+        .unwrap();
+        let capability = product_capability("setting.application.appearance").unwrap();
+        let option = |id: &str| {
+            capability
+                .options
+                .iter()
+                .find(|option| option.id == id)
+                .unwrap()
+        };
+        let delete = option("delete-custom-theme");
+        assert!(option_requires_presentation_commit(delete));
+        let mut ids = Vec::new();
+        for name in ["First", "Active"] {
+            let seed = json!({"name": name, "scheme": "dark", "background": "#102030", "accent": "#aabbcc"});
+            let created = configure_config_backed_option(&service, option("custom-theme"), &seed)
+                .await
+                .unwrap()
+                .unwrap();
+            ids.push(created.effective_value["id"].clone());
+        }
+        let snapshot: Value = service.get_config(Some("appearance")).await.unwrap();
+        let media = option("theme-media");
+        assert!(option_requires_presentation_commit(media));
+        for id in &ids {
+            let edit = json!({"id":id, "region":"navigation", "media":{"kind":"video","src":"https://example.org/wave.mp4"}});
+            let applied = configure_config_backed_option(&service, media, &edit)
+                .await
+                .unwrap()
+                .unwrap();
+            let updated = &applied.effective_value["themeId"];
+            assert_ne!(updated, id);
+            let selection = if id == &ids[1] { updated } else { &ids[1] };
+            assert_eq!(
+                presentation_effect(media, &applied.changed_path, &applied.effective_value),
+                ("appearance.selection", selection)
+            );
+            assert_eq!(
+                restore_custom_theme(&service, &snapshot).await.unwrap(),
+                ids[1]
+            );
+        }
+        for (id, selection) in [
+            (&ids[0], ids[1].clone()),
+            (&ids[1], json!("openbitfun-dark")),
+        ] {
+            let applied = configure_config_backed_option(&service, delete, id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(applied.changed_path, "appearance");
+            assert_eq!(&applied.effective_value["deletedId"], id);
+            assert_eq!(
+                presentation_effect(delete, &applied.changed_path, &applied.effective_value),
+                ("appearance.selection", &selection)
+            );
+            assert_eq!(
+                restore_custom_theme(&service, &snapshot).await.unwrap(),
+                ids[1]
+            );
+            assert_eq!(
+                service
+                    .get_config::<Value>(Some("appearance"))
+                    .await
+                    .unwrap(),
+                snapshot
+            );
+        }
+    }
+
     #[test]
     fn backend_effect_routing_is_owned_by_the_control_transaction() {
         for path in [
@@ -1554,6 +1688,14 @@ mod tests {
             .find(|option| option.id == "auto-update")
             .unwrap();
         assert!(option_requires_presentation_commit(appearance));
+        assert!(option_requires_presentation_commit(
+            product_capability("setting.application.appearance")
+                .unwrap()
+                .options
+                .iter()
+                .find(|option| option.id == "custom-theme")
+                .unwrap()
+        ));
         assert!(option_requires_presentation_commit(language));
         assert!(!option_requires_presentation_commit(auto_update));
     }

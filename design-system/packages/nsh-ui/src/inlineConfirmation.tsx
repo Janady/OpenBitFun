@@ -1,5 +1,5 @@
 import { Text, View, signal, type JSX, type StyleProp, type ViewStyle } from "nsh";
-import { sizeToken, space, token, useAppearance, uiFontWeight } from "./appearance";
+import { shapeStyle, sizeToken, space, token, useAppearance, uiFontWeight } from "./appearance";
 import { Button, IconButton, type ButtonSize, type ButtonVariant } from "./controls";
 import type { LibraryIconName } from "./icon";
 
@@ -58,6 +58,7 @@ export function InlineConfirmBar(props: InlineConfirmBarProps) {
         paddingHorizontal: plain() ? space(4) : 12,
         paddingVertical: plain() ? space(3) : 8,
         borderRadius: plain() ? 0 : sizeToken("radius.md"),
+        ...(plain() ? undefined : shapeStyle("card")),
         borderCurve: "continuous",
         borderWidth: plain() ? 0 : 1,
         borderColor: props.danger ? paint("dangerBorder", props.appearance) : paint("warningBorder", props.appearance),
@@ -153,7 +154,7 @@ export function InlineDeleteConfirm(props: InlineDeleteConfirmProps) {
     return base === "text" ? "ghost" : base;
   };
   const iconRadiusStyle = (): ViewStyle | undefined =>
-    isIconOnly() && iconButtonSize() === "xs" ? { borderRadius: sizeToken("radius.sm") } : undefined;
+    isIconOnly() && iconButtonSize() === "xs" ? shapeStyle("button") ?? { borderRadius: sizeToken("radius.sm") } : undefined;
   const cancelStyle = (): StyleProp<ViewStyle> => [
     iconRadiusStyle(),
     buttonSize() === "xs" ? { paddingHorizontal: sizeToken("control.button.xsPaddingInline") } : undefined,
