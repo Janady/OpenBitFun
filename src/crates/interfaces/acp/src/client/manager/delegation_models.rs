@@ -1,7 +1,7 @@
 //! Model selection for delegated tasks. A catalog lookup must neither send a
 //! user prompt nor attach to the protocol session of an interactive agent.
 use super::*;
-use crate::client::AcpSessionModelOption;
+use crate::client::{AcpSessionConfigKind, AcpSessionConfigOption, AcpSessionModelOption};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -11,6 +11,52 @@ pub struct AcpDelegationModels {
     pub default_model_id: Option<String>,
     pub current_model_id: Option<String>,
     pub available_models: Vec<AcpSessionModelOption>,
+    /// Older hosts reject modelId on discovery. A different model can expose
+    /// levels even when the initial model has none.
+    pub supports_thought_level_query: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thought_level: Option<AcpSessionConfigOption>,
+}
+
+impl AcpDelegationModels {
+    /// Model discovery and effort discovery are separate tool calls. Showing
+    /// the startup model's levels next to other models invites wrong choices.
+    pub(in crate::client) fn tool_catalog(
+        self,
+        requested_model: Option<&str>,
+    ) -> serde_json::Value {
+        let mut result = json!({
+            "default_model_id": self.default_model_id,
+            "current_model_id": self.current_model_id,
+        });
+        if let Some(id) = requested_model {
+            result["model_id"] = json!(id);
+            result["thought_level"] = json!(self.thought_level);
+        } else {
+            result["available_models"] = json!(self.available_models);
+            result["thought_level_query"] =
+                json!("Repeat this lookup with model_id to get that model's effort options.");
+        }
+        result
+    }
+}
+
+fn thought_level(options: &AcpSessionOptions) -> Option<&AcpSessionConfigOption> {
+    let mut selects = options.config_options.iter().filter(|option|
+        matches!(&option.kind, AcpSessionConfigKind::Select { options, .. } if !options.is_empty())
+    );
+    selects
+        .clone()
+        .find(|o| o.category.as_deref() == Some("thought_level"))
+        .or_else(|| {
+            selects.find(|o| {
+                o.category.is_none()
+                    && matches!(
+                        o.id.as_str(),
+                        "thought_level" | "reasoning_effort" | "effort"
+                    )
+            })
+        })
 }
 
 impl AcpClientService {
@@ -82,6 +128,16 @@ impl AcpClientService {
         client_id: &'a str,
         workspace: Option<&'a str>,
     ) -> futures::future::BoxFuture<'a, OpenBitFunResult<AcpDelegationModels>> {
+        self.delegation_models_for(client_id, workspace, None)
+    }
+
+    pub fn delegation_models_for<'a>(
+        self: &'a Arc<Self>,
+        client_id: &'a str,
+        workspace: Option<&'a str>,
+        model_id: Option<&str>,
+    ) -> futures::future::BoxFuture<'a, OpenBitFunResult<AcpDelegationModels>> {
+        let model_id = model_id.map(str::to_owned);
         Box::pin(async move {
             let cwd = match workspace {
                 Some(path) if Path::new(path).is_absolute() => path.to_owned(),
@@ -102,7 +158,7 @@ impl AcpClientService {
                 let id = format!("acp-models-{}", uuid::Uuid::new_v4());
                 let result = tokio::time::timeout(
                     CLIENT_STARTUP_TIMEOUT,
-                    service.probe_delegation_models(&client_id, cwd, &id),
+                    service.probe_delegation_models(&client_id, cwd, &id, model_id.as_deref()),
                 )
                 .await;
                 service.release_openbitfun_session(&id).await;
@@ -120,6 +176,7 @@ impl AcpClientService {
         client_id: &str,
         cwd: String,
         id: &str,
+        model_id: Option<&str>,
     ) -> OpenBitFunResult<AcpDelegationModels> {
         let fleet = client_id.starts_with(fleet::PREFIX);
         let local_default = if fleet {
@@ -139,7 +196,11 @@ impl AcpClientService {
         let (mut session, _, _) = self
             .prepare_prompt_session(&mut resolved, id, None, None, None)
             .await?;
-        drain_pending_session_metadata_updates(&mut session, false).await?;
+        if let Some(model_id) = model_id {
+            session.switch_delegated_model(model_id, None).await?;
+        } else {
+            drain_pending_session_metadata_updates(&mut session, false).await?;
+        }
         let options = session.publish_metadata();
         let default_model_id = match &resolved.client.launch {
             StartClientConfig::Fleet(target) => target.default_model_id.get().cloned(),
@@ -148,6 +209,8 @@ impl AcpClientService {
         Ok(AcpDelegationModels {
             client_id: client_id.to_owned(),
             default_model_id,
+            supports_thought_level_query: true,
+            thought_level: thought_level(&options).cloned(),
             available_models: options.available_models,
             current_model_id: options.current_model_id,
         })
@@ -178,9 +241,58 @@ impl AcpRemoteSession {
                     "ACP did not confirm selection of model '{id}'. No task was submitted."
                 ))
             })??;
+        // The legacy model setter returns no options. Its notifications can
+        // contain the new effort picker. Config setters return a full snapshot.
+        if self.legacy_model_selected {
+            drain_pending_session_metadata_updates(self, false).await?;
+        }
         if self.publish_metadata().current_model_id.as_deref() != Some(id) {
             return Err(OpenBitFunError::tool(format!(
                 "The ACP agent did not select model '{id}'"
+            )));
+        }
+        Ok(())
+    }
+
+    pub(super) async fn switch_delegated_thought_level(
+        &mut self,
+        model_id: &str,
+        level: &str,
+        deadline: Option<tokio::time::Instant>,
+    ) -> OpenBitFunResult<()> {
+        let snapshot = self.publish_metadata();
+        let Some(option) = thought_level(&snapshot).filter(|o| {
+            matches!(&o.kind, AcpSessionConfigKind::Select { options, .. }
+                if options.iter().any(|item| item.value == level))
+        }) else {
+            return Err(OpenBitFunError::tool(format!(
+                "ACP model '{model_id}' does not offer thought level '{level}'. No task was submitted."
+            )));
+        };
+        let confirms_level = |option: &AcpSessionConfigOption| matches!(&option.kind, AcpSessionConfigKind::Select { current_value, .. } if current_value == level);
+        if confirms_level(option) {
+            return Ok(());
+        }
+        let limit = tokio::time::Instant::now() + CLIENT_STARTUP_TIMEOUT;
+        tokio::time::timeout_at(
+            deadline.unwrap_or(limit).min(limit),
+            self.apply_config_option(
+                option.id.clone(),
+                SessionConfigOptionValue::value_id(level.to_owned()),
+            ),
+        )
+        .await
+        .map_err(|_| {
+            OpenBitFunError::OutcomeUnknown(format!(
+                "ACP did not confirm thought level '{level}'. No task was submitted."
+            ))
+        })??;
+        let updated = self.publish_metadata();
+        if updated.current_model_id.as_deref() != Some(model_id)
+            || !thought_level(&updated).is_some_and(confirms_level)
+        {
+            return Err(OpenBitFunError::tool(format!(
+                "ACP did not confirm model '{model_id}' with thought level '{level}'. No task was submitted."
             )));
         }
         Ok(())
@@ -193,10 +305,15 @@ impl AcpRemoteSession {
         prompt: String,
         stop: watch::Receiver<()>,
         deadline: Option<tokio::time::Instant>,
-        model: Option<&str>,
+        selection: Option<&AcpModelSelection>,
     ) -> OpenBitFunResult<String> {
-        if let Some(id) = model {
-            self.switch_delegated_model(id, deadline).await?;
+        if let Some(selection) = selection {
+            self.switch_delegated_model(&selection.model_id, deadline)
+                .await?;
+            if let Some(level) = &selection.thought_level {
+                self.switch_delegated_thought_level(&selection.model_id, level, deadline)
+                    .await?;
+            }
         }
         if stop.has_changed().unwrap_or(true) {
             return Err(OpenBitFunError::cancelled(

@@ -93,13 +93,22 @@ for line in sys.stdin:
             names = {t['name'] for t in mcp('tools/list')['tools']}
             assert {'Read','LS','Grep','Edit','Write','ExecCommand'} <= names, names
             model = 'original'
-            result = dict(sessionId='remote', models=dict(currentModelId=model,
+            level = 'low'
+            def efforts():
+                return [dict(id='reasoning_effort',name='Effort',category='thought_level',type='select',
+                    currentValue=level,options=[dict(value=v,name=v) for v in ['low','high']])]
+            result = dict(sessionId='remote', configOptions=efforts(), models=dict(currentModelId=model,
                 availableModels=[dict(modelId=x, name=x) for x in ['original','default-peer','single']]))
         elif method == 'session/set_model':
             model = params['modelId']
             result = {}
+        elif method == 'session/set_config_option':
+            assert params['configId']=='reasoning_effort' and model=='single'
+            level = params['value']
+            result = dict(configOptions=efforts())
         elif method == 'session/prompt':
             assert model == sys.argv[3], model
+            assert level == ('high' if model=='single' else 'low'), level
             assert 'openbitfun_workspace' in params['prompt'][0]['text']
             if model == 'single':
                 # Adapters can ask for permission before invoking an MCP tool.
@@ -340,18 +349,17 @@ async fn check_project(mode: &str, test: &str) -> OpenBitFunResult<()> {
                     .get_tool(openbitfun_agent_tools::ACP_LIST_MODELS_TOOL_NAME)
                     .expect("registered ACP model catalog");
                 let options = catalog
-                    .call_impl(&json!({"client":client}), &context)
+                    .call_impl(&json!({"client":client, "model_id":"single"}), &context)
                     .await?;
                 let [openbitfun_agent_tools::ToolResult::Result { data, .. }] = options.as_slice()
                 else {
                     panic!("missing model choices");
                 };
                 assert_eq!(data["default_model_id"], "default-peer");
-                assert!(data["available_models"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|m| m["id"] == "single"));
+                assert_eq!(data["current_model_id"], "single");
+                assert_eq!(data["thought_level"]["options"][1]["value"], "high");
+                assert_eq!(data["model_id"], "single");
+                assert!(data.get("available_models").is_none());
                 assert!(pair
                     .requests
                     .lock()
@@ -362,6 +370,7 @@ async fn check_project(mode: &str, test: &str) -> OpenBitFunResult<()> {
             let mut input = json!({"client":client,"prompt":prompt,"timeout_seconds":timeout});
             if mode == "override" {
                 input["model_id"] = json!("single");
+                input["thought_level"] = json!("high");
             }
             let result = tool.call_impl(&input, &context).await?;
             let [openbitfun_agent_tools::ToolResult::Result { data, .. }] = result.as_slice()

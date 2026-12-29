@@ -38,7 +38,7 @@ use dashmap::DashMap;
 use futures::io::{AsyncRead as FuturesAsyncRead, AsyncWrite as FuturesAsyncWrite};
 use futures::FutureExt;
 use log::{debug, info, warn};
-use openbitfun_agent_tools::ACP_TOOL_PREFIX;
+use openbitfun_agent_tools::{AcpModelSelection, ACP_TOOL_PREFIX};
 use openbitfun_core::agentic::tools::registry::get_global_tool_registry;
 use openbitfun_core::infrastructure::events::{emit_global_event, BackendEvent};
 use openbitfun_core::infrastructure::PathManager;
@@ -496,18 +496,39 @@ impl AcpRemoteSession {
         }
 
         if let Some(config_id) = selected_config_id {
-            let response = connection
-                .send_request(SetSessionConfigOptionRequest::new(
-                    remote_session_id,
-                    config_id,
-                    SessionConfigOptionValue::value_id(model_id.to_owned()),
-                ))
-                .block_task()
-                .await
-                .map_err(protocol_error)?;
-            self.set_config_options(response.config_options);
+            self.apply_config_option(
+                config_id,
+                SessionConfigOptionValue::value_id(model_id.to_owned()),
+            )
+            .await?;
         }
+        Ok(())
+    }
 
+    async fn apply_config_option(
+        &mut self,
+        config_id: String,
+        value: SessionConfigOptionValue,
+    ) -> OpenBitFunResult<()> {
+        let active = self
+            .active
+            .as_ref()
+            .ok_or_else(|| OpenBitFunError::service("ACP session was not initialized"))?;
+        let response = active
+            .connection()
+            .send_request(SetSessionConfigOptionRequest::new(
+                active.session_id().to_string(),
+                config_id,
+                value,
+            ))
+            .block_task()
+            .await
+            .map_err(protocol_error)?;
+        // A notification for the previous selection can arrive while the
+        // next setter is in flight. Consume queued metadata before applying
+        // the full config snapshot returned by this request.
+        drain_pending_session_metadata_updates(self, false).await?;
+        self.set_config_options(response.config_options);
         Ok(())
     }
 
@@ -641,8 +662,29 @@ impl AcpClientService {
         } else {
             None
         };
-        self.executions
-            .admit(session, turn, client, input, original_input, transcript)
+        let first_turn = transcript
+            .as_ref()
+            .is_some_and(|(data, pending, _)| !pending && data.turn_index == 0);
+        let started =
+            self.executions
+                .admit(session, turn, client, input, original_input, transcript)?;
+        if first_turn && started.is_some() {
+            if let (Some(path), Some(coordinator)) = (
+                storage,
+                openbitfun_core::agentic::coordination::get_global_coordinator(),
+            ) {
+                let (path, session, turn) = (path.to_owned(), session.to_owned(), turn.to_owned());
+                tokio::spawn(async move {
+                    if let Err(error) = coordinator
+                        .title_external_session(&path, &session, &turn)
+                        .await
+                    {
+                        warn!("Failed to title ACP session: session_id={session} error={error}");
+                    }
+                });
+            }
+        }
+        Ok(started)
     }
 
     pub async fn finish_dialog_turn(
@@ -2153,29 +2195,22 @@ impl AcpClientService {
         // A queued option update can replace a legacy picker with a native one.
         drain_pending_session_metadata_updates(&mut session, false).await?;
         let snapshot = session.publish_metadata();
-        let active = session
-            .active
-            .as_ref()
-            .ok_or_else(|| OpenBitFunError::service("ACP session was not initialized"))?;
-        let remote_session_id = active.session_id().to_string();
-        let connection = active.connection();
-
         if session
             .config_options
             .iter()
             .any(|option| option.id.0.as_ref() == request.config_id)
         {
-            let response = connection
-                .send_request(SetSessionConfigOptionRequest::new(
-                    remote_session_id,
-                    request.config_id,
-                    request.value.into_protocol_value(),
-                ))
-                .block_task()
-                .await
-                .map_err(protocol_error)?;
-            session.set_config_options(response.config_options);
+            session
+                .apply_config_option(request.config_id, request.value.into_protocol_value())
+                .await?;
         } else {
+            let active = session
+                .active
+                .as_ref()
+                .ok_or_else(|| OpenBitFunError::service("ACP session was not initialized"))?;
+            let remote_session_id = active.session_id().to_string();
+            let connection = active.connection();
+
             let mode = modes::legacy_selection(&snapshot, &request.config_id, request.value)?;
             connection
                 .send_request(SetSessionModeRequest::new(remote_session_id, mode.clone()))
@@ -2280,7 +2315,7 @@ impl AcpClientService {
         workspace_path: Option<String>,
         session_id: String,
         deadline: Option<tokio::time::Instant>,
-        model_id: Option<String>,
+        selection: Option<AcpModelSelection>,
     ) -> OpenBitFunResult<String> {
         let default =
             before_direct_deadline(deadline, self.local_delegation_default(client_id)).await?;
@@ -2293,7 +2328,7 @@ impl AcpClientService {
             None,
             deadline.map(PromptTimeout::DirectDeadline),
             None,
-            model_id.or(default),
+            selection.or_else(|| default.map(Into::into)),
         )
         .await
     }
@@ -2308,7 +2343,7 @@ impl AcpClientService {
         session_storage_path: Option<PathBuf>,
         timeout: Option<PromptTimeout>,
         mut origin: Option<delegation::Origin>,
-        model_id: Option<String>,
+        selection: Option<AcpModelSelection>,
     ) -> OpenBitFunResult<String> {
         let (timeout_seconds, direct_deadline) = match timeout {
             Some(PromptTimeout::SessionSeconds(seconds)) => (Some(seconds), None),
@@ -2317,7 +2352,7 @@ impl AcpClientService {
         };
         // Custom startup models may disappear from the list once switched.
         // Never change a warm conversation for a temporary model selection.
-        let isolated = (origin.is_none() && model_id.is_some()).then(|| {
+        let isolated = (origin.is_none() && selection.is_some()).then(|| {
             let id = format!("{openbitfun_session_id}:acp-model-{}", uuid::Uuid::new_v4());
             delegation_models::DelegatedSessionGuard::new(self, id)
         });
@@ -2381,9 +2416,9 @@ impl AcpClientService {
         } else {
             delegation::wire_prompt(&_turn, prompt)
         };
-        let model_id = model_id.or_else(|| match &resolved.client.launch {
+        let selection = selection.or_else(|| match &resolved.client.launch {
             StartClientConfig::Fleet(target) if target.role == fleet::Role::Delegate => {
-                target.default_model_id.get().cloned()
+                target.default_model_id.get().cloned().map(Into::into)
             }
             _ => None,
         });
@@ -2392,7 +2427,7 @@ impl AcpClientService {
         let remote = remote_session_id.clone();
         let pending = async move {
             let result = session
-                .run_string_prompt(prompt, stop_requested, deadline, model_id.as_deref())
+                .run_string_prompt(prompt, stop_requested, deadline, selection.as_ref())
                 .await;
             owner.cancel_pending_permissions_for_remote_session(&current.client.id, &remote);
             if !disposable && matches!(result, Err(OpenBitFunError::OutcomeUnknown(_))) {

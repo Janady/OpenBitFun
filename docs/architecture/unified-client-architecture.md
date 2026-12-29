@@ -366,11 +366,17 @@ any of them can be the entry, there is no home device, and the user never picks 
     advertising delegation for a client appear in mentions, so older peers retain main-session support.
     The native agent passes the complete `fleet:<deviceId>/<clientId>` reference to `acp__fleet_prompt`.
     The peer checks delegation access again at launch. Each child has its own ACP session and uses the
-    parent turn's project and permission mailbox. Device names disambiguate matching names in pickers.
+    parent turn's project and permission mailbox. Both ACP pickers show the device name. The composer
+    and session list keep the selected agent's short name.
+  - **Conversation titles.** On first admission of a new ACP conversation the session host uses the
+    visible request to name it. An explicit title model can generate the title when enabled. Otherwise
+    the local title heuristic applies. Reopening history and later turns do not trigger this step.
   - **Delegation models.** Hosts advertise `supportsModelSelection` on configured and delegable clients.
     Only an explicit lookup starts a temporary ACP session for the selected client. A peer can return its
     optional `defaultModelId` in the catalog and at delegated launch. A task's explicit `model_id` wins.
-    The session host checks the live model list and confirms selection before submitting the prompt.
+    With `supportsThoughtLevelQuery`, a picker can pass `modelId` to `get_acp_delegation_models` to
+    discover that model's effort values. The session host checks the live model list, switches models,
+    then validates and confirms any explicit `thought_level` before submitting the prompt.
     Direct conversations keep their own model. Older providers omit the default and use their agent's
     configuration when no model is specified.
   - **Workspace transport.** The peer attaches `openbitfun_workspace` to ACP new, load and resume.

@@ -8,6 +8,8 @@ pub struct GetAcpDelegationModelsRequest {
     pub client_id: String,
     /// Omitted only when discovering models from device settings.
     pub workspace_id: Option<String>,
+    /// Probe the options this model actually exposes after switching.
+    pub model_id: Option<String>,
 }
 
 impl GetAcpDelegationModelsRequest {

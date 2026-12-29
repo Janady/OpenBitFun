@@ -67,9 +67,9 @@ impl AcpSessionPersistence {
         };
         let session_id = format!("acp_{}_{}", key, uuid::Uuid::new_v4());
         let agent_type = format!("acp:{}", client_id);
-        let session_name = session_name
-            .filter(|value| !value.trim().is_empty())
-            .unwrap_or_else(|| format!("{} ACP", client_id));
+        let session_name = session_name.filter(|value| !value.trim().is_empty());
+        let user_named = session_name.is_some();
+        let session_name = session_name.unwrap_or_else(|| format!("{client_id} ACP"));
 
         let mut metadata = SessionMetadata::new(
             session_id.clone(),
@@ -81,6 +81,7 @@ impl AcpSessionPersistence {
         metadata.workspace_path = Some(workspace_path.to_string());
         metadata.custom_metadata = Some(json!({
             "kind": "normal",
+            "titleUserEdited": user_named,
             CUSTOM_METADATA_PROVIDER_KEY: CUSTOM_METADATA_PROVIDER_VALUE,
             CUSTOM_METADATA_CLIENT_ID_KEY: client_id,
             CUSTOM_METADATA_REMOTE_SESSION_ID_KEY: null,
@@ -192,9 +193,9 @@ impl AcpSessionPersistence {
             return Ok(());
         }
 
-        let session_name = session_name
-            .filter(|value| !value.trim().is_empty())
-            .unwrap_or_else(|| format!("{client_id} ACP"));
+        let session_name = session_name.filter(|value| !value.trim().is_empty());
+        let user_named = session_name.is_some();
+        let session_name = session_name.unwrap_or_else(|| format!("{client_id} ACP"));
         let mut metadata = SessionMetadata::new(
             openbitfun_session_id.to_string(),
             session_name,
@@ -205,6 +206,7 @@ impl AcpSessionPersistence {
         metadata.workspace_path = Some(workspace_path.to_string());
         metadata.custom_metadata = Some(json!({
             "kind": "normal",
+            "titleUserEdited": user_named,
             CUSTOM_METADATA_PROVIDER_KEY: CUSTOM_METADATA_PROVIDER_VALUE,
             CUSTOM_METADATA_CLIENT_ID_KEY: client_id,
             CUSTOM_METADATA_REMOTE_SESSION_ID_KEY: null,

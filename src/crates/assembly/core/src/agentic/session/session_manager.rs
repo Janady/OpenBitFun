@@ -3,6 +3,7 @@
 //! Responsible for session CRUD, lifecycle management, and resource association
 
 mod context_estimate;
+mod external_title;
 mod model_selection;
 pub(crate) use context_estimate::ContextEstimateInputs;
 use model_selection::effective_session_model_selector;
@@ -4153,7 +4154,7 @@ impl SessionManager {
     ) -> OpenBitFunResult<String> {
         let normalized = Self::normalize_session_title_input(title)?;
         let _mutation_guard = self.acquire_session_mutation(session_id).await?;
-        self.update_session_title_locked(storage_path, session_id, &normalized, true)
+        self.update_session_title_locked(storage_path, session_id, &normalized, None)
             .await?;
         Ok(normalized)
     }
@@ -4163,8 +4164,8 @@ impl SessionManager {
         storage_path: Option<&Path>,
         session_id: &str,
         title: &str,
-        user_edited: bool,
-    ) -> OpenBitFunResult<()> {
+        expected_title: Option<&str>,
+    ) -> OpenBitFunResult<bool> {
         // Decide residency under the same lock as restore, eviction and turn saves.
         // Restoring just to rename would convert an externally driven ACP session
         // to a local fallback mode and write that mode back to disk.
@@ -4178,14 +4179,16 @@ impl SessionManager {
         } else {
             let path = storage_path.ok_or_else(not_found)?;
             self.validate_session_storage_path_binding(session_id, path)?;
-            let writer = self.try_acquire_session_write_lock(path, session_id)?;
-            self.persistence_manager
-                .load_session_metadata(path, session_id)
-                .await?
-                .filter(|metadata| !metadata.should_hide_from_user_lists())
-                .ok_or_else(not_found)?;
-            Some(writer)
+            Some(self.try_acquire_session_write_lock(path, session_id)?)
         };
+        let user_edited = expected_title.is_none();
+        if expected_title.is_some_and(|expected| {
+            self.sessions
+                .get(session_id)
+                .is_some_and(|s| s.session_name != expected)
+        }) {
+            return Ok(false);
+        }
 
         let now = SystemTime::now();
         if !loaded || self.should_persist_session_id(session_id) {
@@ -4197,6 +4200,28 @@ impl SessionManager {
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_millis() as u64;
+            if !loaded || !user_edited {
+                let metadata = self
+                    .persistence_manager
+                    .load_session_metadata(&path, session_id)
+                    .await?;
+                if !loaded
+                    && metadata
+                        .as_ref()
+                        .is_none_or(|m| m.should_hide_from_user_lists())
+                {
+                    return Err(not_found());
+                }
+                if let (Some(expected), Some(current)) = (expected_title, metadata) {
+                    if current.session_name != expected
+                        || current.custom_metadata.as_ref().is_some_and(|m| {
+                            m.get("titleUserEdited").and_then(|v| v.as_bool()) == Some(true)
+                        })
+                    {
+                        return Ok(false);
+                    }
+                }
+            }
             self.persistence_manager
                 .update_session_title_metadata(
                     &path,
@@ -4218,7 +4243,7 @@ impl SessionManager {
             "Session title updated: session_id={}, title={}",
             session_id, title
         );
-        Ok(())
+        Ok(true)
     }
 
     pub async fn update_session_title_if_current(
@@ -4229,36 +4254,13 @@ impl SessionManager {
     ) -> OpenBitFunResult<bool> {
         let normalized_title = Self::normalize_session_title_input(title)?;
         let _mutation_guard = self.acquire_session_mutation(session_id).await?;
-        if let Some(path) = self.effective_session_storage_path(session_id).await {
-            if self
-                .persistence_manager
-                .load_session_metadata(&path, session_id)
-                .await?
-                .and_then(|m| m.custom_metadata)
-                .is_some_and(|m| m.get("titleUserEdited").and_then(|v| v.as_bool()) == Some(true))
-            {
-                return Ok(false);
-            }
-        }
-        let Some(session) = self.sessions.get(session_id) else {
-            return Err(OpenBitFunError::NotFound(format!(
-                "Session not found: {}",
-                session_id
-            )));
-        };
-
-        if session.session_name != expected_current_title {
-            debug!(
-                "Skipping auto-generated title because current title changed: session_id={}, expected_title={}, current_title={}",
-                session_id, expected_current_title, session.session_name
-            );
-            return Ok(false);
-        }
-        drop(session);
-
-        self.update_session_title_locked(None, session_id, &normalized_title, false)
-            .await?;
-        Ok(true)
+        self.update_session_title_locked(
+            None,
+            session_id,
+            &normalized_title,
+            Some(expected_current_title),
+        )
+        .await
     }
 
     /// Legacy mutation helper retained only for persistence-focused unit tests.
@@ -10712,14 +10714,10 @@ impl SessionManager {
         .await
     }
 
-    async fn try_generate_session_title_with_factory(
-        &self,
-        session_id: &str,
+    async fn session_title_messages(
         user_message: &str,
         max_length: usize,
-        admitted: Option<(&str, &str)>,
-        factory: &crate::infrastructure::ai::AIClientFactory,
-    ) -> OpenBitFunResult<Option<String>> {
+    ) -> Vec<crate::util::types::Message> {
         use crate::util::types::Message;
 
         // Match agent `LANGUAGE_PREFERENCE`: use `app.language`, not I18nService (see `app_language` module).
@@ -10745,7 +10743,7 @@ impl SessionManager {
         );
 
         // Construct messages (using AIClient's Message type)
-        let messages = vec![
+        vec![
             Message {
                 role: "system".to_string(),
                 content: Some(system_prompt),
@@ -10770,8 +10768,18 @@ impl SessionManager {
                 tool_image_attachments: None,
                 model_response_replay: None,
             },
-        ];
+        ]
+    }
 
+    async fn try_generate_session_title_with_factory(
+        &self,
+        session_id: &str,
+        user_message: &str,
+        max_length: usize,
+        admitted: Option<(&str, &str)>,
+        factory: &crate::infrastructure::ai::AIClientFactory,
+    ) -> OpenBitFunResult<Option<String>> {
+        let messages = Self::session_title_messages(user_message, max_length).await;
         // Resolve the task model. Inherit uses the session's resolved model
         // identity but deliberately does not carry its reasoning preset.
         let title_session = self

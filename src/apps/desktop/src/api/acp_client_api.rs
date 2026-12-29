@@ -360,7 +360,11 @@ pub async fn get_acp_delegation_models(
         .ok_or_else(|| "ACP client service not initialized".to_string())?;
     let workspace_path = request.workspace_path(&state.workspace_service).await?;
     service
-        .delegation_models(&request.client_id, workspace_path.as_deref())
+        .delegation_models_for(
+            &request.client_id,
+            workspace_path.as_deref(),
+            request.model_id.as_deref(),
+        )
         .await
         .map_err(|e| e.to_string())
 }

@@ -32,7 +32,7 @@ mod acp_delegation;
 pub use acp_delegation::{
     acp_external_agent_tool_input_schema, acp_list_models_input_schema,
     validate_acp_external_agent_tool_input, validate_acp_list_models_input, AcpModelChoices,
-    ACP_LIST_MODELS_TOOL_NAME, ACP_MODEL_HINT,
+    AcpModelSelection, ACP_LIST_MODELS_TOOL_NAME, ACP_MODEL_HINT,
 };
 #[cfg(feature = "acp-bridge")]
 mod fleet_acp;

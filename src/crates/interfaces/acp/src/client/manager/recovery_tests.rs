@@ -2412,3 +2412,41 @@ async fn config_editor_repairs_and_deletes_without_restart() -> OpenBitFunResult
     assert!(registry.read().await.get_tool(&tool_name).is_none());
     Ok(())
 }
+
+#[tokio::test]
+async fn session_title_distinguishes_a_chosen_name_from_the_identical_default(
+) -> OpenBitFunResult<()> {
+    let fixture = TestSession::new().await?;
+    let path = fixture.root.path();
+    for explicit in [false, true] {
+        let record = fixture
+            .service
+            .create_flow_session_record(
+                path,
+                "workspace",
+                "/workspace",
+                "grok",
+                explicit.then(|| "grok ACP".to_string()),
+            )
+            .await?;
+        fixture
+            .service
+            .prepare_dialog_scope(
+                path,
+                "workspace",
+                "/workspace",
+                &record.session_id,
+                "grok",
+                None,
+            )
+            .await?;
+        let saved = fixture
+            .storage
+            .load_session_metadata(path, &record.session_id)
+            .await?
+            .unwrap();
+        assert_eq!(saved.session_name, "grok ACP");
+        assert_eq!(saved.custom_metadata.unwrap()["titleUserEdited"], explicit);
+    }
+    Ok(())
+}

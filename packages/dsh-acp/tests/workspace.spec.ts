@@ -6,8 +6,9 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PROTOCOL_VERSION, type McpServer } from '@agentclientprotocol/sdk'
 import { CallId, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { DeepSeekAdapter, resolveAdapterOptions } from '@deepseek-ai/dsh-llm-deepseek'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tools'
-import { makeBridgeHarness, textResponse, updatesOfKind, type BridgeHarness } from './harness.ts'
+import { makeBridgeHarness, selectOption, textResponse, updatesOfKind, type BridgeHarness } from './harness.ts'
 
 function call(name: string, args: unknown): StreamChunk[] {
   return [
@@ -94,6 +95,26 @@ describe('OpenBitFun workspace sessions', () => {
     expect(info._meta?.openbitfunWorkspaceV1).toBe(true)
     return harness
   }
+
+  it('uses the DeepSeek effort catalog and keeps the remote choice out of local sessions', async () => {
+    const { client, adapter } = await open([textResponse('remote'), textResponse('local')])
+    const deepseek = new DeepSeekAdapter({
+      options: () => resolveAdapterOptions({ thinking: 'enabled' }),
+      resolveApiKey: async () => { throw new Error('Unexpected credential lookup') },
+      resolveUserId: () => { throw new Error('Unexpected identity lookup') },
+    })
+    vi.spyOn(adapter, 'resolveModel').mockImplementation(deepseek.resolveModel.bind(deepseek))
+    const remote = await client.newSession(options())
+    const level = selectOption(remote.configOptions, 'thought_level')
+    expect(level.currentValue).toBe('high')
+    expect(level.options.map(option => 'value' in option && option.value)).toEqual(['off', 'high', 'max'])
+    await client.setSessionConfigOption({ sessionId: remote.sessionId, configId: level.id, value: 'off' })
+    const native = await client.newSession({ cwd: root, mcpServers: [] })
+    expect(selectOption(native.configOptions, 'thought_level').currentValue).toBe('high')
+    await prompt(remote.sessionId)
+    await prompt(native.sessionId)
+    expect(adapter.requests.map(request => request.reasoningEffort)).toEqual(['off', 'high'])
+  })
 
   it('uses only the session tools, reports failures and keeps concurrent local sessions unchanged', async () => {
     const read = { file_path: 'sample.txt' }

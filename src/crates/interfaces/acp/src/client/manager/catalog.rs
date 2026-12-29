@@ -96,9 +96,15 @@ impl AcpClientService {
                 "ACP delegation catalog unavailable",
             ));
         };
-        let agents = rows.into_iter().map(|row| json!({
-            "client":row.id, "name":row.name, "tool":row.tool_name, "default_model_id":row.default_model_id
-        })).collect::<Vec<_>>();
+        let agents = rows
+            .into_iter()
+            .map(|row| {
+                json!({
+                    "client":row.id, "name":row.name, "tool":row.tool_name,
+                    "device_name":row.device_name, "default_model_id":row.default_model_id
+                })
+            })
+            .collect::<Vec<_>>();
         Ok(json!({"agents":agents}))
     }
 

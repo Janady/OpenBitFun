@@ -15115,6 +15115,30 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
             .await
     }
 
+    /// ACP owns turn execution but the session host owns titles and events.
+    /// Only the original admission of the first persisted turn can invoke this.
+    pub async fn title_external_session(
+        &self,
+        storage_path: &Path,
+        session_id: &str,
+        first_turn_id: &str,
+    ) -> OpenBitFunResult<()> {
+        let allow_ai = is_ai_session_title_generation_enabled().await;
+        if let Some(resolved) = self
+            .session_manager
+            .title_external_session(storage_path, session_id, first_turn_id, allow_ai)
+            .await?
+        {
+            self.emit_event(AgenticEvent::SessionTitleGenerated {
+                session_id: session_id.to_owned(),
+                title: resolved.title,
+                method: resolved.method.as_str().to_owned(),
+            })
+            .await;
+        }
+        Ok(())
+    }
+
     /// Generate session title
     ///
     /// Use AI to generate a concise and accurate session title based on user message content.
