@@ -257,7 +257,7 @@ test("decoding is scoped to the file tab and conversion uses the original disk h
   await app.press("file-encoding-gbk");
   await app.waitUntil(() => app.value("file-editor") === "const title = '中文';\n");
   expect(backend.calls.find(call => call.payload.textEncoding === "gbk")?.payload)
-    .toMatchObject({ workspaceId: "workspace-1", filePath: codePath });
+    .toMatchObject({ workspaceId: "workspace-1", filePath: codePath, maxBytes: 10 * 1024 * 1024 });
   expect(backend.writes).toHaveLength(0);
 
   await app.type("file-editor", "const title = '修改';");

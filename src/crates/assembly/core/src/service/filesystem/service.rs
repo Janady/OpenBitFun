@@ -374,10 +374,39 @@ impl FileSystemService {
             .map_err(map_filesystem_error)
     }
 
+    pub async fn validate_read_access(&self, path: &std::path::Path) -> OpenBitFunResult<()> {
+        self.inner
+            .validate_read_access(path)
+            .await
+            .map_err(map_filesystem_error)
+    }
+
+    pub async fn read_file_limited(
+        &self,
+        file_path: &str,
+        max_bytes: u64,
+    ) -> OpenBitFunResult<FileReadResult> {
+        self.inner
+            .read_file_limited(file_path, max_bytes)
+            .await
+            .map_err(map_filesystem_error)
+    }
+
     /// Reads the exact file bytes without text or binary-content inference.
     pub async fn read_file_bytes(&self, file_path: &str) -> OpenBitFunResult<Vec<u8>> {
         self.inner
             .read_file_bytes(file_path)
+            .await
+            .map_err(map_filesystem_error)
+    }
+
+    pub async fn read_file_bytes_limited(
+        &self,
+        file_path: &str,
+        max_bytes: u64,
+    ) -> OpenBitFunResult<Vec<u8>> {
+        self.inner
+            .read_file_bytes_limited(file_path, max_bytes)
             .await
             .map_err(map_filesystem_error)
     }

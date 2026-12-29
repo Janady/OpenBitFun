@@ -1036,6 +1036,7 @@ export const enUSMessages = {
   "files.mediaUnsupported": "The player on this device cannot play this format or codec. Try opening the file in an external app.",
   "files.emptyMedia": "This media file is empty.",
   "files.mediaSizeUnknown": "The workspace did not report the file size. Try again or check that the file is accessible.",
+  "files.contentTooLarge": "This file is too large to preview. Download it or open it in another app.",
   "files.archiveEmpty": "This archive is empty.",
   "files.archiveTruncated": "Showing the beginning of the archive directory.",
   "files.tableTruncated": "Showing part of this table. Switch to Source to view the full file.",

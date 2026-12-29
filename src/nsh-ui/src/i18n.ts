@@ -12,6 +12,7 @@ import { backendConnection, entryDeviceId, fleetActive, invokeCommand } from "./
 import { enUSMessages, type MessageKey } from "./locales/en-US";
 import { zhCNMessages } from "./locales/zh-CN";
 import { zhTWMessages } from "./locales/zh-TW";
+import { isFileContentTooLarge } from "./shared/errorUtils";
 
 export type AppLocale = "zh-CN" | "en-US" | "zh-TW";
 export type { MessageKey };
@@ -800,6 +801,7 @@ function localizeHostErrorForLocale(locale: AppLocale, raw: unknown, source: Err
   const text = extractRawErrorMessage(raw);
   if (!text) return "";
 
+  if (isFileContentTooLarge(text)) return trForLocale(locale, "files.contentTooLarge");
   if (text.includes("miniapp_inline (another OpenBitFun host owns MiniApps for this profile")) {
     return trForLocale(locale, "spaces.p4.profileBusy");
   }

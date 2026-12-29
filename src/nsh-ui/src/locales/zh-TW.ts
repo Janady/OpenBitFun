@@ -1035,6 +1035,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "files.mediaUnsupported": "這台裝置的播放器無法播放此格式或編碼，請嘗試以外部應用程式開啟。",
   "files.emptyMedia": "媒體檔案為空。",
   "files.mediaSizeUnknown": "工作區未回傳檔案大小，請重試或檢查檔案是否可讀取。",
+  "files.contentTooLarge": "檔案過大，無法預覽。請下載檔案或使用其他應用程式開啟。",
   "files.archiveEmpty": "壓縮檔為空。",
   "files.archiveTruncated": "僅顯示壓縮檔目錄的開頭部分。",
   "files.tableTruncated": "表格較大，僅顯示部分內容。可切換至原始碼檢視完整檔案。",

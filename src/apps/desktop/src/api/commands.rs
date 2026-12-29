@@ -499,6 +499,9 @@ pub struct ReadFileContentRequest {
     #[serde(rename = "filePath")]
     pub file_path: String,
     pub encoding: Option<String>,
+    /// Optional caller budget for previews. The owner always applies its own ceiling.
+    #[serde(default, rename = "maxBytes")]
+    pub max_bytes: Option<u64>,
     /// Opts into a decoded snapshot with the original bytes' identity.
     #[serde(default, rename = "textEncoding")]
     pub text_encoding: Option<openbitfun_services_core::file_text_encoding::TextFileEncoding>,
@@ -2659,6 +2662,7 @@ pub async fn read_file_content(
         &request.file_path,
         request.encoding.as_deref(),
         request.text_encoding,
+        request.max_bytes,
         request.remote_connection_id.as_deref(),
         request.workspace_id.as_deref(),
     )
@@ -4909,6 +4913,7 @@ mod file_workspace_id_contract_tests {
         }))
         .unwrap();
         assert_eq!(read.workspace_id.as_deref(), Some("workspace-1"));
+        assert!(read.max_bytes.is_none());
         let legacy: super::WriteFileContentRequest = serde_json::from_value(serde_json::json!({
             "workspacePath":"/legacy/project", "filePath":"/legacy/project/file.txt", "content":"old", "remoteConnectionId":"ssh-old"
         })).unwrap();
