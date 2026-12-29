@@ -1,7 +1,7 @@
 import { cleanup, computed, PanResponder, reduceMotion, signal, View, type JSX, type Point, type StyleProp, type TextStyle, type ViewProps, type ViewRef, type ViewStyle } from "nsh";
 import { ResizablePanel, ResizablePanelGroup, Tab, Tabs, Toolbar as NativeToolbar,
   ToolbarGroup as NativeToolbarGroup, ToolbarSeparator as NativeToolbarSeparator } from "nsh/base";
-import { focusPaint, lineBoxHeight, shapeStyle, sizeToken, space, surfacePaint, TextLabel, token, useAppearance, type UiAppearance } from "./appearance";
+import { focusPaint, lineBoxHeight, shapeStyle, sizeToken, space, SurfaceInk, surfacePaint, TextLabel, token, useAppearance, type UiAppearance } from "./appearance";
 import { NumberBadge, ScrollArea } from "./content";
 import { IconButton } from "./controls";
 import { ControlBackground } from "./fieldSurface";
@@ -459,22 +459,25 @@ export function Toolbar(props: { label?: string; leading?: JSX.Element; center?:
   style?: StyleProp<ViewStyle>; testID?: string }) {
   const md = () => props.size !== "sm";
   const metric = (name: string) => sizeToken(`layout.toolbar.${name}`);
-  return <NativeToolbar testID={props.testID} accessibilityLabel={props.label} disabled={props.disabled} style={[{
-    display: "grid", gridTemplateColumns: props.center != null ? "minmax(0, 1fr) auto minmax(0, 1fr)" : "minmax(0, 1fr) auto",
-    width: "100%", minWidth: 0, alignItems: "center", columnGap: metric("contentGap"),
-    minHeight: metric(md() ? "mdHeight" : "smHeight"), paddingLeft: metric(md() ? "mdPaddingInlineStart" : "smPaddingInline"),
-    paddingRight: metric(md() ? "mdPaddingInlineEnd" : "smPaddingInline"), paddingTop: metric(md() ? "mdPaddingBlockStart" : "smPaddingBlock"),
-    paddingBottom: metric(md() ? "mdPaddingBlockEnd" : "smPaddingBlock"), borderBottomWidth: props.bordered ? 1 : 0,
-    borderBottomColor: token("color.border.subtle"), backgroundColor: token("color.surface.raised"),
-  }, props.style, surfacePaint("toolbar", { disabled: props.disabled }).style]}>
-    <If when={props.leadingOverflow === "scroll"} else={<ToolbarGroup>{props.leading ?? props.children}</ToolbarGroup>}>
-      <ScrollArea orientation="horizontal" edgeFade scrollbarVisibility="hidden" style={{ flex: 1 }}>
-        <ToolbarGroup>{props.leading ?? props.children}</ToolbarGroup>
-      </ScrollArea>
-    </If>
-    <If when={props.center != null}><ToolbarGroup>{props.center}</ToolbarGroup></If>
-    <ToolbarGroup style={{ justifySelf: "end" }}>{props.trailing}</ToolbarGroup>
-  </NativeToolbar>;
+  const paint = computed(() => surfacePaint("toolbar", { disabled: props.disabled }));
+  return <SurfaceInk.Provider value={() => paint().ink}>
+    <NativeToolbar testID={props.testID} accessibilityLabel={props.label} disabled={props.disabled} style={[{
+      display: "grid", gridTemplateColumns: props.center != null ? "minmax(0, 1fr) auto minmax(0, 1fr)" : "minmax(0, 1fr) auto",
+      width: "100%", minWidth: 0, alignItems: "center", columnGap: metric("contentGap"),
+      minHeight: metric(md() ? "mdHeight" : "smHeight"), paddingLeft: metric(md() ? "mdPaddingInlineStart" : "smPaddingInline"),
+      paddingRight: metric(md() ? "mdPaddingInlineEnd" : "smPaddingInline"), paddingTop: metric(md() ? "mdPaddingBlockStart" : "smPaddingBlock"),
+      paddingBottom: metric(md() ? "mdPaddingBlockEnd" : "smPaddingBlock"), borderBottomWidth: props.bordered ? 1 : 0,
+      borderBottomColor: token("color.border.subtle"), backgroundColor: token("color.surface.raised"),
+    }, props.style, paint().style]}>
+      <If when={props.leadingOverflow === "scroll"} else={<ToolbarGroup>{props.leading ?? props.children}</ToolbarGroup>}>
+        <ScrollArea orientation="horizontal" edgeFade scrollbarVisibility="hidden" style={{ flex: 1 }}>
+          <ToolbarGroup>{props.leading ?? props.children}</ToolbarGroup>
+        </ScrollArea>
+      </If>
+      <If when={props.center != null}><ToolbarGroup>{props.center}</ToolbarGroup></If>
+      <ToolbarGroup style={{ justifySelf: "end" }}>{props.trailing}</ToolbarGroup>
+    </NativeToolbar>
+  </SurfaceInk.Provider>;
 }
 
 export function ToolbarGroup(props: { children?: JSX.Element; label?: string; gap?: "sm" | "md"; style?: StyleProp<ViewStyle> }) {

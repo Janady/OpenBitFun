@@ -94,6 +94,7 @@ mod skin_playback;
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum LocalThemeMediaRequest {
     Import { path: std::path::PathBuf },
+    ImportIcon { path: std::path::PathBuf },
     Open { src: String },
     Release { url: String },
 }
@@ -114,6 +115,17 @@ pub async fn theme_media_local(
                 .config_service
                 .import_skin_media_file(path)
                 .await
+                .map_err(|error| error.to_string())
+        }
+        LocalThemeMediaRequest::ImportIcon { path } => {
+            if !path.is_absolute() {
+                return Err("Choose a local icon file".into());
+            }
+            state
+                .config_service
+                .save_skin_icon_file(path)
+                .await
+                .map(Value::String)
                 .map_err(|error| error.to_string())
         }
         LocalThemeMediaRequest::Open { src } => skin_playback::open(&state.config_service, &src)

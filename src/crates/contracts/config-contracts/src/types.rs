@@ -1008,37 +1008,75 @@ impl AppearanceConfig {
         region: &str,
         media: Option<serde_json::Value>,
     ) -> Result<String, String> {
+        if region == "workspace" {
+            self.set_theme_asset(id, "session", "workspaceMedia", None, media)
+        } else {
+            self.set_theme_asset(id, region, "media", None, media)
+        }
+    }
+
+    pub fn set_theme_icon(
+        &mut self,
+        id: &str,
+        region: &str,
+        name: &str,
+        icon: Option<serde_json::Value>,
+    ) -> Result<String, String> {
+        if !crate::custom_theme::SKIN_ICON_NAMES.contains(&name) {
+            return Err("Unknown skin icon name".into());
+        }
+        self.set_theme_asset(id, region, "icons", Some(name), icon)
+    }
+
+    fn set_theme_asset(
+        &mut self,
+        id: &str,
+        region: &str,
+        field: &str,
+        name: Option<&str>,
+        asset: Option<serde_json::Value>,
+    ) -> Result<String, String> {
         use crate::custom_theme::CustomTheme;
-        let (path, field) = match region {
-            "workspace" => ("/skin", "workspaceMedia"),
-            "session" => ("/skin", "media"),
-            "navigation" => ("/skin/navigation", "media"),
-            "auxiliary" => ("/skin/auxiliary", "media"),
-            _ => return Err("Unknown skin region".into()),
-        };
         let saved = self
             .generated_themes
             .iter_mut()
             .find(|entry| CustomTheme::generate(entry).is_ok_and(|theme| theme.id == id))
             .ok_or("Unknown custom theme ID")?;
         let mut seed = saved.clone();
-        if let Some(media) = media {
-            if !media.is_object() {
-                return Err("Expected a media object".into());
-            }
-            if path == "/skin" {
-                seed["skin"][field] = media;
+        let pane = match region {
+            "session" => &mut seed["skin"],
+            "navigation" | "auxiliary" => &mut seed["skin"][region],
+            _ => return Err("Unknown skin region".into()),
+        };
+        if let Some(asset) = asset {
+            if let Some(name) = name {
+                pane[field][name] = asset;
             } else {
-                seed["skin"][region][field] = media;
+                pane[field] = asset;
             }
-        } else if let Some(pane) = seed
-            .pointer_mut(path)
-            .and_then(serde_json::Value::as_object_mut)
-        {
-            if pane.remove(field).is_none() {
+        } else {
+            // A clear on an absent slot must not create an empty pane or
+            // change the ID. Collapse containers emptied by the edit.
+            let Some(pane) = pane.as_object_mut() else {
+                return Ok(id.to_string());
+            };
+            if let Some(name) = name {
+                let Some(entries) = pane
+                    .get_mut(field)
+                    .and_then(serde_json::Value::as_object_mut)
+                else {
+                    return Ok(id.to_string());
+                };
+                if entries.remove(name).is_none() {
+                    return Ok(id.to_string());
+                }
+                if entries.is_empty() {
+                    pane.remove(field);
+                }
+            } else if pane.remove(field).is_none() {
                 return Ok(id.to_string());
             }
-            if pane.is_empty() && path != "/skin" {
+            if pane.is_empty() && region != "session" {
                 seed["skin"].as_object_mut().unwrap().remove(region);
             }
             if seed["skin"].as_object().is_some_and(|skin| skin.is_empty()) {

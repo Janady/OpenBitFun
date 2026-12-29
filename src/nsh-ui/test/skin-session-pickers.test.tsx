@@ -20,9 +20,9 @@ const theme: CustomTheme = {
 };
 const color = (hex: string) => hex + "ff";
 
-async function session() {
+async function session(themes: CustomTheme[] = [theme]) {
   const backend = createBackend({ configs: {
-    appearance: { selection: theme.id, custom_themes: [theme] },
+    appearance: { selection: themes[0].id, custom_themes: themes },
     "app.flow_chat.show_permission_mode_control": true, tool_permissions: { policy: { preset: "ask" } },
   } });
   const app = await open("../App.tsx", { platform: "macos", width: 1392, height: 828, host: { handlers: backend.handlers } });
@@ -30,6 +30,28 @@ async function session() {
   await app.waitFor("label:bot-capsule-trigger >> text:Primary model");
   return { app, backend };
 }
+
+test("picker buttons use the local badge, button and global shapes in priority order", async () => {
+  const rounded: CustomTheme = { ...theme, skin: { ...theme.skin!, shape: "square", buttonShape: "rounded" } };
+  const local: CustomTheme = { ...theme, id: "custom-local", skin: { ...theme.skin!, shape: "cut", buttonShape: "cut",
+    controls: { ...controls, badge: { ...controls.badge, shape: "square", selectedShape: "rounded" } } } };
+  const { app, backend } = await session([rounded, local]);
+  const buttons = ["label:agent-picker", "label:bot-capsule-trigger"];
+  for (const button of buttons) expect(app.viewStyle(button)?.cornerRadii?.[0]).toBeGreaterThan(0);
+  await app.host.send("openbitfun.event", {
+    event: "agentic://openbitfun-control-effect",
+    payload: { requestId: local.id, phase: "commit", optionId: "theme", changedPaths: ["appearance.selection"], value: local.id },
+  });
+  await app.waitUntil(() => Boolean(backend.controlReports?.some(report => report.requestId === local.id && report.success)));
+  for (const button of buttons) {
+    expect(app.viewStyle(button)?.cornerRadii).toBeUndefined();
+    // This corner would be clipped if the earlier button mask survived.
+    await app.press(button, { position: { x: app.layout(button)!.width - 2, y: 2 } });
+    await app.waitUntil(() => Boolean(app.viewStyle(button)?.cornerRadii?.[0]));
+    await app.keyboard.press("Escape");
+    await app.waitUntil(() => !app.viewStyle(button)?.cornerRadii);
+  }
+});
 
 test("the model picker and parameter panel keep their own skin when hovered and selected", async () => {
   const { app, backend } = await session();

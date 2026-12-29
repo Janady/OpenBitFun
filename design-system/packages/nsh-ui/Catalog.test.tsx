@@ -211,6 +211,24 @@ const paintFixture = () => open("SurfacePaint.fixture.tsx", { width: 960, height
 const accent = theme.light["color.accent.default"] + "ff";
 const contrast = theme.light["color.action.primary.content"] + "ff";
 
+test("toolbar ink applies to transparent actions and labels, leaving filled and danger colors alone", async () => {
+  const app = await paintFixture();
+  expect(app.viewStyle("id:tools")?.backgroundColor).toBe(theme.light["color.field.background"] + "ff");
+  expect(app.spanStyle("text:Tools").color).toBe(accent);
+  expect(app.spanStyle("text:Quiet").color).toBe(accent);
+  expect(app.spanStyle("text:Away").color).toBe(accent);
+  expect(app.spanStyle("text:In field").color).toBe(contrast);
+  await app.hover("Quiet");
+  expect(app.spanStyle("text:Quiet").color).toBe(accent);
+  expect(app.spanStyle("text:Filled").color).toBe(contrast);
+  expect(app.spanStyle("text:Danger").color).toBe(theme.light["color.status.danger.content"] + "ff");
+  const outside = app.spanStyle("text:Actions").color;
+  await app.press("Change appearance");
+  expect(app.spanStyle("text:Quiet").color).toBe(outside);
+  expect(app.spanStyle("text:Tools").color === accent).toBe(false);
+  expect(app.spanStyle("text:Actions").color).toBe(outside);
+});
+
 test("only painted inputs and selectors inherit field ink, including on hover", async () => {
   const app = await paintFixture();
   const standalone = theme.light["color.status.danger.content"] + "ff";

@@ -3,7 +3,7 @@ import {
 } from "nsh";
 import { tr } from "../i18n";
 import { customThemes, palette, resolvedAppearanceId, space, type Palette, type Skin, type SkinRegion } from "../theme";
-import { useLocalSkinMedia } from "../themeStore";
+import { skinMediaRevision, useLocalSkinMedia } from "../themeStore";
 import { isHeadlessMotionSync, MOTION_DURATION, motionReduced } from "./motion";
 import { pushToast } from "./overlays";
 import { EmbeddedMediaPlayer, wallpaperPaused } from "./FileMediaPlayer";
@@ -89,16 +89,20 @@ function NativeWallpaper(props: WallpaperProps) {
 
 /** Keyed by source. A late error from a retired player must not affect a replacement. */
 function SkinMedia(props: { media: NonNullable<Skin["media"]>; opacity: number; suffix: string }) {
-  const failed = signal(false);
+  const failedAt = signal<number>();
+  // A repaired private file keeps its digest. Retry only a failed player,
+  // leaving healthy movies and external URL permissions untouched.
+  const visible = () => failedAt() === undefined ||
+    (props.media.src.startsWith("skin-") && failedAt() !== skinMediaRevision());
   let mounted = true;
   cleanup(() => { mounted = false; });
   const onError = (reason?: "unsupported") => {
-    if (!mounted || failed()) return;
-    failed.set(true);
+    if (!mounted || !visible()) return;
+    failedAt.set(skinMediaRevision());
     pushToast(tr(reason === "unsupported" ? "settings.appearance.skinVideoUnsupported" : "settings.appearance.skinMediaUnavailable"), "warning");
   };
   const style = () => ({ ...layer, objectFit: "cover" as const, opacity: props.opacity / 100 });
-  return <If when={!failed()}>
+  return <If when={visible()}>
     <Wallpaper kind={props.media.kind} src={props.media.src} testID={"skin-" + props.media.kind + props.suffix}
       style={style()} onError={onError} />
   </If>;

@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use crate::product_control::{
     ProductCapabilityOperationHandler, ProductCapabilityOptionHandler, ProductControlArgumentScope,
-    ProductControlRisk, ProductControlValueSchema, ProductControlValueType,
+    ProductControlRisk, ProductControlValueSchema, ProductControlValueType, SKIN_ICON_NAMES,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -90,6 +90,42 @@ fn theme_media() -> ProductControlValueSchema {
     }
 }
 
+fn skin_icon() -> Value {
+    json!({
+        "type": "object",
+        "anyOf": [
+            {
+                "required": ["path"], "additionalProperties": false,
+                "properties": {
+                    "path": {"type":"string", "minLength":1, "description":"SVG path d only in a 24×24 viewBox. Multiple subpaths allowed. No markup. Uses the current icon color."},
+                    "fill": {"type":"boolean", "description":"Use a solid fill instead of the default stroke."}
+                }
+            },
+            {
+                "required": ["src"], "additionalProperties": false,
+                "properties": {
+                    "src": {"type":"string", "minLength":1, "description":"Exact staged SVG, ICO or PNG attachment reference on the executing device or a returned skin-icon: ID."}
+                }
+            }
+        ]
+    })
+}
+
+fn theme_icon() -> ProductControlValueSchema {
+    ProductControlValueSchema {
+        properties: Some(json!({
+            "id": {"type":"string", "description":"Exact ID from customThemes"},
+            "region": {"type":"string", "enum":["session","navigation","auxiliary"]},
+            "name": {"type":"string", "enum":SKIN_ICON_NAMES},
+            "icon": skin_icon(),
+            "clear": {"type":"boolean", "description":"Use true instead of icon to restore the inherited glyph."}
+        })),
+        required: ["id", "region", "name"].map(String::from).into(),
+        additional_properties: Some(false),
+        ..schema(ProductControlValueType::Object)
+    }
+}
+
 fn skin_controls(shape: &Value, color: &Value) -> Value {
     let style = json!({
         "type": "object", "additionalProperties": false,
@@ -133,6 +169,11 @@ fn custom_theme() -> ProductControlValueSchema {
         "type": "object", "additionalProperties": false,
         "properties": {
             "shape": shape, "buttonShape": shape, "cardShape": shape,
+            "icons": {
+                "type":"object",
+                "propertyNames":{"enum": SKIN_ICON_NAMES},
+                "additionalProperties": skin_icon()
+            },
             "outline": {"type": "boolean"}, "glow": {"type": "boolean"}, "glass": {"type": "boolean"},
             "font": {"type": "string", "enum": ["sans", "mono", "serif"]},
             "iconStyle": {"type": "string", "enum": ["thin", "bold"]},
@@ -166,6 +207,10 @@ fn custom_theme() -> ProductControlValueSchema {
     skin["properties"]["auxiliary"] = pane;
     ProductControlValueSchema {
         properties: Some(json!({
+            "id": {
+                "type": "string", "minLength": 31, "maxLength": 31,
+                "description": "For an edit, keep the currentOptionValues custom-theme id and name. The host checks that the selected theme is unchanged. On conflict, get again and reapply only the requested edits. Omit id for a new name."
+            },
             "name": { "type": "string", "minLength": 1, "maxLength": 48 },
             "scheme": { "type": "string", "enum": ["light", "dark"] },
             "background": color, "accent": color, "sidebar": color, "foreground": color,
@@ -2058,6 +2103,12 @@ pub fn owner_definitions() -> Vec<ProductControlOwnerDefinition> {
         ),
         option(
             "setting.application.appearance",
+            "theme-icon",
+            theme_icon(),
+            ProductCapabilityOptionHandler::ThemeIcon,
+        ),
+        option(
+            "setting.application.appearance",
             "delete-custom-theme",
             string(),
             ProductCapabilityOptionHandler::DeleteCustomTheme,
@@ -2557,6 +2608,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn custom_theme_inspection_explains_guarded_edits_and_keeps_examples_minimal() {
+        let response =
+            crate::product_control::inspect_contract("setting.application.appearance").unwrap();
+        let option = response["capability"]["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|option| option["id"] == "custom-theme")
+            .unwrap();
+        assert_eq!(option["valueSchema"]["properties"]["id"]["type"], "string");
+        let contract = crate::product_control::ProductControlRegistry::global()
+            .option("setting.application.appearance", "custom-theme")
+            .unwrap();
+        for language in ["descriptionZh", "descriptionEn"] {
+            let description = option[language].as_str().unwrap();
+            assert!(description.contains("currentOptionValues"));
+            let raw = description
+                .split('`')
+                .find(|part| part.starts_with('{'))
+                .unwrap();
+            let mut example: Value = serde_json::from_str(raw).unwrap();
+            contract.validate_value(&example).unwrap();
+            assert!(example.get("id").is_none());
+            assert_eq!(example["skin"]["shape"], "cut");
+            for effect in ["corners", "stripes", "motion", "glow"] {
+                assert!(!raw.contains(effect), "{language}: {effect}");
+            }
+            example["id"] = json!("custom-047810055a84edc14b0442cf");
+            contract.validate_value(&example).unwrap();
+            for id in [
+                json!("system"),
+                json!("custom-047810055a84edc14b0442cG"),
+                Value::Null,
+            ] {
+                example["id"] = id;
+                assert!(contract.validate_value(&example).is_err());
+            }
+        }
+    }
+
+    #[test]
     fn deleting_a_theme_requires_a_custom_id_and_respects_the_host_list() {
         let mut option = crate::product_control::ProductControlRegistry::global()
             .option("setting.application.appearance", "delete-custom-theme")
@@ -2584,6 +2676,66 @@ mod tests {
         assert!(option
             .validate_value(&json!("custom-000000000000000000000000"))
             .is_err());
+    }
+
+    #[test]
+    fn theme_icon_and_skin_maps_advertise_the_same_names_and_closed_value_shapes() {
+        let registry = crate::product_control::ProductControlRegistry::global();
+        let single = registry
+            .option("setting.application.appearance", "theme-icon")
+            .unwrap();
+        let batch = registry
+            .option("setting.application.appearance", "custom-theme")
+            .unwrap();
+        let props = single.value_schema.properties.as_ref().unwrap();
+        let skin = &batch.value_schema.properties.as_ref().unwrap()["skin"];
+        assert_eq!(props["name"]["enum"], json!(SKIN_ICON_NAMES));
+        for pane in [
+            skin,
+            &skin["properties"]["navigation"],
+            &skin["properties"]["auxiliary"],
+        ] {
+            let map = &pane["properties"]["icons"];
+            assert_eq!(map["propertyNames"]["enum"], props["name"]["enum"]);
+            assert_eq!(map["additionalProperties"], props["icon"]);
+        }
+        let mut edit =
+            json!({"id":"custom-047810055a84edc14b0442cf", "region":"session","name":"arrow-up"});
+        assert!(single.validate_value(&edit).is_err());
+        edit["clear"] = json!(true);
+        single.validate_value(&edit).unwrap();
+        edit["icon"] = json!({"path":"M1 1L3 3"});
+        assert!(single.validate_value(&edit).is_err());
+        edit.as_object_mut().unwrap().remove("clear");
+        let mut seed =
+            json!({"name":"Orbit", "scheme":"dark", "background":"#111111", "accent":"#EEFF56"});
+        for (icon, valid) in [
+            (json!({"path":"M3 3L22 12L3 21Z","fill":true}), true),
+            (
+                json!({"src":"openbitfun://runtime/work/attachments/test/plane.svg"}),
+                true,
+            ),
+            (json!({"path":"M0 0H2","src":"x"}), false),
+            (json!({"path":"M0 0H2","fill":1}), false),
+            (json!({"src":"x","fill":false}), false),
+            (json!({"path":""}), false),
+            (json!({"style":"red"}), false),
+            (json!({}), false),
+            (json!([]), false),
+        ] {
+            edit["icon"] = icon.clone();
+            seed["skin"] = json!({"navigation":{"icons":{"settings":icon}}});
+            assert_eq!(single.validate_value(&edit).is_ok(), valid, "{edit}");
+            assert_eq!(batch.validate_value(&seed).is_ok(), valid, "{seed}");
+        }
+        seed["skin"] = json!({"icons":{"unlisted":{"path":"M1 1H4"}}});
+        assert!(batch.validate_value(&seed).is_err());
+        edit["icon"] = json!({"path":"M1 1H4"});
+        edit["name"] = json!("unlisted");
+        assert!(single.validate_value(&edit).is_err());
+        edit["name"] = json!("folder");
+        edit["region"] = json!("workspace");
+        assert!(single.validate_value(&edit).is_err());
     }
 
     #[test]

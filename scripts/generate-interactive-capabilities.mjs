@@ -325,7 +325,7 @@ function validateOperationSchema(schema, owner, inheritedProperties = null) {
   }
   const supportedFields = new Set([
     'type', 'enum', 'const', 'minimum', 'maximum', 'minLength', 'maxLength',
-    'items', 'properties', 'required', 'additionalProperties', 'anyOf', 'description',
+    'items', 'properties', 'propertyNames', 'required', 'additionalProperties', 'anyOf', 'description',
   ]);
   const unsupported = Object.keys(schema).filter((field) => !supportedFields.has(field));
   if (unsupported.length) {
@@ -354,8 +354,17 @@ function validateOperationSchema(schema, owner, inheritedProperties = null) {
   if (schema.enum !== undefined && (!Array.isArray(schema.enum) || schema.enum.length === 0)) {
     throw new Error(`${owner}.enum must be a non-empty array`);
   }
+  if (schema.propertyNames !== undefined) {
+    validateOperationSchema(schema.propertyNames, `${owner}.propertyNames`);
+    const names = schema.propertyNames.enum;
+    if (schema.type !== 'object' || !names || names.some((name) => typeof name !== 'string' || !name)
+        || new Set(names).size !== names.length) {
+      throw new Error(`${owner}.propertyNames must enumerate distinct, non-empty names for an object`);
+    }
+  }
   if (schema.additionalProperties !== undefined && typeof schema.additionalProperties !== 'boolean') {
-    throw new Error(`${owner}.additionalProperties must be a boolean`);
+    if (!schema.propertyNames) throw new Error(`${owner} needs a closed propertyNames list for typed entries`);
+    validateOperationSchema(schema.additionalProperties, `${owner}.additionalProperties`);
   }
   if (schema.properties !== undefined
       && (!schema.properties || typeof schema.properties !== 'object' || Array.isArray(schema.properties))) {
@@ -674,6 +683,7 @@ function validateSource(source) {
         'customTheme',
         'deleteCustomTheme',
         'themeMedia',
+        'themeIcon',
         'language',
         'flowChatPermissionModeControl',
         'provider',

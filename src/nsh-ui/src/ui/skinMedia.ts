@@ -1,13 +1,14 @@
 import { Buffer } from "buffer";
-import { cleanup, computed, platform, signal, type Signal } from "nsh";
+import { cleanup, computed, effect, platform, signal, type Signal } from "nsh";
 import { getEntryConfig, localSkinMediaUrl, readThemeMedia, releaseLocalSkinMediaUrl } from "../api";
 import { backendConnection, entryDeviceId } from "../bridge";
 import { tr } from "../i18n";
-import { useLocalSkinMedia, waitForAppearanceWrite } from "../themeStore";
+import { skinMediaRevision, useLocalSkinMedia, waitForAppearanceWrite } from "../themeStore";
 import { pushToast } from "./overlays";
 
 interface SharedWallpaper {
   url: Signal<string | undefined>;
+  failedAt: Signal<number | undefined>;
   users: number;
   lease?: string;
 }
@@ -26,12 +27,10 @@ export const mediaScope = computed(() => ({
  * images as data URLs. Only mounted panes own a lease or pending transfer. */
 export function useWallpaper(src: string) {
   const scope = mediaScope();
-  let record = scope.wallpapers.get(src);
-  if (!record) {
-    const item: SharedWallpaper = { users: 0, url: signal<string>() };
-    record = item;
-    scope.wallpapers.set(src, item);
-    const visible = () => item.users > 0 && mediaScope() === scope;
+  const item: SharedWallpaper = scope.wallpapers.get(src) ?? { users: 0, url: signal<string>(), failedAt: signal<number>() };
+  scope.wallpapers.set(src, item);
+  const visible = () => item.users > 0 && mediaScope() === scope;
+  function load() {
     void waitForAppearanceWrite()
       .then(async () => {
         if (!visible()) return;
@@ -50,18 +49,28 @@ export function useWallpaper(src: string) {
         }
         item.url.set(value);
       }).catch(() => {
-        if (visible()) pushToast(tr("settings.appearance.skinMediaUnavailable"), "warning");
+        if (!visible()) return;
+        item.failedAt.set(skinMediaRevision());
+        pushToast(tr("settings.appearance.skinMediaUnavailable"), "warning");
       });
   }
-  const shared = record;
-  shared.users++;
-  cleanup(() => {
-    if (--shared.users === 0) {
-      scope.wallpapers.delete(src);
-      if (shared.lease) releaseLocalSkinMediaUrl(shared.lease);
+  if (++item.users === 1) load();
+  // Sync carries the digest, not the bytes. Saving the same file can repair
+  // a missing asset without changing the theme ID. Retry once per failed URL.
+  effect(() => {
+    const failed = item.failedAt();
+    if (failed !== undefined && failed !== skinMediaRevision() && visible()) {
+      item.failedAt.set(undefined);
+      load();
     }
   });
-  return shared.url;
+  cleanup(() => {
+    if (--item.users === 0) {
+      scope.wallpapers.delete(src);
+      if (item.lease) releaseLocalSkinMediaUrl(item.lease);
+    }
+  });
+  return item.url;
 }
 
 type MediaPart = Awaited<ReturnType<typeof readThemeMedia>>;
@@ -74,10 +83,13 @@ interface SharedTransfer {
 // The native NSH Image decoder declines encoded files larger than 64 MiB.
 // Stream those through the OS web engine instead of assembling a data URL.
 const NATIVE_IMAGE_BYTES = 64 * 1024 * 1024;
+// Four 384 KiB chunks are 2 MiB of Base64. A stalled WebView must not keep
+// every chunk consumed by a faster pane alive. Late readers can seek back.
+const SHARED_PARTS = 4;
 
 /** Share one browser object URL or native image among all panes. Each
  * isolated native stream pulls its next chunk after consuming the last.
- * Retain only the parts that another mounted pane has yet to consume. */
+ * Retain a small window of recent parts for readers playing in step. */
 export function useSkinTransfer(src: string) {
   const scope = mediaScope();
   const image = src.startsWith("skin-image:");
@@ -86,21 +98,24 @@ export function useSkinTransfer(src: string) {
   const reader = { offset: 0 };
   transfer.readers.add(reader);
 
-  function discardConsumed() {
+  function trim() {
     const consumed = Math.min(...Array.from(transfer.readers, item => item.offset));
-    for (const offset of transfer.parts.keys()) if (offset < consumed) transfer.parts.delete(offset);
+    for (const offset of transfer.parts.keys()) {
+      if (offset < consumed || transfer.parts.size > SHARED_PARTS) transfer.parts.delete(offset);
+    }
   }
   cleanup(() => {
     transfer.readers.delete(reader);
-    discardConsumed();
+    trim();
     if (!transfer.readers.size) {
       scope.transfers.delete(src);
       void transfer.url?.then(url => { if (url?.startsWith("blob:")) URL.revokeObjectURL(url); }, () => {});
     }
   });
 
-  function checkActive() {
-    if (mediaScope() !== scope || !transfer.readers.size) throw new Error("Wallpaper was closed");
+  function checkActive(owner?: typeof reader) {
+    const active = owner ? transfer.readers.has(owner) : transfer.readers.size > 0;
+    if (mediaScope() !== scope || !active) throw new Error("Wallpaper was closed");
   }
   async function read(offset: number) {
     await waitForAppearanceWrite();
@@ -116,13 +131,20 @@ export function useSkinTransfer(src: string) {
     return part;
   }
   async function next(offset: number) {
-    checkActive();
+    checkActive(reader);
     let pending = transfer.parts.get(offset);
-    if (!pending) transfer.parts.set(offset, pending = read(offset));
+    if (!pending) {
+      pending = read(offset).catch(error => {
+        if (transfer.parts.get(offset) === pending) transfer.parts.delete(offset);
+        throw error;
+      });
+      transfer.parts.set(offset, pending);
+      trim();
+    }
     const part = await pending;
-    checkActive();
+    checkActive(reader);
     reader.offset = part.nextOffset ?? Infinity;
-    discardConsumed();
+    trim();
     return part;
   }
   async function sharedUrl() {

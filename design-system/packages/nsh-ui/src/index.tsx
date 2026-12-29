@@ -29,6 +29,7 @@ export * from "./navigation";
 export { SetupWizard } from "./setupWizard";
 export { AlertSurface, CardSurface, cardFrameStyle } from "./surfaces";
 export type { Tone } from "./appearance";
+export type { UiIconArtwork, UiIconResolver } from "./appearance";
 export { Spinner } from "./spinner";
 export { registerEscapeDismiss } from "./overlayStack";
 export { PopupOverlay, PopupPresence, usePopupOpen, usePopupProgress } from "./popupPresence";

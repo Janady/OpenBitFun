@@ -291,6 +291,7 @@ fn changes_theme_catalog(option: &ProductCapabilityOption) -> bool {
         ProductCapabilityOptionHandler::CustomTheme
             | ProductCapabilityOptionHandler::DeleteCustomTheme
             | ProductCapabilityOptionHandler::ThemeMedia
+            | ProductCapabilityOptionHandler::ThemeIcon
     )
 }
 

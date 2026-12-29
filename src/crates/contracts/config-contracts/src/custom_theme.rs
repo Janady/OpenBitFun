@@ -1,6 +1,7 @@
 //! A generated appearance overlays the existing light or dark palette. Skin
 //! settings are declarative, with no raw CSS, executable content or file paths.
 
+pub use openbitfun_product_domains::product_control::SKIN_ICON_NAMES;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -19,6 +20,7 @@ pub struct CustomTheme {
     pub can_set_workspace_media: bool,
     pub can_import_local_media: bool,
     pub can_style_controls: bool,
+    pub can_set_icons: bool,
     pub palette: BTreeMap<&'static str, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skin: Option<Skin>,
@@ -89,6 +91,48 @@ pub enum MediaKind {
 pub struct Media {
     pub kind: MediaKind,
     pub src: String,
+}
+
+/// One theme-tinted SVG path in a 24×24 view box, or a processed image
+/// owned by the executing device. Raw SVG documents are never persisted.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum SkinIcon {
+    Path {
+        path: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        fill: Option<bool>,
+    },
+    Source {
+        src: String,
+    },
+}
+
+impl SkinIcon {
+    pub fn validate(&self) -> Result<(), String> {
+        use svgtypes::{PathParser, PathSegment};
+        match self {
+            Self::Source { src } => skin_icon_digest(src)
+                .map(|_| ())
+                .ok_or_else(|| "Expected a saved skin-icon reference".into()),
+            Self::Path { path, .. } => {
+                let mut draws = false;
+                for segment in PathParser::from(path.as_str()) {
+                    match segment.map_err(|_| "Expected SVG path data in a 24×24 view box")? {
+                        PathSegment::MoveTo { .. } | PathSegment::ClosePath { .. } => {}
+                        PathSegment::EllipticalArc { rx, ry, .. } if rx < 0.0 || ry < 0.0 => {
+                            return Err("SVG arc radii cannot be negative".into());
+                        }
+                        _ => draws = true,
+                    }
+                }
+                if !draws || path.trim_end().ends_with(',') {
+                    return Err("Expected a complete SVG path with a drawing command".into());
+                }
+                Ok(())
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -247,6 +291,8 @@ pub struct Effects {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon_style: Option<IconStyle>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub icons: Option<BTreeMap<String, SkinIcon>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub gradient: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pattern: Option<Pattern>,
@@ -305,6 +351,19 @@ impl Skin {
         self.uses_media(MediaKind::Video, src)
     }
 
+    pub fn uses_icon(&self, src: &str) -> bool {
+        [
+            Some(&self.effects),
+            self.navigation.as_ref().map(|pane| &pane.effects),
+            self.auxiliary.as_ref().map(|pane| &pane.effects),
+        ]
+        .into_iter()
+        .flatten()
+        .filter_map(|effects| effects.icons.as_ref())
+        .flat_map(BTreeMap::values)
+        .any(|icon| matches!(icon, SkinIcon::Source { src: saved } if saved == src))
+    }
+
     fn uses_media(&self, kind: MediaKind, src: &str) -> bool {
         // Only the visible source can authorize reads of private host assets.
         if let Some(media) = &self.workspace_media {
@@ -359,6 +418,15 @@ impl Backdrop {
         if let Some(color) = &mut effects.gradient {
             *color = Rgb::parse("skin.gradient", color)?.hex();
         }
+        if let Some(icons) = &effects.icons {
+            for (name, icon) in icons {
+                if !SKIN_ICON_NAMES.contains(&name.as_str()) {
+                    return Err(format!("Unknown skin icon {name}"));
+                }
+                icon.validate()
+                    .map_err(|error| format!("Icon {name}: {error}"))?;
+            }
+        }
         if let Some(media) = media {
             media.validate()?;
         }
@@ -374,6 +442,10 @@ pub fn skin_image_digest(src: &str) -> Option<&str> {
 
 pub fn skin_video_digest(src: &str) -> Option<&str> {
     media_digest(src.strip_prefix("skin-video:")?)
+}
+
+pub fn skin_icon_digest(src: &str) -> Option<&str> {
+    media_digest(src.strip_prefix("skin-icon:")?)
 }
 
 fn media_digest(digest: &str) -> Option<&str> {
@@ -559,6 +631,14 @@ impl CustomTheme {
                 .into_iter()
                 .flatten()
             {
+                if let Some(icons) = layer.get("icons") {
+                    let icons = icons.as_object().ok_or("Skin icons must be an object")?;
+                    if icons.values().any(|icon| {
+                        !icon.is_object() || icon.get("fill").is_some_and(Value::is_null)
+                    }) {
+                        return Err("Expected an icon object with a path or source".into());
+                    }
+                }
                 if !layer.is_object()
                     || ["media", "workspaceMedia"]
                         .iter()
@@ -657,6 +737,7 @@ impl CustomTheme {
             can_set_workspace_media: true,
             can_import_local_media: true,
             can_style_controls: true,
+            can_set_icons: true,
             palette,
             skin,
         })
@@ -1049,6 +1130,119 @@ mod tests {
             json!([]),
         ] {
             seed["skin"]["navigation"] = invalid;
+            assert!(CustomTheme::generate(&seed).is_err(), "{seed}");
+        }
+    }
+
+    #[test]
+    fn icons_are_scoped_to_named_slots_and_remove_without_changing_other_skin_fields() {
+        let seed = json!({"name":"Tide","scheme":"dark","background":"#101315","accent":"#ffdf33",
+            "skin":{"shape":"cut","navigation":{"pattern":"grid"}}});
+        let mut appearance = crate::AppearanceConfig::default();
+        appearance.save_custom_theme(&seed).unwrap();
+        let original = appearance.selection.clone();
+        assert_eq!(original, "custom-5615354b405e6a778e6a5d07");
+        let plane = json!({"path":"M3 3L22 12L3 21L7 12Z M7 12H22","fill":true});
+        let first = appearance
+            .set_theme_icon(&original, "session", "arrow-up", Some(plane.clone()))
+            .unwrap();
+        assert_ne!(first, original);
+        assert_eq!(appearance.selection, first);
+        assert!(appearance
+            .set_theme_icon(&original, "session", "arrow-up", None)
+            .is_err());
+        assert!(appearance
+            .set_theme_icon(&first, "workspace", "folder", None)
+            .is_err());
+        assert!(appearance
+            .set_theme_icon(&first, "session", "typo", None)
+            .is_err());
+        assert!(appearance
+            .set_theme_icon(&first, "session", "folder", Some(json!({"path":"M0"})))
+            .is_err());
+        assert_eq!(
+            appearance
+                .set_theme_icon(&first, "auxiliary", "folder", None)
+                .unwrap(),
+            first
+        );
+        assert_eq!(appearance.selection, first);
+        appearance.selection = "system".into();
+        for region in ["session", "navigation", "auxiliary"] {
+            let src = format!("skin-icon:{}", "a".repeat(64));
+            let next = appearance
+                .set_theme_icon(&first, region, "folder", Some(json!({"src":src})))
+                .unwrap();
+            let restored: crate::AppearanceConfig =
+                serde_json::from_value(json!(appearance)).unwrap();
+            let theme = restored.custom_themes().next().unwrap();
+            assert_eq!(theme.id, next);
+            assert_eq!(json!(theme)["canSetIcons"], true);
+            assert_eq!(json!(theme)["skin"]["icons"]["arrow-up"], plane);
+            let skin = theme.skin.unwrap();
+            assert!(skin.uses_icon(&src));
+            assert!(!skin.uses_icon(&format!("skin-icon:{}", "b".repeat(64))));
+            assert_eq!(
+                appearance
+                    .set_theme_icon(&next, region, "folder", None)
+                    .unwrap(),
+                first
+            );
+            assert_eq!(appearance.selection, "system");
+        }
+        assert_eq!(
+            appearance
+                .set_theme_icon(&first, "session", "arrow-up", None)
+                .unwrap(),
+            original
+        );
+        assert_eq!(appearance.generated_themes, [seed]);
+    }
+
+    #[test]
+    fn icon_data_is_only_svg_geometry_or_a_host_owned_digest() {
+        let mut seed =
+            json!({"name":"Orbit","scheme":"dark","background":"#121212","accent":"#FEE851"});
+        let digest = "a2".repeat(32);
+        assert_eq!(
+            skin_icon_digest(&format!("skin-icon:{digest}")),
+            Some(digest.as_str())
+        );
+        for invalid in [
+            "skin-icon:abc".to_string(),
+            format!("skin-image:{digest}"),
+            format!("skin-icon:{}", digest.to_uppercase()),
+            format!("skin-icon:{digest}/file"),
+        ] {
+            assert!(skin_icon_digest(&invalid).is_none());
+        }
+        seed["skin"] =
+            json!({"icons":{"settings":{"path":"M12 2a10 10 0 1 1-1 0z M3 3q2.5 1 2 3"}}});
+        assert!(CustomTheme::generate(&seed).is_ok());
+        for invalid in [
+            json!({"path":"M1 1Z"}),
+            json!({"path":"L3 3"}),
+            json!({"path":"M3 3L4"}),
+            json!({"path":"M0 0L1e999 1"}),
+            json!({"path":"M1 1A-3 3 0 0 0 6 6"}),
+            json!({"path":"<svg><script/></svg>"}),
+            json!({"path":"M2 2L4 4\" onload=\"x"}),
+            json!({"path":"M2 2L4 4","fill":null}),
+            json!({"path":"M2 2L4 4","fill":"red"}),
+            json!({"src":format!("skin-icon:{digest}"),"path":"M1 1L2 2"}),
+            json!({"src":format!("skin-icon:{digest}"),"fill":false}),
+            json!({"src":"file:///tmp/asset.svg"}),
+            json!({"src":"https://example.org/icon.png"}),
+            json!({"src":"openbitfun://runtime/files/upload/icon.ico"}),
+            json!(["M2 2L3 3"]),
+            json!({}),
+            Value::Null,
+        ] {
+            seed["skin"] = json!({"auxiliary":{"icons":{"terminal":invalid}}});
+            assert!(CustomTheme::generate(&seed).is_err(), "{seed}");
+        }
+        for invalid in [json!({"unknown":{"path":"M0 0H1"}}), json!([]), Value::Null] {
+            seed["skin"] = json!({"icons":invalid});
             assert!(CustomTheme::generate(&seed).is_err(), "{seed}");
         }
     }

@@ -746,6 +746,8 @@ impl ConfigManager {
         if path == "appearance.custom_themes"
             || path == "appearance.skin_image"
             || path.starts_with("appearance.skin_image.")
+            || path == "appearance.skin_icon"
+            || path.starts_with("appearance.skin_icon.")
         {
             return Err(OpenBitFunError::validation(
                 "The theme projection is read-only",

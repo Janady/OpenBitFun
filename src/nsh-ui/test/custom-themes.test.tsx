@@ -1,7 +1,7 @@
 import { signal } from "nsh";
 import { expect, open, test } from "nsh/test";
 import { backendConnection, installBackendConnection } from "../src/bridge";
-import { getAppearancePreset, isAppearanceId, type CustomTheme } from "../src/theme";
+import { customThemes, getAppearancePreset, isAppearanceId, skinPaint, type CustomTheme } from "../src/theme";
 import { chooseAppearancePreset, currentAppearanceSelection, loadAppearance, syncAppearanceFromHost } from "../src/themeStore";
 import { composerValue, createBackend, fleetDeviceRow, fleetObpHost, openSession } from "./support";
 
@@ -209,6 +209,41 @@ const industrial: CustomTheme = {
     media: { kind: "video", src: "https://cdn.example.com/background.mp4" },
   },
 };
+
+test("duplicate sync keeps live paint and draft identity but applies a changed same-ID projection", async () => {
+  const original = backendConnection();
+  let rows = [industrial];
+  installBackendConnection({
+    ...original,
+    invoke: async (_, args) => {
+      const { path } = args?.request as { path: string };
+      return path === "appearance.selection" ? industrial.id : JSON.parse(JSON.stringify(rows));
+    },
+  });
+  try {
+    await syncAppearanceFromHost();
+    const catalog = customThemes()!;
+    const selected = getAppearancePreset(industrial.id);
+    const paint = skinPaint("menu");
+    expect(paint.style?.clipPath).toContain("polygon(");
+    await syncAppearanceFromHost();
+    expect(customThemes() === catalog).toBe(true);
+    expect(skinPaint("menu") === paint).toBe(true);
+    rows = [theme, industrial];
+    await syncAppearanceFromHost();
+    expect(customThemes()?.[1] === catalog[0]).toBe(true);
+    expect(getAppearancePreset(industrial.id) === selected).toBe(true);
+    rows = [{ ...industrial, skin: { ...industrial.skin!, shape: "square" } }];
+    await syncAppearanceFromHost();
+    expect(skinPaint("menu").style?.clipPath).toBeUndefined();
+    expect(skinPaint("menu").style?.borderRadius).toBe(0);
+    rows = [{ ...rows[0], canDelete: true }];
+    await syncAppearanceFromHost();
+    expect(customThemes()?.[0]?.canDelete).toBe(true);
+  } finally {
+    installBackendConnection(original);
+  }
+});
 
 test("a synced skin draws immediately but asks before contacting an external media host", async () => {
   const { backend } = appearanceHost(industrial.id, [industrial]);

@@ -5,7 +5,8 @@ use crate::agentic::tools::framework::{
     PermissionIntent, Tool, ToolExposure, ToolResult, ToolUseContext, ValidationResult,
 };
 use crate::agentic::tools::openbitfun_control_config::{
-    global_shared_product_control_executor, SharedProductControlExecutor, SKIN_MEDIA_PATHS,
+    custom_theme_seed, global_shared_product_control_executor, icon_paths,
+    SharedProductControlExecutor, SKIN_MEDIA_PATHS,
 };
 use crate::agentic::tools::openbitfun_control_host::{
     invoke_openbitfun_control, openbitfun_control_host_available, with_caller_model_id,
@@ -54,6 +55,55 @@ impl OpenBitFunControlTool {
             return Ok(executor.clone());
         }
         global_shared_product_control_executor().await
+    }
+
+    // Resolve icon files through the executing workspace's attachment grants.
+    // An existing digest can travel between hosts, never a path or file bytes.
+    async fn prepare_skin_icons(
+        &self,
+        value: &mut Value,
+        context: &ToolUseContext,
+        remote: bool,
+        single: bool,
+    ) -> OpenBitFunResult<()> {
+        use crate::agentic::image_analysis::attachments;
+        use crate::service::config::types::custom_theme::{skin_icon_digest, SkinIcon};
+        let mut saved = std::collections::BTreeMap::new();
+        for path in icon_paths(value, single) {
+            let Some(icon) = value.pointer_mut(&path) else {
+                continue;
+            };
+            let Some(src) = icon["src"].as_str() else {
+                continue;
+            };
+            if skin_icon_digest(src).is_some() {
+                continue;
+            }
+            if remote {
+                return Err(OpenBitFunError::validation(
+                    "Upload the icon on the executing device or use a saved icon ID.",
+                ));
+            }
+            if !saved.contains_key(src) {
+                let file = attachments::skin_icon_attachment(src, context).await?;
+                let executor = self
+                    .shared_executor()
+                    .await
+                    .map_err(OpenBitFunError::tool)?;
+                let id = executor.save_skin_icon_file(file).await?;
+                saved.insert(src.to_owned(), id);
+            }
+            icon["src"] = Value::String(saved[src].clone());
+        }
+        if single {
+            if let Some(icon) = value.get("icon") {
+                serde_json::from_value::<SkinIcon>(icon.clone())
+                    .map_err(|error| OpenBitFunError::validation(error.to_string()))?
+                    .validate()
+                    .map_err(OpenBitFunError::validation)?;
+            }
+        }
+        Ok(())
     }
 
     /// Convert an attachment reference before the host transaction. Only the
@@ -112,7 +162,7 @@ impl OpenBitFunControlTool {
                     .map_err(OpenBitFunError::validation)?;
             }
         } else {
-            CustomTheme::generate(seed).map_err(OpenBitFunError::validation)?;
+            CustomTheme::generate(&custom_theme_seed(seed)).map_err(OpenBitFunError::validation)?;
         }
         if !uploads.is_empty() {
             let executor = self
@@ -156,9 +206,48 @@ impl OpenBitFunControlTool {
     }
 
     fn assistant_payload(result: &Value) -> String {
-        // Keep on-demand control responses structured without paying the
-        // context cost of pretty-print whitespace on every discovery step.
-        serde_json::to_string(result).unwrap_or_else(|_| result.to_string())
+        Self::compact_theme_catalog(result)
+            .as_ref()
+            .unwrap_or(result)
+            .to_string()
+    }
+
+    // Keep the full schema for validation and UI. In the model's copy,
+    // reference the menu schema for identical controls only. A peer can
+    // expose fewer slots or different properties for an individual slot.
+    fn compact_theme_catalog(result: &Value) -> Option<Value> {
+        let options = result.pointer("/capability/options")?.as_array()?;
+        let index = options
+            .iter()
+            .position(|option| option["id"] == "custom-theme")?;
+        let path = "/properties/skin/properties/controls/properties";
+        let menu = options[index]["valueSchema"]
+            .pointer(path)?
+            .get("menu")?
+            .as_object()?;
+        let mut compact = result.clone();
+        let slots = compact["capability"]["options"][index]["valueSchema"]
+            .pointer_mut(path)?
+            .as_object_mut()?;
+        for (slot, style) in slots {
+            if slot != "menu" && style.as_object() == Some(menu) {
+                *style = json!({ "$ref": format!("#{path}/menu") });
+            }
+        }
+        let icons = "/properties/skin/properties/icons";
+        if let Some(global) = options[index]["valueSchema"].pointer(icons) {
+            for region in ["navigation", "auxiliary"] {
+                let path = format!("/properties/skin/properties/{region}/properties/icons");
+                if let Some(local) =
+                    compact["capability"]["options"][index]["valueSchema"].pointer_mut(&path)
+                {
+                    if local == global {
+                        *local = json!({ "$ref": format!("#{icons}") });
+                    }
+                }
+            }
+        }
+        Some(compact)
     }
 
     #[cfg(feature = "remote-connect")]
@@ -916,20 +1005,27 @@ impl Tool for OpenBitFunControlTool {
             source: ProductControlSource::Agent,
         };
 
-        if request.capability_id.as_deref() == Some("setting.application.appearance")
-            && matches!(
-                request.option_id.as_deref(),
-                Some("custom-theme" | "theme-media")
-            )
-        {
-            if let Some(seed) = request.value.as_mut() {
-                self.prepare_skin_media(
-                    seed,
-                    context,
-                    remote_target,
-                    request.option_id.as_deref() == Some("theme-media"),
-                )
-                .await?;
+        if request.capability_id.as_deref() == Some("setting.application.appearance") {
+            if let Some(value) = request.value.as_mut() {
+                let option = request.option_id.as_deref();
+                if matches!(option, Some("custom-theme" | "theme-icon")) {
+                    self.prepare_skin_icons(
+                        value,
+                        context,
+                        remote_target,
+                        option == Some("theme-icon"),
+                    )
+                    .await?;
+                }
+                if matches!(option, Some("custom-theme" | "theme-media")) {
+                    self.prepare_skin_media(
+                        value,
+                        context,
+                        remote_target,
+                        option == Some("theme-media"),
+                    )
+                    .await?;
+                }
             }
         }
 
@@ -1587,6 +1683,80 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn custom_theme_draws_and_imports_icons_on_the_executing_device() {
+        let (tool, dir) = tool_with_temp_config("skin-icons").await;
+        let mut context = remote_context();
+        context.workspace.as_mut().unwrap().workspace_id = Some("work".into());
+        context.agent_type = Some("Claw".into());
+        context
+            .custom_data
+            .insert("__openbitfun_test_runtime_root".into(), json!(dir.path()));
+        let upload = dir.path().join("attachments/icon-1");
+        tokio::fs::create_dir_all(&upload).await.unwrap();
+        let path = upload.join("mark.svg");
+        tokio::fs::write(&path, r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 12L12 4L20 12Z"/></svg>"#).await.unwrap();
+        let uri = "openbitfun://runtime/work/attachments/icon-1/mark.svg";
+        let mut input = json!({
+            "action":"configure","capability_id":"setting.application.appearance","option_id":"custom-theme",
+            "value_object":{"name":"Ink","scheme":"dark","background":"#141415","accent":"#ffee23",
+                "skin":{"icons":{"settings":{"path":"M4 12L12 4L20 12Z"}}, "navigation":{"icons":{"plus":{"src":uri}}}}}
+        });
+        let mut peer = input.clone();
+        peer["target"] = json!("elsewhere");
+        assert!(tool.call_impl(&peer, &context).await.is_err());
+        for invalid in [
+            path.display().to_string(),
+            uri.replace("/work/", "/other/"),
+            uri.replace("attachments", "secrets"),
+            "https://example.org/mark.svg".into(),
+        ] {
+            let mut invalid_input = input.clone();
+            invalid_input["value_object"]["skin"]["navigation"]["icons"]["plus"]["src"] =
+                json!(invalid);
+            assert!(tool.call_impl(&invalid_input, &context).await.is_err());
+        }
+        assert!(tool.validate_input(&input, Some(&context)).await.result);
+        let result = tool.call_impl(&input, &context).await.unwrap();
+        let ToolResult::Result { data, .. } = &result[0] else {
+            panic!("expected theme")
+        };
+        let saved = &data["effectiveValue"];
+        assert!(saved["skin"]["navigation"]["icons"]["plus"]["src"]
+            .as_str()
+            .unwrap()
+            .starts_with("skin-icon:"));
+        assert!(!saved.to_string().contains(uri));
+        input["option_id"] = json!("theme-icon");
+        input["value_object"] =
+            json!({"id":saved["id"],"region":"session","name":"settings","icon":{"src":uri}});
+        let edit = tool.call_impl(&input, &context).await.unwrap();
+        let ToolResult::Result { data, .. } = &edit[0] else {
+            panic!("expected icon edit")
+        };
+        let next = &data["effectiveValue"]["themeId"];
+        assert_ne!(next, &saved["id"]);
+        input["value_object"] =
+            json!({"id":next,"region":"session","name":"settings","clear":true});
+        tool.call_impl(&input, &context).await.unwrap();
+        let result = tool
+            .call_impl(
+                &json!({"action":"get","capability_id":"setting.application.appearance"}),
+                &context,
+            )
+            .await
+            .unwrap();
+        let ToolResult::Result { data, .. } = &result[0] else {
+            panic!("expected updated catalog")
+        };
+        let skin = &data["currentOptionValues"]["custom-theme"]["skin"];
+        assert!(skin["icons"]["settings"].is_null());
+        assert_eq!(
+            skin["navigation"]["icons"],
+            saved["skin"]["navigation"]["icons"]
+        );
+    }
+
+    #[tokio::test]
     async fn staged_skin_video_is_scoped_to_the_executing_workspace() {
         let (tool, dir) = tool_with_temp_config("skin-video").await;
         let mut context = remote_context();
@@ -1755,7 +1925,12 @@ mod tests {
         assert!(id.as_str().unwrap().starts_with("custom-"));
         let inspect = json!({"action": "get", "capability_id": "setting.application.appearance"});
         let result = tool.call_impl(&inspect, &context).await.unwrap();
-        let ToolResult::Result { data, .. } = &result[0] else {
+        let ToolResult::Result {
+            data,
+            result_for_assistant: Some(response),
+            ..
+        } = &result[0]
+        else {
             panic!("expected inspected themes")
         };
         assert_eq!(data["currentOptionValues"]["theme"], *id);
@@ -1774,6 +1949,50 @@ mod tests {
             .iter()
             .find(|option| option["id"] == "custom-theme")
             .unwrap();
+        assert_eq!(create["valueSchema"]["properties"]["id"]["type"], "string");
+        let model: Value = serde_json::from_str(response).unwrap();
+        assert_eq!(model["currentOptionValues"], data["currentOptionValues"]);
+        let schema = &model["capability"]["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|option| option["id"] == "custom-theme")
+            .unwrap()["valueSchema"];
+        let path = "/properties/skin/properties/controls/properties";
+        let slots = schema.pointer(path).unwrap().as_object().unwrap();
+        let full = create["valueSchema"]
+            .pointer(path)
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(slots.len(), full.len());
+        for (slot, value) in slots {
+            let style = value["$ref"]
+                .as_str()
+                .map(|reference| {
+                    schema
+                        .pointer(reference.strip_prefix('#').unwrap())
+                        .unwrap()
+                })
+                .unwrap_or(value);
+            assert_eq!(style, &full[slot]);
+        }
+        for region in ["navigation", "auxiliary"] {
+            let path = format!("/properties/skin/properties/{region}/properties/icons");
+            let reference = schema.pointer(&path).unwrap()["$ref"].as_str().unwrap();
+            assert_eq!(
+                schema.pointer(reference.strip_prefix('#').unwrap()),
+                create["valueSchema"].pointer(&path)
+            );
+        }
+        assert!(response.len() < data.to_string().len());
+        input["value_object"] = data["currentOptionValues"]["custom-theme"].clone();
+        assert!(tool.validate_input(&input, Some(&context)).await.result);
+        let unchanged = tool.call_impl(&input, &context).await.unwrap();
+        let ToolResult::Result { data: saved, .. } = &unchanged[0] else {
+            panic!("expected editable theme")
+        };
+        assert_eq!(saved["effectiveValue"], input["value_object"]);
         let controls = &create["valueSchema"]["properties"]["skin"]["properties"]["controls"];
         assert_eq!(controls["additionalProperties"], false);
         assert_eq!(
@@ -1823,6 +2042,8 @@ mod tests {
             json!({"id":"openbitfun-light","deletedId":id})
         );
         assert!(tool.call_impl(&remove, &context).await.is_err());
+        // A stale read-back must not recreate the deleted theme.
+        assert!(tool.call_impl(&input, &context).await.is_err());
         let after = tool.call_impl(&inspect, &context).await.unwrap();
         let ToolResult::Result { data, .. } = &after[0] else {
             panic!("expected updated catalog")

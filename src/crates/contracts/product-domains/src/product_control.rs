@@ -17,6 +17,104 @@ use serde_json::{json, Map, Value};
 const GENERATED_CATALOG: &str = include_str!("generated/product-control-catalog.json");
 pub const MAX_DISCOVERY_LIMIT: usize = 50;
 
+/// Stable workspace glyph IDs shared by the theme editor, Claw and persisted
+/// skin validation. Aliases are separate keys so edits stay scoped to a glyph.
+pub const SKIN_ICON_NAMES: &[&str] = &[
+    "agent",
+    "archive",
+    "arrow-down",
+    "arrow-left",
+    "arrow-right",
+    "arrow-up",
+    "arrow-up-right",
+    "at",
+    "bell",
+    "bot",
+    "browser",
+    "calendar",
+    "chat",
+    "check",
+    "check-circle",
+    "chevron-down",
+    "chevron-left",
+    "chevron-right",
+    "chevron-up",
+    "clock",
+    "close",
+    "cloud",
+    "code",
+    "command",
+    "copy",
+    "delete",
+    "download",
+    "edit",
+    "external-link",
+    "eye",
+    "eye-off",
+    "file",
+    "file-code",
+    "file-text",
+    "files",
+    "filter",
+    "folder",
+    "folder-open",
+    "folder-plus",
+    "git",
+    "git-branch",
+    "git-commit",
+    "git-merge",
+    "git-pull-request",
+    "github",
+    "globe",
+    "history",
+    "home",
+    "image",
+    "info",
+    "key",
+    "keyboard",
+    "layers",
+    "layout-grid",
+    "link",
+    "list",
+    "menu",
+    "message-circle",
+    "mic",
+    "more",
+    "package",
+    "palette",
+    "panel-left",
+    "panel-right",
+    "paperclip",
+    "pause",
+    "pin",
+    "play",
+    "plug",
+    "plus",
+    "refresh",
+    "search",
+    "server",
+    "session",
+    "settings",
+    "shapes",
+    "sidebar-left",
+    "sidebar-right",
+    "sliders",
+    "spark",
+    "sparkles",
+    "split",
+    "square-terminal",
+    "stop",
+    "terminal",
+    "terminal-square",
+    "trash",
+    "undo",
+    "upload",
+    "user",
+    "users",
+    "warning",
+    "wrench",
+];
+
 /// The caller is audit metadata. Owner behavior must never branch on this
 /// value; all surfaces reach the same query/command handler after their own
 /// permission and presentation adaptation.
@@ -511,28 +609,38 @@ pub struct ProductCapabilityOption {
 
 impl ProductCapabilityOption {
     pub fn validate_value(&self, value: &Value) -> Result<(), String> {
-        if matches!(
-            self.handler,
-            ProductCapabilityOptionHandler::DeleteCustomTheme
-        ) && !value
-            .as_str()
-            .and_then(|id| id.strip_prefix("custom-"))
-            .is_some_and(|digest| {
-                digest.len() == 24
-                    && digest
-                        .bytes()
-                        .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-            })
-        {
+        let theme_id = match self.handler {
+            ProductCapabilityOptionHandler::DeleteCustomTheme => Some(value),
+            ProductCapabilityOptionHandler::CustomTheme => value.get("id"),
+            _ => None,
+        };
+        if theme_id.is_some_and(|value| {
+            !value
+                .as_str()
+                .and_then(|id| id.strip_prefix("custom-"))
+                .is_some_and(|digest| {
+                    digest.len() == 24
+                        && digest
+                            .bytes()
+                            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                })
+        }) {
             return Err("Expected an existing custom theme ID".into());
         }
-        if matches!(self.handler, ProductCapabilityOptionHandler::ThemeMedia)
-            && !matches!(
-                (value.get("media"), value.get("clear")),
+        let asset = match self.handler {
+            ProductCapabilityOptionHandler::ThemeMedia => Some("media"),
+            ProductCapabilityOptionHandler::ThemeIcon => Some("icon"),
+            _ => None,
+        };
+        if let Some(field) = asset {
+            if !matches!(
+                (value.get(field), value.get("clear")),
                 (Some(Value::Object(_)), None) | (None, Some(Value::Bool(true)))
-            )
-        {
-            return Err("Provide either media or clear=true for this skin region".into());
+            ) {
+                return Err(format!(
+                    "Provide either {field} or clear=true for this skin region"
+                ));
+            }
         }
         // Saved theme IDs are specific to the executing host. Its config
         // transaction checks membership, including for forwarded requests.
@@ -601,6 +709,7 @@ pub enum ProductCapabilityOptionHandler {
     CustomTheme,
     DeleteCustomTheme,
     ThemeMedia,
+    ThemeIcon,
     Language,
     FlowChatPermissionModeControl,
     Provider {
@@ -1123,14 +1232,28 @@ fn validate_json_schema_value(schema: &Value, value: &Value, path: &str) -> Resu
         }
     }
     if let Some(object) = value.as_object() {
-        let properties = schema
-            .get("properties")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        if schema.get("additionalProperties") == Some(&Value::Bool(false)) {
-            if let Some(unknown) = object.keys().find(|key| !properties.contains_key(*key)) {
-                return Err(format!("{path}.{unknown} is not a supported argument"));
+        let properties = schema.get("properties").and_then(Value::as_object);
+        // A typed map carries one value contract regardless of how many
+        // allowed names it has. Keep ordinary closed objects closed.
+        for (key, item) in object {
+            if let Some(names) = schema.get("propertyNames") {
+                validate_json_schema_value(
+                    names,
+                    &Value::String(key.clone()),
+                    &format!("{path}.{key}"),
+                )?;
+            }
+            if properties.is_some_and(|fields| fields.contains_key(key)) {
+                continue;
+            }
+            match schema.get("additionalProperties") {
+                Some(Value::Bool(false)) => {
+                    return Err(format!("{path}.{key} is not a supported argument"))
+                }
+                Some(extra @ Value::Object(_)) => {
+                    validate_json_schema_value(extra, item, &format!("{path}.{key}"))?
+                }
+                _ => {}
             }
         }
         for required in schema
@@ -1144,10 +1267,10 @@ fn validate_json_schema_value(schema: &Value, value: &Value, path: &str) -> Resu
                 return Err(format!("{path}.{required} is required"));
             }
         }
-        for (key, property_schema) in properties {
-            if let Some(property_value) = object.get(&key) {
+        for (key, property_schema) in properties.into_iter().flatten() {
+            if let Some(property_value) = object.get(key) {
                 validate_json_schema_value(
-                    &property_schema,
+                    property_schema,
                     property_value,
                     &format!("{path}.{key}"),
                 )?;

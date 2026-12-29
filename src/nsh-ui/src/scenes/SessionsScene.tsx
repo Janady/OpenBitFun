@@ -541,7 +541,7 @@ import {
   uiFontScale,
   uiFontWeight,
 } from "../theme";
-import { UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearance";
+import { surfaceShape, UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearance";
 import { FlowDisclosureRow } from "../../../../design-system/packages/nsh-ui/src/conversation";
 import { ComposerSurface } from "../../../../design-system/packages/nsh-ui/src/composer";
 import { Button as SharedButton } from "../../../../design-system/packages/nsh-ui/src/controls";
@@ -1344,7 +1344,9 @@ function usePickerPaint(
   const hovered = signal(false);
   const paint = computed(() => {
     const value = state();
-    return skinPaint(role, { ...value, hovered: value.hovered || hovered() });
+    // Picker badges are buttons. Resolve one shape so the local badge can
+    // replace a cut button mask, including on the inset phone surface.
+    return skinPaint(role, { ...value, asButton: role === "badge", hovered: value.hovered || hovered() });
   });
   return {
     paint,
@@ -9133,7 +9135,6 @@ function AgentPickerTrigger(props: {
         cursor: "pointer",
         userSelect: "none",
         ...pressTransition(MOTION_DURATION.fast),
-        ...skinSurfaceStyle("button", { quiet: true }),
         ...trigger.paint().style,
       }}
       hoverStyle={trigger.paint().style?.backgroundColor ? undefined : {
@@ -9554,7 +9555,6 @@ function ModelPickerTrigger(props: {
           cursor: "pointer",
           userSelect: "none",
           ...pressTransition(MOTION_DURATION.fast),
-          ...skinSurfaceStyle("button", { quiet: true }),
           ...trigger.paint().style,
         }}
         hoverStyle={compactLayout() || trigger.paint().style?.backgroundColor ? undefined : { backgroundColor: props.embedded ? palette().panelRaised : palette().surfaceSubtle }}
@@ -9562,7 +9562,8 @@ function ModelPickerTrigger(props: {
         focusVisibleStyle={focusRingStyle(-1)}
       >
         <If when={compactLayout() && !trigger.paint().style?.backgroundColor}>
-          <ControlBackground maxHeight={layout.phoneActionHeight} style={{ backgroundColor: palette().surfaceSubtle, borderRadius: radii.md, borderCurve: "continuous" }} />
+          <ControlBackground maxHeight={layout.phoneActionHeight} style={{ backgroundColor: palette().surfaceSubtle,
+            borderRadius: radii.md, ...surfaceShape(trigger.paint().style) }} />
         </If>
         <Text
           style={{
@@ -10071,7 +10072,8 @@ function MentionPopoverSurface(props: { placement: Placement; maxHeight?: number
                   activeStyle={tactileActiveStyle(0.96)}
                 >
                   <If when={compactLayout() && active() && !option.paint().style?.backgroundColor}>
-                    <ControlBackground maxHeight={layout.phoneTabHeight} style={{ backgroundColor: palette().surfaceTertiary, borderRadius: radii.md, borderCurve: "continuous" }} />
+                    <ControlBackground maxHeight={layout.phoneTabHeight} style={{ backgroundColor: palette().surfaceTertiary,
+                      borderRadius: radii.md, ...surfaceShape(option.paint().style) }} />
                   </If>
                   <Text
                     style={{

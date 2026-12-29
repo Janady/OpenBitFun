@@ -18,6 +18,8 @@ use std::sync::Arc;
 use tokio::sync::{watch, RwLock};
 
 #[cfg(feature = "agent-runtime")]
+mod skin_icon;
+#[cfg(feature = "agent-runtime")]
 mod skin_image;
 #[cfg(feature = "agent-runtime")]
 mod skin_media;
@@ -197,6 +199,21 @@ impl ConfigService {
     where
         T: serde::de::DeserializeOwned,
     {
+        if let Some(digest) = path.and_then(|path| path.strip_prefix("appearance.skin_icon.")) {
+            #[cfg(feature = "agent-runtime")]
+            {
+                let src = self.selected_skin_icon(digest).await?;
+                return serde_json::from_value(serde_json::Value::String(src))
+                    .map_err(|_| OpenBitFunError::config("Skin icons must be read as strings"));
+            }
+            #[cfg(not(feature = "agent-runtime"))]
+            {
+                let _ = digest;
+                return Err(OpenBitFunError::config(
+                    "Skin icons are unavailable on this host",
+                ));
+            }
+        }
         if let Some(digest) = path.and_then(|path| path.strip_prefix("appearance.skin_image.")) {
             #[cfg(feature = "agent-runtime")]
             {

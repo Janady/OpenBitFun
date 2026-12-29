@@ -73,6 +73,7 @@ test("search uses the picker and an auxiliary tab inherits its pane ink and fill
       selection: "#f4d779", selectionText: "#121418" },
     controls: {
       menu: { shape: "rounded", background: "#112233", foreground: "#ffffff" },
+      toolbar: { background: "#fbfbfb", foreground: "#132435" },
       tabBar: { background: "#112233", foreground: "#ffffff" },
       tab: { selectedShape: "rounded" },
     },
@@ -90,6 +91,16 @@ test("search uses the picker and an auxiliary tab inherits its pane ink and fill
   await app.waitFor("global-search-input");
   expect(app.viewStyle("global-search-dialog")?.backgroundColor).toBe("#112233ff");
   expect(app.viewStyle("global-search-dialog")?.cornerRadii?.[0]).toBe(radii.lg);
+  // The underlying dismiss target is reachable through a lingering card cut mask.
+  const panel = app.layout("global-search-dialog")!;
+  const outside = app.layout("id:global-search-dismiss-area")!;
+  await expect(app.press("id:global-search-dismiss-area", { position: {
+    x: panel.x - outside.x + panel.width - 3, y: panel.y - outside.y + 3,
+  } })).rejects.toMatchObject({ code: "ERR_NSH_TEST_COVERED" });
+  await app.type("global-search-input", "draft");
+  await app.waitFor("global-search-clear");
+  expect(app.spanStyle("id:global-search-clear >> text:Clear").color).toBe("#132435ff");
+  await app.press("global-search-clear");
   await app.keyboard.press("escape");
   await app.waitFor("global-search-dialog", { state: "gone" });
 });

@@ -24,8 +24,10 @@ import {
 } from "nsh";
 import { Scrollbar } from "nsh/base";
 import { workbenchLayout } from "../../../design-system/packages/nsh-ui/src/workbench";
+import type { LibraryIconName } from "../../../design-system/packages/nsh-ui/src/iconArtwork";
 import { designTokens } from "./generated/designTokens";
 import { currentLocale } from "./i18n";
+import { createSkinIconResolver } from "./skinIcons";
 
 import {
   type UiSurfaceRole, type UiSurfaceState, type UiSurfacePaint,
@@ -854,6 +856,7 @@ const openbitfunTokyoNightPalette: Palette = {
 };
 
 export type SkinShape = "square" | "rounded" | "pill" | "cut";
+export type SkinIcon = { path: string; fill?: boolean } | { src: string };
 
 /** Render data projected by the entry device, never CSS or executable skin code. */
 interface SkinSurface {
@@ -867,6 +870,7 @@ interface SkinSurface {
   glass?: boolean;
   font?: "sans" | "mono" | "serif";
   iconStyle?: "thin" | "bold";
+  icons?: Partial<Record<LibraryIconName, SkinIcon>>;
   gradient?: string;
   pattern?: "grid" | "dots" | "diagonal" | "scanlines";
   corners?: boolean;
@@ -949,6 +953,7 @@ export interface CustomTheme {
   canSetWorkspaceMedia?: boolean;
   canImportLocalMedia?: boolean;
   canStyleControls?: boolean;
+  canSetIcons?: boolean;
   isLight: boolean;
   palette: Partial<Palette>;
   skin?: Skin;
@@ -956,13 +961,17 @@ export interface CustomTheme {
 
 /** A host with no custom theme projection still supports all built-in appearances. */
 export const customThemes = signal<readonly CustomTheme[] | undefined>(undefined);
+const projectedThemes = new WeakMap<CustomTheme, AppearancePreset>();
 export const appearancePresets = computed<readonly AppearancePreset[]>(() => {
   const themes = customThemes();
   if (!themes?.length) return APPEARANCE_PRESETS;
-  return [...APPEARANCE_PRESETS, ...themes.map(theme => ({
-    ...theme,
-    palette: { ...(theme.isLight ? defaultLightPalette : defaultDarkPalette), ...theme.palette },
-  }))];
+  return [...APPEARANCE_PRESETS, ...themes.map(theme => {
+    const cached = projectedThemes.get(theme);
+    if (cached) return cached;
+    const preset = { ...theme, palette: { ...(theme.isLight ? defaultLightPalette : defaultDarkPalette), ...theme.palette } };
+    projectedThemes.set(theme, preset);
+    return preset;
+  })];
 });
 const presetMap = computed(() => new Map<string, AppearancePreset>(appearancePresets().map(preset => [preset.id, preset])));
 
@@ -1125,9 +1134,12 @@ const controlSkin = byRegion((region): Skin | undefined => {
     controls: base.controls, shape: base.shape, buttonShape: base.buttonShape, cardShape: base.cardShape,
     font: base.font, iconStyle: base.iconStyle, outline: base.outline, glow: base.glow, glass: base.glass,
     ...pane,
+    icons: base.icons && pane.icons ? { ...base.icons, ...pane.icons } : pane.icons ?? base.icons,
   };
 });
 export function activeSkin(): Skin | undefined { return controlSkin(); }
+
+export const skinIconArtwork = byRegion(region => createSkinIconResolver(controlSkin(region)));
 
 export function panePalette(pane: PaneSkin): Palette {
   return { ...(pane.isLight ? defaultLightPalette : defaultDarkPalette), ...pane.palette };
@@ -1200,11 +1212,32 @@ export function skinShapeStyle(shape: SkinShape | undefined, surface: "control" 
   }
 }
 
-/** Shared and app-specific controls use the same paint. Cut corners follow
- * their visible outline without changing measurements or remounting portals. */
-export function skinPaint(role: UiSurfaceRole, state: UiSurfaceState = {}, region: SkinRegion = skinRegion()): UiSurfacePaint {
+type PaintState = UiSurfaceState & { asButton?: boolean };
+const noPaint: UiSurfacePaint = {};
+
+// A single row can ask for the same background, icon and text paint. Only
+// cache resting paint, scoped to this pane's current skin and palette.
+const regionPainter = byRegion(region => {
   const skin = controlSkin(region);
-  if (!skin) return {};
+  if (!skin) return undefined;
+  const colors = regionPalette(region);
+  const resting = new Map<UiSurfaceRole, UiSurfacePaint>();
+  return (role: UiSurfaceRole, state?: PaintState) => {
+    if (state) return resolveSkinPaint(skin, colors, role, state, region);
+    let paint = resting.get(role);
+    if (!paint) {
+      paint = resolveSkinPaint(skin, colors, role, {}, region);
+      resting.set(role, paint);
+    }
+    return paint;
+  };
+});
+
+export function skinPaint(role: UiSurfaceRole, state?: PaintState, region: SkinRegion = skinRegion()): UiSurfacePaint {
+  return regionPainter(region)?.(role, state) ?? noPaint;
+}
+
+function resolveSkinPaint(skin: Skin, colors: Palette, role: UiSurfaceRole, state: PaintState, region: SkinRegion): UiSurfacePaint {
   const controls = skin.controls;
   const control = controls?.[role] ?? (role === "picker" ? controls?.menu : role === "pickerItem" ? controls?.menuItem : undefined);
   const parent = role === "menuItem" ? controls?.menu : role === "pickerItem" ? controls?.picker ?? controls?.menu
@@ -1214,10 +1247,10 @@ export function skinPaint(role: UiSurfaceRole, state: UiSurfaceState = {}, regio
   // cut mask or a contrasting selection ink cannot survive a slot override.
   const pane = state.selected && role === "tab" ? paneSkin(region) : undefined;
   const shape = (state.selected ? control?.selectedShape : undefined) ?? control?.shape
-    ?? (state.selected ? parent?.selectedShape : undefined) ?? pane?.selectedShape ?? parent?.shape ?? skin.shape;
+    ?? (state.selected ? parent?.selectedShape : undefined) ?? pane?.selectedShape ?? parent?.shape
+    ?? (state.asButton ? skin.buttonShape : undefined) ?? skin.shape;
   const style = skinShapeStyle(shape, floating || role === "tabBar" || role === "toolbar" ? "panel" : "control");
   if (state.danger || state.disabled) return { style };
-  const colors = regionPalette(region);
   const hot = !state.selected && (state.hovered || state.pressed);
   const stateFill = state.selected ? control?.selection ?? parent?.selection ?? pane?.selection
     : hot ? control?.hover ?? parent?.hover : undefined;
@@ -1305,12 +1338,18 @@ export const componentAppearance = byRegion(region => {
     "shadow.overlay": colors.shadowOverlay,
   };
   const skin = controlSkin(region);
+  const button = skin?.buttonShape ?? skin?.shape;
+  const card = skin?.cardShape ?? skin?.shape;
+  const shapes = {
+    button: button && skinShapeStyle(button, "control"),
+    icon: button && skinShapeStyle(button, "icon"),
+    control: skin?.shape && skinShapeStyle(skin.shape, "control"),
+    card: card && skinShapeStyle(card, "panel"),
+  };
   return {
-    surfacePaint: skin ? (role: UiSurfaceRole, state?: UiSurfaceState) => skinPaint(role, state, region) : undefined,
-    shapeStyle: skin ? (role: "button" | "icon" | "card" | "control") => {
-      const shape = (role === "card" ? skin.cardShape : role === "control" ? undefined : skin.buttonShape) ?? skin.shape;
-      return shape ? skinShapeStyle(shape, role === "card" ? "panel" : role === "icon" ? "icon" : "control") : undefined;
-    } : undefined,
+    surfacePaint: regionPainter(region),
+    iconArtwork: skinIconArtwork(region),
+    shapeStyle: skin ? (role: keyof typeof shapes) => shapes[role] : undefined,
     tokens: { ...designTokens.componentTokens, ...tokens,
       "radius.md": String(defaultRadii.md), "radius.lg": String(defaultRadii.lg),
       ...(angular(region) ? angularRadiusTokens : skin?.shape === "pill" ? { "radius.base": designTokens.componentTokens["radius.pill"] } : {}),
@@ -1495,7 +1534,7 @@ export function syncGlobalNativeTheme(family = fontSans(currentLocale(), "sessio
           backgroundColor: "transparent",
         },
         thumbStyle: {
-          borderRadius: 999,
+          borderRadius: skinRadius(999, "session"),
           backgroundColor: activePalette.scrollbarThumb,
         },
       },
@@ -1511,7 +1550,7 @@ export function syncGlobalNativeTheme(family = fontSans(currentLocale(), "sessio
           backgroundColor: "transparent",
         },
         thumbStyle: {
-          borderRadius: 999,
+          borderRadius: skinRadius(999, "session"),
           backgroundColor: activePalette.scrollbarThumb,
         },
       },

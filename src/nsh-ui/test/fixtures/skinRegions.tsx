@@ -1,7 +1,7 @@
 import { mount, signal, Text, View } from "nsh";
 import { noteFleetEntryDevice } from "../../src/bridge";
 import { WorkspaceMediaContext, SkinRegionContext, type SkinRegion } from "../../src/theme";
-import { loadAppearance, syncAppearanceFromHost } from "../../src/themeStore";
+import { applyAppearanceEffect, currentAppearanceSelection, loadAppearance, syncAppearanceFromHost } from "../../src/themeStore";
 import { hasWorkspaceMedia, SessionSkin, SkinMediaPrompt, WorkspaceSkin } from "../../src/ui/SessionSkin";
 import { wallpaperPaused } from "../../src/ui/FileMediaPlayer";
 
@@ -27,6 +27,7 @@ function Regions() {
     <Text>{wallpaperPaused() ? "Playback paused" : "Playback enabled"}</Text>
     <View role="button" onPress={() => visible.update(value => !value)}><Text>Toggle navigation</Text></View>
     <View role="button" onPress={() => void syncAppearanceFromHost()}><Text>Reload</Text></View>
+    <View role="button" onPress={() => void applyAppearanceEffect(currentAppearanceSelection(), "theme-media")}><Text>Media saved</Text></View>
     <View role="button" onPress={() => noteFleetEntryDevice("second")}><Text>Change entry</Text></View>
   </View>;
 }

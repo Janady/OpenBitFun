@@ -50,6 +50,7 @@ import { isRemoteWorkspace } from "../shared/workspaceUtils";
 import { errorMessageOf } from "../shared/errorUtils";
 import { SnapshotColumns, SnapshotMetrics, SnapshotWorkspaceRow, UnidentifiedSnapshots } from "./SnapshotStorageView";
 import { ImageGenerationSettings } from "./ImageGenerationSettings";
+import { ThemeIconDialog } from "./ThemeIconDialog";
 import { ThemeMediaDialog } from "./ThemeMediaDialog";
 import type { UsageActivityCell, UsageActivityView } from "../usageActivity";
 import { StateMark, deviceGlyphIcon, stateColor } from "../ui/fleet";
@@ -553,7 +554,7 @@ import { AppearancePreviewCard, PageHeader } from "../../../../design-system/pac
 import { Empty } from "../../../../design-system/packages/nsh-ui/src/feedback";
 import { FieldChoiceRow } from "../../../../design-system/packages/nsh-ui/src/formLayout";
 import { NavigationHeading, NavigationItem } from "../../../../design-system/packages/nsh-ui/src/navigation";
-import { applyAppearance, chooseAppearancePreset, currentAppearanceSelection, deleteCustomTheme, setFollowSystemAppearance } from "../themeStore";
+import { applyAppearance, canImportLocalThemeMedia, chooseAppearancePreset, currentAppearanceSelection, deleteCustomTheme, setFollowSystemAppearance } from "../themeStore";
 import { SIDEBAR_NAV_ENTRIES, sidebarNavEntryById } from "../sidebarNavigation";
 import {
   clearSidebarPinsWriteIssue,
@@ -6576,9 +6577,10 @@ function AppearanceSwatchGallery() {
 
 /** Manage saved themes without selecting them first, even while following the system. */
 function CustomThemeList() {
-  const themes = computed(() => customThemes()?.filter(theme => theme.canDelete === true || theme.canSetMedia === true) ?? []);
+  const themes = computed(() => customThemes()?.filter(theme => theme.canDelete === true || theme.canSetMedia === true || (theme.canSetIcons && canImportLocalThemeMedia(theme))) ?? []);
   const pending = signal<CustomTheme | null>(null);
   const mediaTheme = signal<CustomTheme | null>(null);
+  const iconTheme = signal<CustomTheme | null>(null);
   const busy = signal(false);
   const error = signal("");
   // A refreshed catalog or entry switch invalidates the original confirmation.
@@ -6615,6 +6617,11 @@ function CustomThemeList() {
                 borderWidth: space.hair, borderColor: theme().palette.accent ?? palette().borderStrong,
                 backgroundColor: theme().palette.canvas ?? palette().canvas }} />}>
               <If when={active(theme())}><Badge size="xs" label={tr("common.current")} /></If>
+              <If when={theme().canSetIcons && canImportLocalThemeMedia(theme())}>
+                <IconButton icon="layout-grid" size="sm" tooltip={tr("settings.appearance.iconTitle", { name: theme().label })}
+                  accessibilityLabel={tr("settings.appearance.iconTitle", { name: theme().label })}
+                  testID={`appearance-icons-${theme().id}`} disabled={busy()} onPress={() => iconTheme.set(theme())} />
+              </If>
               <If when={theme().canSetMedia === true}>
                 <IconButton icon="image" size="sm" tooltip={background()} accessibilityLabel={background()}
                   testID={`appearance-media-${theme().id}`} disabled={busy()} onPress={() => mediaTheme.set(theme())} />
@@ -6630,6 +6637,9 @@ function CustomThemeList() {
           }}
         </Each>
       </SettingsSection>
+    </If>
+    <If when={themes().find(theme => theme === iconTheme())}>
+      {theme => <ThemeIconDialog theme={theme()} onClose={() => iconTheme.set(null)} />}
     </If>
     <If when={themes().find(theme => theme === mediaTheme())}>
       {theme => <ThemeMediaDialog theme={theme()} onClose={() => mediaTheme.set(null)} />}

@@ -5,7 +5,7 @@ import {
 import { Button as NativeButton, Dialog, Link as NativeLink, Select as NativeSelect, Tab, Tabs,
   type InputProps } from "nsh/base";
 
-import { focusPaint, Glyph, ink, shapeStyle, sizeToken, space, surfacePaint, surfaceShape, TextLabel, textRecipe, token, useAppearance, type GlyphArtwork } from "./appearance";
+import { focusPaint, Glyph, ink, shapeStyle, sizeToken, space, SurfaceInk, surfaceInk, surfacePaint, surfaceShape, TextLabel, textRecipe, token, useAppearance, type GlyphArtwork } from "./appearance";
 import { Spinner } from "./spinner";
 
 import { Icon, type LibraryIconName } from "./icon";
@@ -337,8 +337,12 @@ export function SelectTrigger(props: Pick<ViewProps, "testID" | "role" | "disabl
   const active = () => props.onPress != null && !props.disabled;
   const height = () => props.height ?? (props.raised ? props.touch ? 44 : buttonHeight("sm") : sizeToken("control.height.md"));
   const face = () => props.surfaceHeight ?? (props.raised && props.touch ? buttonHeight("sm") : undefined);
-  const { paint: field, ink: fieldInk, enter, leave } = createFieldPaint(() => ({ disabled: props.disabled,
+  const { paint: field, enter, leave } = createFieldPaint(() => ({ disabled: props.disabled,
     danger: props.accessibilityState?.invalid }));
+  const parentInk = SurfaceInk();
+  const inherited = () => props.ghost && !props.open && !props.disabled && !props.accessibilityState?.invalid
+    && !field().style?.backgroundColor ? parentInk() : undefined;
+  const fieldInk = () => field().ink ?? inherited();
   const radius = () => sizeToken(props.raised ? "radius.md" : "control.select.radius");
   const border = () => props.raised ? token("color.border.subtle")
     : props.ghost && !props.open ? "transparent" : token(props.open ? "color.field.borderActive" : "color.field.border");
@@ -368,20 +372,23 @@ export function SelectTrigger(props: Pick<ViewProps, "testID" | "role" | "disabl
       cursor: props.disabled ? "not-allowed" : props.raised && !active() ? "default" : "pointer", userSelect: "none",
       ...(props.raised ? pressTransition(MOTION_DURATION.fast) : controlPaintTransition()),
     }, props.style, face() ? { borderWidth: 0, backgroundColor: "transparent", ...surfaceShape(field().style) } : field().style]}
-    hoverStyle={face() ? undefined : [props.hoverStyle ?? hover(), field().style]}
+    hoverStyle={face() ? undefined : [props.hoverStyle ?? hover(), inherited()
+      ? { backgroundColor: `color-mix(in srgb, ${inherited()} 10%, transparent)` } : undefined, field().style]}
     focusVisibleStyle={props.focusVisibleStyle ?? (props.raised && !active() ? undefined : focusPaint())}
     disabledStyle={props.disabledStyle} activeStyle={props.activeStyle ?? (props.raised && active() ? tactileActiveStyle(0.97) : undefined)}>
     <If when={face()}>{maxHeight =>
       <ControlBackground maxHeight={maxHeight()} testID={props.accessibilityLabel ? props.accessibilityLabel + "-surface" : undefined}
         style={{ borderWidth: sizeToken("border.width.default"), borderColor: border(), borderRadius: radius(), backgroundColor: background(), ...field().style }} />
     }</If>
-    <If when={props.leadingIcon}>{icon => <Icon name={icon()} size={14} tone="secondary" tint={field().ink} />}</If>
-    <If when={props.label != null}>
-      <TextLabel style={{ ...textRecipe("type.label.md"), flexShrink: 1, minWidth: 0, userSelect: "none",
-        numberOfLines: 1, textOverflow: "ellipsis", ...(field().ink ? { color: field().ink } : {}) }}>{props.label}</TextLabel>
-      <If when={active()}><Icon name="chevron-down" size={12} tone="muted" tint={field().ink} /></If>
-    </If>
-    <FieldInk.Provider value={fieldInk}>{props.children}</FieldInk.Provider>
+    <SurfaceInk.Provider value={fieldInk}>
+      <If when={props.leadingIcon}>{icon => <Icon name={icon()} size={14} tone="secondary" />}</If>
+      <If when={props.label != null}>
+        <TextLabel style={{ ...textRecipe("type.label.md"), flexShrink: 1, minWidth: 0, userSelect: "none",
+          numberOfLines: 1, textOverflow: "ellipsis" }}>{props.label}</TextLabel>
+        <If when={active()}><Icon name="chevron-down" size={12} tone="muted" /></If>
+      </If>
+      <FieldInk.Provider value={fieldInk}>{props.children}</FieldInk.Provider>
+    </SurfaceInk.Provider>
   </View>;
 }
 
@@ -484,6 +491,7 @@ export function TabGroup<T extends string>(props: {
   const small = () => props.size === "sm";
   const bare = () => pill() || surface() || quiet() || underline();
   const plain = () => surface() || quiet() || underline();
+  const barPaint = computed(() => surfacePaint("tabBar"));
   const metric = (key: string) => sizeToken(`control.tabGroup.${key}`);
   const itemMetric = (key: string) => metric(`${key}${small() ? "Sm" : ""}`);
   const itemRadius = () => {
@@ -504,7 +512,7 @@ export function TabGroup<T extends string>(props: {
       padding: bare() ? 0 : compact() ? 3 : 4, borderRadius: sizeToken("control.segmentedControl.radius"),
       borderCurve: "continuous", borderWidth: bare() ? 0 : 1,
       borderColor: token("color.border.default"), backgroundColor: bare() ? "transparent" : token("color.surface.panel"),
-    }, props.style, surfacePaint("tabBar").style]}>
+    }, props.style, barPaint().style]}>
       {props.selectionIndicator?.view}
       <Each of={props.items} key={item => item.value}>
         {(item, index) => {
@@ -515,7 +523,11 @@ export function TabGroup<T extends string>(props: {
           const tabPaint = (over = false) => surfacePaint("tab", { selected: active(), disabled: item().disabled, hovered: over });
           const indicated = () => active() && props.selectionIndicator?.ready();
           const paintedIndicator = () => indicated() && tabPaint().style?.backgroundColor !== undefined;
-          const tabInk = () => tabPaint(hovered()).ink;
+          const tabInk = () => {
+            const paint = tabPaint(hovered());
+            return paint.ink ?? (plain() && !active() && !item().disabled && !paint.style?.backgroundColor
+              && !barPaint().style?.backgroundColor ? surfaceInk() : undefined);
+          };
           const labelInk = () => item().disabled ? token("color.action.neutral.contentDisabled")
             : tabInk() ?? (plain() ? token(underline() && !active() ? ink.muted : quiet() && !active() ? ink.secondary : ink.default)
             : active() && !pill() ? token("color.action.primary.content") : token(ink[labelTone()]));

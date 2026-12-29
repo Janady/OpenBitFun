@@ -5,8 +5,10 @@
 // keeping NSH's native widgets (`Terminal`, `DiffView`, `Editor`, `TextView`,
 // `Tree`) and custom scrollbars synced across launches and live switches.
 
-import { Storage, batch, effect, setColorScheme, untracked } from "nsh";
-import { deleteEntryTheme, getEntryConfig, setEntryConfig, setEntryThemeMedia } from "./api";
+import { Storage, batch, effect, setColorScheme, signal, untracked } from "nsh";
+import { retryFailedSkinIcons } from "./skinIcons";
+import { reuseRows, sameRecord } from "./rowReuse";
+import { deleteEntryTheme, getEntryConfig, setEntryConfig, setEntryThemeIcon, setEntryThemeMedia } from "./api";
 import { backendConnection, entryDeviceId, windowShellId } from "./bridge";
 import { controllerPort } from "./controller/controllerPort";
 import {
@@ -24,6 +26,7 @@ import {
   type CustomTheme,
   type Skin,
   type SkinMediaRegion,
+  type SkinRegion,
   resolvedAppearanceId,
 } from "./theme";
 
@@ -36,6 +39,9 @@ const HOST_SELECTION_PATH = "appearance.selection";
 const HOST_THEMES_PATH = "appearance.custom_themes";
 const LIGHT_SELECTION: AppearanceId = "openbitfun-light";
 const DARK_SELECTION: AppearanceId = "openbitfun-dark";
+// A previously missing local file may now exist under the very same digest.
+// Only failed players observe this, so a healthy wallpaper keeps its lease.
+export const skinMediaRevision = signal(0);
 let appearanceRevision = 0;
 let latestHostRead = 0;
 let cachedCustomSelection = false;
@@ -126,7 +132,15 @@ async function readCustomThemes(): Promise<CustomTheme[]> {
     typeof theme.label === "string" && typeof theme.isLight === "boolean" &&
     theme.palette && typeof theme.palette === "object" && !Array.isArray(theme.palette) && renderableSkin(theme.skin)
   )) throw new Error("The host returned an unsupported appearance collection.");
-  return themes;
+  // A committed Claw edit can arrive again through account sync. Keep
+  // unchanged rows (including an open background editor's draft) by identity.
+  // The ID describes the seed, not the host's projected colors or capabilities.
+  return reuseRows<CustomTheme>(customThemes(), themes, theme => theme.id, (held, fresh) => {
+    const { palette, skin, ...metadata } = fresh;
+    const { palette: oldPalette, skin: oldSkin, ...oldMetadata } = held;
+    if (!sameRecord(metadata, oldMetadata) || !sameRecord(palette, oldPalette)) return fresh;
+    return skin === oldSkin || JSON.stringify(skin) === JSON.stringify(oldSkin) ? held : fresh;
+  });
 }
 
 /** Acknowledge an Agent's persisted change only after the selected palette is available. */
@@ -135,7 +149,7 @@ export async function applyAppearanceEffect(selection: string, optionId?: string
   const revision = ++appearanceRevision;
   const custom = selection.startsWith("custom-");
   // A rolled-back creation can remove a theme while restoring a built-in or system.
-  const refreshList = optionId === "delete-custom-theme" || optionId === "theme-media";
+  const refreshList = optionId === "delete-custom-theme" || optionId === "theme-media" || optionId === "theme-icon";
   const refresh = custom || optionId === "custom-theme" || refreshList;
   let themes: CustomTheme[] | undefined;
   if (refresh) {
@@ -156,7 +170,11 @@ export async function applyAppearanceEffect(selection: string, optionId?: string
   // Replacing a seed also replaces its ID. Publishing the list alone would
   // momentarily select the built-in fallback and tear down a playing movie.
   batch(() => {
+    if (optionId === "theme-icon" || optionId === "custom-theme") retryFailedSkinIcons();
+    if (optionId === "theme-media") skinMediaRevision.update(n => n + 1);
+    const unchanged = custom && selection === appearanceId() && themes === customThemes();
     if (refresh) customThemes.set(themes);
+    if (unchanged) return;
     if (selection === "system") applyLocalAppearance("system");
     else if (isAppearanceId(selection)) selectAppearancePreset(selection);
     else throw new Error(`The desktop UI has no appearance named ${selection || "(empty)"}`);
@@ -192,9 +210,11 @@ export async function syncAppearanceFromHost(options: { initial?: boolean } = {}
   // During account sync the two records may arrive in either order.
   if (selection.startsWith("custom-") && !themes?.some(theme => theme.id === selection)) return;
   batch(() => {
+    const previous = customThemes();
     if (themes || options.initial) customThemes.set(themes);
     const local = currentAppearanceSelection();
-    if (selection === local && !selection.startsWith("custom-")) return;
+    if (selection === local && (!selection.startsWith("custom-") ||
+        previous?.find(row => row.id === selection) === themes?.find(row => row.id === selection))) return;
     if (options.initial && revision === 0 && selection === "system" && !cachedCustomSelection && !local.startsWith("custom-")) {
       storeOnHost(local);
       return;
@@ -241,6 +261,22 @@ export function useLocalSkinMedia(): boolean {
   return !!theme && canImportLocalThemeMedia(theme);
 }
 
+export async function setCustomThemeIcon(theme: CustomTheme, region: SkinRegion, name: string, path: string | null): Promise<void> {
+  const connection = backendConnection();
+  const entry = entryDeviceId();
+  const sameHost = () => connection === backendConnection() && entry === entryDeviceId();
+  await waitForAppearanceWrite();
+  if (!sameHost() || !theme.canSetIcons || !canImportLocalThemeMedia(theme) || !customThemes()?.includes(theme)) {
+    throw new Error("The saved theme changed before the icon edit.");
+  }
+  const result = await setEntryThemeIcon(theme.id, region, name, path, sameHost);
+  const id = result?.effectiveValue?.themeId;
+  if (!sameHost() || !result?.configured || !id) throw new Error("The settings host did not confirm the icon edit.");
+  if (!customThemes()?.some(item => item.id === id)) await syncAppearanceFromHost();
+  if (!sameHost() || !customThemes()?.some(item => item.id === id)) throw new Error("Could not verify the updated theme.");
+  if (path && id === theme.id) retryFailedSkinIcons();
+}
+
 export async function setCustomThemeMedia(
   theme: CustomTheme, region: SkinMediaRegion, source: File | { localPath: string } | NonNullable<Skin["media"]> | null,
   progress?: (fraction: number) => void,
@@ -254,6 +290,7 @@ export async function setCustomThemeMedia(
       (region === "workspace" && !theme.canSetWorkspaceMedia) || !customThemes()?.includes(theme)) {
     throw new Error("The saved theme changed before the media edit.");
   }
+  const before = skinMediaRevision();
   const result = await setEntryThemeMedia(theme.id, region, source, sameHost, progress);
   const id = result?.effectiveValue?.themeId;
   if (!sameHost() || !result?.configured || !id) {
@@ -263,6 +300,7 @@ export async function setCustomThemeMedia(
   if (!sameHost() || !customThemes()?.some(saved => saved.id === id)) {
     throw new Error("Could not verify the updated theme.");
   }
+  if (source && before === skinMediaRevision()) skinMediaRevision.update(n => n + 1);
 }
 
 /** Picks a preset (the swatch gallery) and keeps it on the host. */

@@ -2,7 +2,7 @@ import { Canvas, Path2D, View, type CanvasRenderingContext2D, type StyleProp, ty
 import { Icon as LibraryIcon, type LibraryIconName } from "../../../../design-system/packages/nsh-ui/src/icon";
 import { canonicalHarnessId, isHarnessId, type HarnessId } from "../../../shared/agent-harness/contract.generated";
 import { designTokens } from "../generated/designTokens";
-import { activeSkin, isLightAppearance, palette, radii, resolvedScheme } from "../theme";
+import { activeSkin, isLightAppearance, palette, radii, resolvedScheme, skinIconArtwork } from "../theme";
 
 export type IconName = LibraryIconName;
 export { isLibraryIconName as isIconName } from "../../../../design-system/packages/nsh-ui/src/icon";
@@ -26,7 +26,7 @@ export function Icon(props: IconProps) {
     ? designTokens[resolvedScheme()].harness[props.name]
     : props.color ?? palette().textSecondary;
   const weight = () => activeSkin()?.iconStyle;
-  return <LibraryIcon name={props.name} size={props.size ?? 18} tint={ink()}
+  return <LibraryIcon name={props.name} size={props.size ?? 18} tint={ink()} artwork={skinIconArtwork()}
     strokeWidth={props.strokeWidth ?? (weight() === "thin" ? 1.25 : weight() === "bold" ? 2.5 : undefined)}
     testID={props.testID} style={props.style} />;
 }

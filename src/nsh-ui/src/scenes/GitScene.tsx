@@ -177,7 +177,7 @@ import {
   type SegmentedTabOption,
 } from "../ui/primitives";
 import { RemoteWorkspaceStatusBanner } from "../ui/RemoteWorkspaceStatusBanner";
-import { Toolbar, ToolbarSeparator } from "../ui/Toolbar";
+import { Toolbar, toolbarInk, ToolbarSeparator } from "../ui/Toolbar";
 import { ReviewPlatformView } from "./ReviewPlatformView";
 import {
   createSceneWidth,
@@ -2649,10 +2649,10 @@ function GitBranchControls(props: { compact?: boolean }) {
       </If>
       <If when={gitRepoState() !== "trusted"}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 }}>
-          <Icon name="git-branch" size={14} color={palette().textMuted} />
+          <Icon name="git-branch" size={14} color={toolbarInk() ?? palette().textMuted} />
           <Text
             style={{
-              color: palette().text,
+              color: toolbarInk() ?? palette().text,
               fontSize: textSize(13),
               lineHeight: textLineHeight(13, 1.3),
               letterSpacing: textTracking(13),
@@ -2667,6 +2667,7 @@ function GitBranchControls(props: { compact?: boolean }) {
       </If>
 
       <QuietStatusText
+        ink={toolbarInk()}
         parts={[
           (gitStatus()?.ahead ?? 0) > 0 && `↑${formatCount(gitStatus()?.ahead ?? 0)}`,
           (gitStatus()?.behind ?? 0) > 0 && `↓${formatCount(gitStatus()?.behind ?? 0)}`,

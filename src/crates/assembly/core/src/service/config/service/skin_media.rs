@@ -4,7 +4,9 @@
 use super::ConfigService;
 use crate::util::errors::{OpenBitFunError, OpenBitFunResult};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use openbitfun_config_contracts::custom_theme::{skin_image_digest, skin_video_digest};
+use openbitfun_config_contracts::custom_theme::{
+    skin_icon_digest, skin_image_digest, skin_video_digest, CustomTheme, Skin,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -58,6 +60,7 @@ pub enum SkinMediaTransferRequest {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum StoredMedia {
+    Icon,
     Image,
     Video,
 }
@@ -65,6 +68,7 @@ pub(super) enum StoredMedia {
 impl StoredMedia {
     pub(super) const fn unavailable(self) -> &'static str {
         match self {
+            Self::Icon => "The selected skin icon is unavailable on this device",
             Self::Image => "The selected skin image is unavailable on this device",
             Self::Video => "The selected skin video is unavailable on this device",
         }
@@ -72,6 +76,7 @@ impl StoredMedia {
 
     fn kind(self) -> &'static str {
         match self {
+            Self::Icon => "icon",
             Self::Image => "image",
             Self::Video => "video",
         }
@@ -81,6 +86,7 @@ impl StoredMedia {
         skin_image_digest(src)
             .map(|s| (Self::Image, s))
             .or_else(|| skin_video_digest(src).map(|s| (Self::Video, s)))
+            .or_else(|| skin_icon_digest(src).map(|s| (Self::Icon, s)))
             .ok_or_else(|| OpenBitFunError::validation("Invalid skin media ID"))
     }
 
@@ -191,9 +197,15 @@ impl Staged {
         drop(self.file);
         let index = MediaIndex::inspect(self.path.0.clone(), None, false).await?;
         let (kind, digest) = StoredMedia::parse(&index.src)?;
-        if expected.is_some_and(|required| kind != required) {
-            return Err(OpenBitFunError::validation("Unexpected skin media type"));
-        }
+        // Only the icon normalizer can publish a PNG in the icon namespace.
+        // Ordinary image uploads, even of identical bytes, stay backgrounds.
+        let kind = match expected {
+            Some(StoredMedia::Icon) if index.mime == "image/png" => StoredMedia::Icon,
+            Some(required) if kind != required => {
+                return Err(OpenBitFunError::validation("Unexpected skin media type"));
+            }
+            _ => kind,
+        };
         let path = kind.directory(service, true).await?.join(digest);
         // Publish without replacing a concurrent winner. The staging guard
         // unlinks our temporary name, leaving the fully synced file in place.
@@ -214,7 +226,7 @@ impl Staged {
                     .map_err(|_| OpenBitFunError::io(SAVE_FAILED))?;
             }
         }
-        Ok((kind, index.src))
+        Ok((kind, format!("skin-{}:{digest}", kind.kind())))
     }
 }
 
@@ -231,13 +243,68 @@ struct Uploads {
     sweeping: bool,
 }
 
+// A range or chunk read verifies the selection twice. Keep only the current
+// validated projection, keyed by both selection and the exact persisted seed.
+// Even a partial account sync can remove a seed before updating the selection.
+struct SelectedSkin {
+    id: String,
+    index: usize,
+    seed: Value,
+    skin: Skin,
+}
+
 #[derive(Default)]
 pub(super) struct Transfers {
+    selected: Mutex<Option<SelectedSkin>>,
     uploads: Arc<Mutex<Uploads>>,
     indexes: Mutex<VecDeque<MediaIndex>>,
 }
 
 impl Transfers {
+    async fn check_access(
+        &self,
+        preferences: &openbitfun_config_contracts::AppearanceConfig,
+        src: &str,
+    ) -> OpenBitFunResult<()> {
+        self.check_selection(preferences, |skin| {
+            skin.uses_image(src) || skin.uses_video(src)
+        })
+        .await
+    }
+
+    pub(super) async fn check_selection(
+        &self,
+        preferences: &openbitfun_config_contracts::AppearanceConfig,
+        matches: impl FnOnce(&Skin) -> bool,
+    ) -> OpenBitFunResult<()> {
+        let mut selected = self.selected.lock().await;
+        let seeds = &preferences.generated_themes;
+        let id = &preferences.selection;
+        if !selected
+            .as_ref()
+            .is_some_and(|held| held.id == *id && seeds.get(held.index) == Some(&held.seed))
+        {
+            *selected = seeds.iter().enumerate().find_map(|(index, seed)| {
+                let theme = CustomTheme::generate(seed).ok()?;
+                if theme.id != *id {
+                    return None;
+                }
+                Some(SelectedSkin {
+                    id: theme.id,
+                    index,
+                    seed: seed.clone(),
+                    skin: theme.skin?,
+                })
+            });
+        }
+        if !selected.as_ref().is_some_and(|held| matches(&held.skin)) {
+            return Err(OpenBitFunError::validation(
+                "Only the current skin's media can be read",
+            ));
+        }
+        Ok(())
+    }
+
     async fn begin(&self, service: &ConfigService, total: u64) -> OpenBitFunResult<Value> {
         if total == 0 {
             return Err(OpenBitFunError::validation("Choose a nonempty file"));
@@ -360,16 +427,7 @@ impl ConfigService {
     pub async fn check_selected_skin_media(&self, src: &str) -> OpenBitFunResult<()> {
         let manager = self.manager.read().await;
         let preferences = &manager.get_config().appearance;
-        let selected = preferences
-            .custom_themes()
-            .find(|theme| theme.id == preferences.selection)
-            .and_then(|theme| theme.skin);
-        if !selected.is_some_and(|skin| skin.uses_image(src) || skin.uses_video(src)) {
-            return Err(OpenBitFunError::validation(
-                "Only the current skin's media can be read",
-            ));
-        }
-        Ok(())
+        self.skin_media.check_access(preferences, src).await
     }
 
     async fn selected_path(&self, src: &str) -> OpenBitFunResult<PathBuf> {
@@ -963,6 +1021,26 @@ mod tests {
         assert_eq!(total, size);
         assert_eq!(last, body);
         assert!(next.is_none());
+    }
+
+    #[tokio::test]
+    async fn media_access_rechecks_the_seed_even_if_selection_sync_lags() {
+        let transfers = Transfers::default();
+        let video = format!("skin-video:{}", "b".repeat(64));
+        let mut preferences = AppearanceConfig::default();
+        preferences
+            .save_custom_theme(&json!({
+                "name":"Fog", "scheme":"dark", "background":"#132034", "accent":"#fefe55",
+                "skin":{"media":{"kind":"video", "src":video}}
+            }))
+            .unwrap();
+        transfers.check_access(&preferences, &video).await.unwrap();
+        // Moving the record does not revoke access. Replacing the same slot
+        // under a stale selection must revoke it, even for the same file.
+        preferences.generated_themes.insert(0, Value::Null);
+        transfers.check_access(&preferences, &video).await.unwrap();
+        preferences.generated_themes[1]["name"] = json!("Other");
+        assert!(transfers.check_access(&preferences, &video).await.is_err());
     }
 
     #[tokio::test]

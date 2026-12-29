@@ -29,6 +29,91 @@ pub(crate) const SKIN_MEDIA_PATHS: [&str; 4] = [
     "/skin/auxiliary/media",
 ];
 
+/// Icon names are schema keys, never filesystem paths or arbitrary JSON pointers.
+pub(crate) fn icon_paths(value: &Value, single: bool) -> Vec<String> {
+    if single {
+        return vec!["/icon".to_owned()];
+    }
+    let mut paths = Vec::new();
+    for root in [
+        "/skin/icons",
+        "/skin/navigation/icons",
+        "/skin/auxiliary/icons",
+    ] {
+        if let Some(icons) = value.pointer(root).and_then(Value::as_object) {
+            for key in icons.keys().filter(|key| !key.contains(['/', '~'])) {
+                paths.push(format!("{root}/{key}"));
+            }
+        }
+    }
+    paths
+}
+
+/// The ID returned by get guards an edit. It is never a seed field, either
+/// during attachment preflight or when deriving and storing the new theme.
+pub(crate) fn custom_theme_seed(request: &Value) -> Value {
+    let mut seed = request.clone();
+    if let Some(fields) = seed.as_object_mut() {
+        fields.remove("id");
+    }
+    seed
+}
+
+/// Run under update_config's write lock. Use the same first valid matching
+/// name as save_custom_theme so an edit cannot target another record.
+fn apply_custom_theme(
+    appearance: &mut AppearanceConfig,
+    request: &Value,
+    unavailable: Vec<(String, OpenBitFunError)>,
+) -> Result<(), OpenBitFunError> {
+    let seed = custom_theme_seed(request);
+    if request.get("id").is_some() || !unavailable.is_empty() {
+        let name = seed["name"].as_str().unwrap_or_default().trim();
+        let previous = appearance.generated_themes.iter().find_map(|entry| {
+            let theme = CustomTheme::generate(entry).ok()?;
+            (theme.label == name).then_some((entry, theme.id))
+        });
+        if let Some(expected) = request.get("id") {
+            let conflict = || {
+                OpenBitFunError::validation(
+                    "Theme edit conflict. Get Appearance again and verify the selected theme \
+                     before reapplying the requested changes with its current id and name.",
+                )
+            };
+            let (_, current) = previous.as_ref().ok_or_else(conflict)?;
+            if current != &appearance.selection {
+                return Err(conflict());
+            }
+            if expected != current {
+                // A successful edit changes its own ID. An exact retry may
+                // acknowledge that result, never switch themes or rewrite it.
+                if CustomTheme::generate(&seed).is_ok_and(|target| target.id == *current)
+                    && !appearance
+                        .custom_themes()
+                        .any(|theme| expected == &theme.id)
+                {
+                    return Ok(());
+                }
+                return Err(conflict());
+            }
+        }
+        // A sync-only asset can stay in its exact slot, never move to
+        // another region or silently become a new reference.
+        for (path, error) in unavailable {
+            if previous
+                .as_ref()
+                .and_then(|(entry, _)| entry.pointer(&path))
+                != seed.pointer(&path)
+            {
+                return Err(error);
+            }
+        }
+    }
+    appearance
+        .save_custom_theme(&seed)
+        .map_err(OpenBitFunError::validation)
+}
+
 static GLOBAL_SHARED_PRODUCT_CONTROL_EXECUTOR: tokio::sync::OnceCell<
     Arc<SharedProductControlExecutor>,
 > = tokio::sync::OnceCell::const_new();
@@ -70,6 +155,13 @@ impl SharedProductControlExecutor {
         path: std::path::PathBuf,
     ) -> Result<String, OpenBitFunError> {
         self.config_service.save_skin_image_file(path).await
+    }
+
+    pub(crate) async fn save_skin_icon_file(
+        &self,
+        path: std::path::PathBuf,
+    ) -> Result<String, OpenBitFunError> {
+        self.config_service.save_skin_icon_file(path).await
     }
 
     /// Inspect the effective settings and runtime availability for one
@@ -421,6 +513,7 @@ pub fn config_handler_path(option: &ProductCapabilityOption) -> Option<&str> {
         // Compound theme intents have no writable compatibility leaf.
         ProductCapabilityOptionHandler::CustomTheme
         | ProductCapabilityOptionHandler::ThemeMedia
+        | ProductCapabilityOptionHandler::ThemeIcon
         | ProductCapabilityOptionHandler::DeleteCustomTheme => None,
         ProductCapabilityOptionHandler::Language => Some("app.language"),
         ProductCapabilityOptionHandler::FlowChatPermissionModeControl => {
@@ -651,7 +744,7 @@ pub async fn inspect_config_contract(
                     }
                 } else if option["id"] == "delete-custom-theme" {
                     option["valueSchema"]["enum"] = Value::Array(ids().collect());
-                } else if option["id"] == "theme-media" {
+                } else if option["id"] == "theme-media" || option["id"] == "theme-icon" {
                     option["valueSchema"]["properties"]["id"]["enum"] =
                         Value::Array(ids().collect());
                 }
@@ -718,6 +811,7 @@ pub async fn read_config_backed_option(
             .map_err(|error| error.to_string())?,
         // These editing intents have no persistent value of their own.
         ProductCapabilityOptionHandler::ThemeMedia
+        | ProductCapabilityOptionHandler::ThemeIcon
         | ProductCapabilityOptionHandler::DeleteCustomTheme => Value::Null,
         ProductCapabilityOptionHandler::CustomTheme => {
             let appearance: AppearanceConfig = config_service
@@ -781,7 +875,27 @@ pub async fn configure_config_backed_option(
             {
                 return Err(error.to_string());
             }
-            unavailable.push((path, error));
+            unavailable.push((path.to_owned(), error));
+        }
+    }
+    if matches!(
+        option.handler,
+        ProductCapabilityOptionHandler::CustomTheme | ProductCapabilityOptionHandler::ThemeIcon
+    ) {
+        for path in icon_paths(
+            value,
+            matches!(option.handler, ProductCapabilityOptionHandler::ThemeIcon),
+        ) {
+            if let Some(src) = value.pointer(&path).and_then(|icon| icon["src"].as_str()) {
+                if let Err(error) = config_service.require_skin_icon(src).await {
+                    if matches!(option.handler, ProductCapabilityOptionHandler::ThemeIcon)
+                        || !matches!(error, OpenBitFunError::Io(_))
+                    {
+                        return Err(error.to_string());
+                    }
+                    unavailable.push((path, error));
+                }
+            }
         }
     }
     let changed_path = match &option.handler {
@@ -822,14 +936,23 @@ pub async fn configure_config_backed_option(
                 effective_value: json!({ "deletedId": id, "id": selection }),
             }));
         }
-        ProductCapabilityOptionHandler::ThemeMedia => {
+        ProductCapabilityOptionHandler::ThemeMedia | ProductCapabilityOptionHandler::ThemeIcon => {
             let id = value["id"].as_str().ok_or("Expected a custom theme ID")?;
             let region = value["region"].as_str().ok_or("Expected a theme region")?;
+            let name = if matches!(option.handler, ProductCapabilityOptionHandler::ThemeIcon) {
+                Some(value["name"].as_str().ok_or("Expected an icon name")?)
+            } else {
+                None
+            };
             let effective_value = config_service
                 .update_config("appearance", |appearance: &mut AppearanceConfig| {
-                    let updated = appearance
-                        .set_theme_media(id, region, value.get("media").cloned())
-                        .map_err(OpenBitFunError::validation)?;
+                    let updated = match name {
+                        Some(name) => {
+                            appearance.set_theme_icon(id, region, name, value.get("icon").cloned())
+                        }
+                        None => appearance.set_theme_media(id, region, value.get("media").cloned()),
+                    }
+                    .map_err(OpenBitFunError::validation)?;
                     Ok(json!({"id": appearance.selection, "themeId": updated}))
                 })
                 .await
@@ -842,23 +965,7 @@ pub async fn configure_config_backed_option(
         ProductCapabilityOptionHandler::CustomTheme => {
             config_service
                 .update_config("appearance", |appearance: &mut AppearanceConfig| {
-                    if !unavailable.is_empty() {
-                        // Match save_custom_theme's first valid same-name seed
-                        // under the same lock. Never borrow a reference from
-                        // another theme or another region, even a hidden one.
-                        let name = value["name"].as_str().unwrap_or_default().trim();
-                        let previous = appearance.generated_themes.iter().find(|seed| {
-                            CustomTheme::generate(seed).is_ok_and(|theme| theme.label == name)
-                        });
-                        for (path, error) in unavailable {
-                            if previous.and_then(|seed| seed.pointer(path)) != value.pointer(path) {
-                                return Err(error);
-                            }
-                        }
-                    }
-                    appearance
-                        .save_custom_theme(value)
-                        .map_err(OpenBitFunError::validation)
+                    apply_custom_theme(appearance, value, unavailable)
                 })
                 .await
                 .map_err(|error| error.to_string())?;
@@ -1034,6 +1141,94 @@ mod tests {
                 .await
                 .unwrap(),
             json!([])
+        );
+    }
+
+    #[tokio::test]
+    async fn custom_theme_edits_guard_the_readback_and_allow_exact_retries() {
+        let (service, _dir) = test_service("theme-guarded-edit").await;
+        let registry =
+            openbitfun_product_domains::product_control::ProductControlRegistry::global();
+        let theme = registry
+            .option("setting.application.appearance", "custom-theme")
+            .unwrap();
+        let media = registry
+            .option("setting.application.appearance", "theme-media")
+            .unwrap();
+        let original = configure_config_backed_option(&service, theme, &theme_input())
+            .await
+            .unwrap()
+            .unwrap()
+            .effective_value;
+        let mut stale = original.clone();
+        stale["skin"] = json!({"shape":"cut"});
+        // A concurrent Settings edit changes the ID while Claw is composing.
+        let background = json!({"kind":"image","src":"https://example.org/sky.png"});
+        configure_config_backed_option(
+            &service,
+            media,
+            &json!({
+                "id":original["id"], "region":"workspace", "media":background
+            }),
+        )
+        .await
+        .unwrap();
+        let mut fresh = read_config_backed_option(&service, theme)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(fresh["id"], original["id"]);
+        let error = configure_config_backed_option(&service, theme, &stale)
+            .await
+            .err()
+            .unwrap();
+        assert!(error.contains("Theme edit conflict"));
+        assert_eq!(
+            read_config_backed_option(&service, theme)
+                .await
+                .unwrap()
+                .unwrap(),
+            fresh
+        );
+        fresh["skin"]["shape"] = json!("cut");
+        let expected_seed = custom_theme_seed(&fresh);
+        let updated_id = CustomTheme::generate(&expected_seed).unwrap().id;
+        for _ in 0..2 {
+            let result = configure_config_backed_option(&service, theme, &fresh)
+                .await
+                .unwrap()
+                .unwrap()
+                .effective_value;
+            assert_eq!(result["id"], updated_id);
+            assert_eq!(result["skin"]["workspaceMedia"], background);
+        }
+        let saved: AppearanceConfig = service.get_config(Some("appearance")).await.unwrap();
+        assert_eq!(saved.generated_themes, [expected_seed]);
+        let mut renamed = fresh.clone();
+        renamed["id"] = json!(updated_id);
+        renamed["name"] = json!("Another");
+        assert!(configure_config_backed_option(&service, theme, &renamed)
+            .await
+            .is_err());
+        // The old no-ID wire shape still works. Neither an edit nor its
+        // retry may switch away from a newly selected theme.
+        let other = custom_theme_seed(&renamed);
+        let switched = configure_config_backed_option(&service, theme, &other)
+            .await
+            .unwrap()
+            .unwrap()
+            .effective_value;
+        for invalid in [fresh, renamed] {
+            assert!(configure_config_backed_option(&service, theme, &invalid)
+                .await
+                .is_err());
+        }
+        assert_eq!(
+            read_config_backed_option(&service, theme)
+                .await
+                .unwrap()
+                .unwrap(),
+            switched
         );
     }
 
@@ -1604,6 +1799,7 @@ mod tests {
                     option.handler,
                     ProductCapabilityOptionHandler::DeleteCustomTheme
                         | ProductCapabilityOptionHandler::ThemeMedia
+                        | ProductCapabilityOptionHandler::ThemeIcon
                 ) {
                     let seed = theme_input();
                     service
@@ -1615,7 +1811,11 @@ mod tests {
                         .await
                         .unwrap();
                     let id = CustomTheme::generate(&seed).unwrap().id;
-                    if matches!(option.handler, ProductCapabilityOptionHandler::ThemeMedia) {
+                    if matches!(option.handler, ProductCapabilityOptionHandler::ThemeIcon) {
+                        vec![
+                            json!({"id":id, "region":"navigation", "name":"settings", "icon":{"path":"M4 12 L12 4 L20 12 Z"}}),
+                        ]
+                    } else if matches!(option.handler, ProductCapabilityOptionHandler::ThemeMedia) {
                         vec![
                             json!({"id":id, "region":"navigation", "media":{"kind":"image","src":"https://example.org/signal.png"}}),
                         ]
@@ -1653,16 +1853,21 @@ mod tests {
                                 result.effective_value =
                                     result.effective_value["deletedId"].clone();
                             }
-                            if matches!(option.handler, ProductCapabilityOptionHandler::ThemeMedia)
-                            {
+                            if matches!(
+                                option.handler,
+                                ProductCapabilityOptionHandler::ThemeMedia
+                                    | ProductCapabilityOptionHandler::ThemeIcon
+                            ) {
                                 let appearance: AppearanceConfig =
                                     service.get_config(Some("appearance")).await.unwrap();
                                 assert_eq!(result.effective_value["id"], appearance.selection);
                                 assert_eq!(result.effective_value["themeId"], appearance.selection);
-                                assert_eq!(
-                                    appearance.generated_themes[0]["skin"]["navigation"]["media"],
-                                    candidate["media"]
-                                );
+                                let pane = &appearance.generated_themes[0]["skin"]["navigation"];
+                                if candidate.get("icon").is_some() {
+                                    assert_eq!(pane["icons"]["settings"], candidate["icon"]);
+                                } else {
+                                    assert_eq!(pane["media"], candidate["media"]);
+                                }
                                 applied = true;
                                 break;
                             }
@@ -1749,6 +1954,7 @@ mod tests {
                     ProductCapabilityOptionHandler::Provider { .. }
                     | ProductCapabilityOptionHandler::CustomTheme
                     | ProductCapabilityOptionHandler::ThemeMedia
+                    | ProductCapabilityOptionHandler::ThemeIcon
                     | ProductCapabilityOptionHandler::DeleteCustomTheme => unreachable!(),
                 };
                 let applied = apply_legacy_config_mutation(&gui_service, &path, legacy_value)
@@ -1805,6 +2011,9 @@ mod tests {
                 }
                 ProductCapabilityOptionHandler::AppearanceSelection => {
                     assert_config_binding(&root, "appearance.selection", &option.value_schema);
+                }
+                ProductCapabilityOptionHandler::ThemeIcon => {
+                    option.validate_value(&json!({"id":"custom-000000000000000000000000","region":"session","name":"settings","clear":true})).unwrap();
                 }
                 ProductCapabilityOptionHandler::ThemeMedia => {
                     let mut appearance = AppearanceConfig::default();

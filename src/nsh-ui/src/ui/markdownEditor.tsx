@@ -105,7 +105,7 @@ import {
 import { MOTION_DURATION, paintTransition, createPopupFade, pressTransition, rotatingChevronStyle, Spinner, tactileActiveStyle, desktopWheelLineHeight } from "./motion";
 import { menuSurfaceStyle, ModalDialog, pushToast, registerEscapeDismiss } from "./overlays";
 import { Button, focusRingStyle, IconButton, InputBox, SegmentedTabs, type SegmentedTabOption } from "./primitives";
-import { Toolbar } from "./Toolbar";
+import { Toolbar, toolbarTextStyle } from "./Toolbar";
 import { rendererAssets } from "../documentRenderers";
 import { readRendererAsset, resolveBrowserAsset } from "./documentRendererAssets";
 import { MarkdownDocumentImage, type MarkdownImageWorkspace } from "./markdownDocumentImage";
@@ -937,7 +937,7 @@ function MermaidMarkdownBlock(props: { source: string }) {
     <View style={{ alignSelf: "stretch", overflow: "hidden", borderRadius: radii.md,
       borderWidth: 1, borderColor: palette().borderSubtle }}>
       <Toolbar size="sm"
-        leading={<Text style={textStyle("caption", { color: palette().textSecondary })}>{tr("doc.mermaidDiagram")}</Text>}
+        leading={<Text style={toolbarTextStyle("caption", { color: palette().textSecondary })}>{tr("doc.mermaidDiagram")}</Text>}
         trailing={<>
           <If when={documentWebViewsAvailable() !== false && Boolean(rendererAssets())}>
             <IconButton icon="code" size="sm" active={sourceVisible()}

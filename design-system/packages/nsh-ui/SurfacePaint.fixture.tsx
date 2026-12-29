@@ -17,7 +17,7 @@ const painted: ui.UiAppearance = {
     const row = role === "menuItem" || role === "pickerItem" || role === "tab";
     const borderRadius = row ? 2 : 3;
     if (state?.danger || state?.disabled || role === "tabBar") return { style: { borderRadius } };
-    if ((role === "field" || role === "tab") && state?.hovered && !state.selected) {
+    if (role === "toolbar" || ((role === "field" || role === "tab") && state?.hovered && !state.selected)) {
       return { style: { borderRadius, backgroundColor: colors["color.field.background"] }, ink: colors["color.accent.default"] };
     }
     if (state?.selected) return { style: { borderRadius, backgroundColor: colors["color.accent.default"] },
@@ -45,7 +45,7 @@ function Editor(props: { id: string }) {
 mount(() => <ui.UiTheme.Provider value={styled() ? painted : base}>
   <View style={{ width: 340, gap: 8 }}>
     <ui.Button label="Change appearance" onPress={() => styled.set(!styled())} />
-    <ui.Button label="Actions" onPress={() => opened.set(true)} />
+    <ui.Button label="Actions" variant="ghost" onPress={() => opened.set(true)} />
     <ui.DropdownMenu open={opened()} anchor={{ x: 100, y: 100 }} onClose={() => opened.set(false)}
       itemShape="pill" instantMotion confirmationLabels={{ cancel: "Cancel", confirm: "Confirm" }}
       items={[
@@ -70,6 +70,18 @@ mount(() => <ui.UiTheme.Provider value={styled() ? painted : base}>
     <ui.UnderlineTabs value={selected()} onChange={selected.set} instantMotion
       options={[{ value: "a", label: "Timeline" }, { value: "b", label: "Schedule", badge: "7", accessibilityLabel: "Schedule" }]} />
     <ToastSurface testID="message" message="Saved" />
+    <ui.Toolbar testID="tools" size="sm" leading={<ui.TextLabel>Tools</ui.TextLabel>} trailing={<>
+      <ui.Button size="xs" variant="ghost" label="Quiet" onPress={() => {}} />
+      <ui.Button size="xs" variant="primary" label="Filled" onPress={() => {}} />
+      <ui.Button size="xs" variant="ghost" tone="danger" label="Danger" onPress={() => {}} />
+      <ui.IconButton name="plus" size="xs" label="Plus" onPress={() => {}} />
+    </>} />
+    <ui.Toolbar size="sm"
+      leading={<ui.TabGroup variant="quiet" items={[{ value: "one", label: "Here" }, { value: "two", label: "Away" }]}
+        value="one" onChange={() => {}} />}
+      trailing={<ui.FieldSurface appearance="embedded">
+        <ui.Button size="xs" variant="ghost" label="In field" onPress={() => {}} />
+      </ui.FieldSurface>} />
     <ui.Button label="Show dialog" onPress={() => dialog.set(true)} />
     <ui.ModalDialog title="Dialog title" open={dialog()} onClose={() => dialog.set(false)} />
   </View>

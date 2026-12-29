@@ -1,6 +1,6 @@
 import { computed, context, signal, View, type JSX, type StyleProp, type ViewStyle } from "nsh";
 import { Input, type InputProps } from "nsh/base";
-import { space, surfacePaint, surfaceShape, textRecipe, sizeToken, token, type UiSurfaceState } from "./appearance";
+import { space, SurfaceInk, surfacePaint, surfaceShape, textRecipe, sizeToken, token, type UiSurfaceState } from "./appearance";
 import { useFieldSurface } from "./formLayout";
 
 // Only the owner of a painted field can choose an ink for its children.
@@ -74,7 +74,10 @@ export function FieldSurface(props: {
   const focused = signal(false);
   const field = createFieldPaint(() => ({ disabled: props.disabled, danger: props.invalid }));
   const inheritedInk = FieldInk();
+  const parentInk = SurfaceInk();
   const paint = () => props.nested ? undefined : field.paint().style;
+  const ink = () => props.nested ? inheritedInk() : field.ink()
+    ?? (embedded() && !props.disabled && !props.invalid && !paint()?.backgroundColor ? parentInk() : undefined);
   const radius = () => embedded() ? 0 : sizeToken(panel() ? "radius.lg" : props.shape === "pill" ? "radius.pill" : "radius.base");
   const border = (state: "border" | "borderHover" | "borderActive") =>
     token(props.invalid ? "color.status.danger.border" : `color.field.${state}`);
@@ -106,6 +109,8 @@ export function FieldSurface(props: {
         ...paint(),
       }} />
     }</If>
-    <FieldInk.Provider value={props.nested ? inheritedInk : field.ink}>{props.children}</FieldInk.Provider>
+    <FieldInk.Provider value={ink}>
+      <SurfaceInk.Provider value={ink}>{props.children}</SurfaceInk.Provider>
+    </FieldInk.Provider>
   </View>;
 }

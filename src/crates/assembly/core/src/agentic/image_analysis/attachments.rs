@@ -86,14 +86,59 @@ pub(crate) async fn read_skin_video_attachment(
     reference: &str,
     context: &ToolUseContext,
 ) -> OpenBitFunResult<(String, PathBuf)> {
+    let path = staged_skin_file(
+        reference,
+        context,
+        &["mp4", "webm"],
+        "Choose a staged MP4 or WebM attachment in the current workspace",
+    )
+    .await?;
+    let invalid = || OpenBitFunError::validation("Cannot read the staged video");
+    // Use a streaming digest to validate the complete theme before publishing
+    // any assets. The store checks the bytes again while copying the file.
+    let mut file = tokio::fs::File::open(&path).await.map_err(|_| invalid())?;
+    let mut hash = Sha256::new();
+    let mut buffer = vec![0u8; 128 * 1024];
+    loop {
+        let count = tokio::io::AsyncReadExt::read(&mut file, &mut buffer)
+            .await
+            .map_err(|_| invalid())?;
+        if count == 0 {
+            break;
+        }
+        hash.update(&buffer[..count]);
+    }
+    Ok((format!("skin-video:{:x}", hash.finalize()), path))
+}
+
+pub(crate) async fn skin_icon_attachment(
+    reference: &str,
+    context: &ToolUseContext,
+) -> OpenBitFunResult<PathBuf> {
+    if is_saved_image(reference, context) {
+        return read_skin_attachment(reference, context)
+            .await
+            .map(|(_, path)| path);
+    }
+    staged_skin_file(
+        reference,
+        context,
+        &["svg", "ico", "png"],
+        "Choose a staged SVG, ICO or PNG attachment in the current workspace",
+    )
+    .await
+}
+
+async fn staged_skin_file(
+    reference: &str,
+    context: &ToolUseContext,
+    extensions: &[&str],
+    message: &'static str,
+) -> OpenBitFunResult<PathBuf> {
     use crate::agentic::tools::workspace_paths::{
         build_openbitfun_runtime_uri, parse_openbitfun_runtime_uri,
     };
-    let invalid = || {
-        OpenBitFunError::validation(
-            "Choose a staged MP4 or WebM attachment in the current workspace",
-        )
-    };
+    let invalid = || OpenBitFunError::validation(message);
     let parsed = parse_openbitfun_runtime_uri(reference).map_err(|_| invalid())?;
     if context.current_workspace_scope().as_deref() != Some(parsed.workspace_scope.as_str())
         || build_openbitfun_runtime_uri(&parsed.workspace_scope, &parsed.relative_path)?
@@ -111,7 +156,9 @@ pub(crate) async fn read_skin_video_attachment(
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         || name.contains(['\\', ':'])
         || !name.rsplit_once('.').is_some_and(|(_, ext)| {
-            ext.eq_ignore_ascii_case("mp4") || ext.eq_ignore_ascii_case("webm")
+            extensions
+                .iter()
+                .any(|allowed| ext.eq_ignore_ascii_case(allowed))
         })
     {
         return Err(invalid());
@@ -126,21 +173,7 @@ pub(crate) async fn read_skin_video_attachment(
             return Err(invalid());
         }
     }
-    // Use a streaming digest to validate the complete theme before publishing
-    // any assets. The store checks the bytes again while copying the file.
-    let mut file = tokio::fs::File::open(&path).await.map_err(|_| invalid())?;
-    let mut hash = Sha256::new();
-    let mut buffer = vec![0u8; 128 * 1024];
-    loop {
-        let count = tokio::io::AsyncReadExt::read(&mut file, &mut buffer)
-            .await
-            .map_err(|_| invalid())?;
-        if count == 0 {
-            break;
-        }
-        hash.update(&buffer[..count]);
-    }
-    Ok((format!("skin-video:{:x}", hash.finalize()), path))
+    Ok(path)
 }
 
 /// Only accept content-addressed snapshots in this session or its runtime's
