@@ -16,6 +16,7 @@ pub struct CustomTheme {
     /// Older hosts omit this capability. It is never part of the saved seed.
     pub can_delete: bool,
     pub can_set_media: bool,
+    pub can_set_workspace_media: bool,
     pub palette: BTreeMap<&'static str, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skin: Option<Skin>,
@@ -103,6 +104,10 @@ pub struct Skin {
     pub effects: Effects,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub media: Option<Media>,
+    /// One continuous background across all panes. Per-region media stays
+    /// in the seed so removing this layer restores the previous arrangement.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace_media: Option<Media>,
     #[serde(flatten)]
     pub backdrop: Backdrop,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -225,6 +230,10 @@ impl Skin {
     }
 
     fn uses_media(&self, kind: MediaKind, src: &str) -> bool {
+        // Only the visible source can authorize reads of private host assets.
+        if let Some(media) = &self.workspace_media {
+            return media.kind == kind && media.src == src;
+        }
         [
             self.media.as_ref(),
             self.navigation
@@ -239,6 +248,9 @@ impl Skin {
 
     fn validated(mut self) -> Result<Self, String> {
         self.backdrop.validate(&mut self.effects, &mut self.media)?;
+        if let Some(media) = &mut self.workspace_media {
+            media.validate()?;
+        }
         for pane in [&mut self.navigation, &mut self.auxiliary]
             .into_iter()
             .flatten()
@@ -450,7 +462,10 @@ impl CustomTheme {
                 .into_iter()
                 .flatten()
             {
-                if !layer.is_object() || layer.get("media").is_some_and(|media| !media.is_object())
+                if !layer.is_object()
+                    || ["media", "workspaceMedia"]
+                        .iter()
+                        .any(|key| layer.get(*key).is_some_and(|media| !media.is_object()))
                 {
                     return Err("Theme skin, pane and media must be objects".into());
                 }
@@ -522,6 +537,7 @@ impl CustomTheme {
             is_light,
             can_delete: true,
             can_set_media: true,
+            can_set_workspace_media: true,
             palette,
             skin,
         })
@@ -685,6 +701,7 @@ mod tests {
         assert!(wire.get("skin").is_none());
         assert_eq!(wire["isLight"], false);
         assert_eq!(wire["canDelete"], true);
+        assert_eq!(wire["canSetWorkspaceMedia"], true);
         assert_eq!(wire["palette"]["canvas"], "#0b1e32");
         assert_eq!(wire["palette"]["chromeBg"], "#102a43");
         assert_eq!(wire["palette"]["text"], "#e6f4ff");
@@ -821,6 +838,7 @@ mod tests {
         let mut appearance = crate::AppearanceConfig::default();
         appearance.save_custom_theme(&seed).unwrap();
         let original = appearance.selection.clone();
+        assert_eq!(original, "custom-5615354b405e6a778e6a5d07");
         let src = format!("skin-video:{}", "a".repeat(64));
         let video = json!({"kind":"video","src":src});
         let edited = appearance
@@ -861,6 +879,78 @@ mod tests {
                 .unwrap(),
             original
         );
+    }
+
+    #[test]
+    fn workspace_media_temporarily_overrides_all_three_regions() {
+        let image = |c: &str| format!("skin-image:{}", c.repeat(64));
+        let video = |c: &str| format!("skin-video:{}", c.repeat(64));
+        let seed = json!({
+            "name":"Tide","scheme":"dark","background":"#101315","accent":"#ffdf33",
+            "skin":{
+                "mediaOpacity":37, "media":{"kind":"image","src":image("a")},
+                "navigation":{"media":{"kind":"video","src":video("b")}},
+                "auxiliary":{"media":{"kind":"image","src":image("c")}}
+            }
+        });
+        let mut appearance = crate::AppearanceConfig::default();
+        appearance.save_custom_theme(&seed).unwrap();
+        let original = appearance.selection.clone();
+        for media in [
+            json!({"kind":"image","src":image("d")}),
+            json!({"kind":"video","src":video("e")}),
+        ] {
+            let id = appearance
+                .set_theme_media(&original, "workspace", Some(media.clone()))
+                .unwrap();
+            assert_ne!(id, original);
+            appearance = serde_json::from_value(json!(appearance)).unwrap();
+            let theme = appearance.custom_themes().next().unwrap();
+            assert_eq!(theme.id, id);
+            assert_eq!(appearance.selection, id);
+            assert_eq!(json!(theme)["skin"]["workspaceMedia"], media);
+            let skin = theme.skin.unwrap();
+            assert_eq!(skin.backdrop.media_opacity, 37);
+            assert_eq!(skin.uses_image(&image("d")), media["kind"] == "image");
+            assert_eq!(skin.uses_video(&video("e")), media["kind"] == "video");
+            assert!(!skin.uses_image(&image("a")));
+            assert!(!skin.uses_video(&video("b")));
+            assert!(!skin.uses_image(&image("c")));
+            assert_eq!(
+                appearance.set_theme_media(&id, "workspace", None).unwrap(),
+                original
+            );
+            assert_eq!(appearance.generated_themes, [seed.clone()]);
+            let restored = appearance.custom_themes().next().unwrap().skin.unwrap();
+            assert!(restored.uses_image(&image("a")));
+            assert!(restored.uses_video(&video("b")));
+            assert!(restored.uses_image(&image("c")));
+        }
+    }
+
+    #[test]
+    fn workspace_media_is_root_only_and_uses_the_same_source_validation() {
+        let mut seed = json!({
+            "name":"Ice","scheme":"light","background":"#ffffff","accent":"#2288cc",
+            "skin":{"workspaceMedia":{"kind":"video","src":"https://CDN.example.org/ice.webm"}}
+        });
+        let theme = CustomTheme::generate(&seed).unwrap();
+        let skin = theme.skin.unwrap();
+        assert!(skin.uses_video("https://cdn.example.org/ice.webm"));
+        assert_eq!(skin.backdrop.media_opacity, 25);
+        seed["skin"]["navigation"] = json!({"workspaceMedia":seed["skin"]["workspaceMedia"]});
+        assert!(CustomTheme::generate(&seed).is_err());
+        for invalid in [
+            json!(null),
+            json!(["video", "https://cdn.example.org/ice.webm"]),
+            json!({"kind":"image","src":format!("skin-video:{}", "1".repeat(64))}),
+            json!({"kind":"image","src":"file:///tmp/ice.jpg"}),
+            json!({"kind":"video","src":"https://cdn.example.org/ice.webm?secret=1"}),
+            json!({"kind":"video","src":"https://cdn.example.org/ice.webm","script":"run"}),
+        ] {
+            seed["skin"] = json!({"workspaceMedia":invalid});
+            assert!(CustomTheme::generate(&seed).is_err(), "{seed}");
+        }
     }
 
     #[test]

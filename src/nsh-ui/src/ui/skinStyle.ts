@@ -1,7 +1,7 @@
 import type { ViewStyle } from "nsh";
 import type { UiAppearance } from "../../../../design-system/packages/nsh-ui/src/appearance";
 import {
-  activePaneSkin, activeSkin, palette, radii, skinRegion, space,
+  activePaneSkin, activeSkin, palette, radii, skinRegion, space, WorkspaceMediaContext,
   type Palette, type PaneSkin, type Skin, type SkinShape,
 } from "../theme";
 
@@ -44,7 +44,7 @@ export function navigationAppearance(selected: boolean | undefined, base: UiAppe
 
 /** Only the auxiliary shell draws its canvas. Native content still paints its own opaque backing. */
 export function toolCanvas(): string {
-  return skinRegion() === "auxiliary" && activePaneSkin() ? "transparent" : palette().canvas;
+  return skinRegion() === "auxiliary" && (activePaneSkin() || WorkspaceMediaContext()()) ? "transparent" : palette().canvas;
 }
 
 /** Preserve the original document and tool row styling outside the inspector. */

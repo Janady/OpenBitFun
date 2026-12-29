@@ -5,7 +5,7 @@
 // `workspaceId`. Keep those names as they are; they are the host contract.
 
 import { Buffer } from "buffer";
-import type { SkinRegion } from "./theme";
+import type { SkinMediaRegion } from "./theme";
 import {
   backendConnection,
   entryDeviceId,
@@ -601,7 +601,7 @@ interface ThemeMedia {
 // Keep every slice on the confirmed settings entry, even if the user
 // switches the workspace device while uploading. Never send a path or name.
 export function setEntryThemeMedia(
-  id: string, region: SkinRegion, file: File | null,
+  id: string, region: SkinMediaRegion, source: File | ThemeMedia | null,
   sameHost: () => boolean, progress?: (fraction: number) => void,
 ) {
   return withEntryConfig(async route => {
@@ -613,7 +613,10 @@ export function setEntryThemeMedia(
       return invokeCommand<T>("theme_media_transfer", request, route);
     };
     let media: ThemeMedia | undefined;
-    if (file) {
+    if (source && "src" in source) {
+      media = source;
+    } else if (source) {
+      const file = source;
       const { uploadId } = await transfer<{ uploadId: string }>({ action: "begin", totalBytes: file.size });
       try {
         let offset = 0;

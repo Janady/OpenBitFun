@@ -8,9 +8,10 @@ const src = "skin-video:" + "a".repeat(64);
 const surface = { mediaOpacity: 25, patternOpacity: 9, spacing: 32,
   pattern: "grid" as const, media: { kind: "video" as const, src } };
 
-function host() {
+function host(workspace = false) {
   const theme: CustomTheme = { id: "custom-local", palette: {}, isLight: false, label: "Video", skin: {
-    ...surface, navigation: { ...surface, palette: {}, isLight: false },
+    ...surface, workspaceMedia: workspace ? { kind: "video", src: "skin-video:" + "c".repeat(64) } : undefined,
+    navigation: { ...surface, palette: {}, isLight: false },
   } };
   const backend = createBackend({ configs: { appearance: { custom_themes: [theme] } } });
   const invoke = backend.handlers["openbitfun.invoke"];
@@ -85,4 +86,21 @@ test("a non-advancing video offset stops the transfer and leaves the skin in pla
   expect(app.shows("id:skin-video")).toBe(false);
   expect(app.shows("id:skin-decoration")).toBe(true);
   expect(reads.length).toBe(1);
+});
+
+test("a workspace video spans all visible columns and survives opening and closing a sidebar", async () => {
+  const { bridge, reads, pending } = host(true);
+  const app = await open(scene, { ...web, host: bridge });
+  await app.waitUntil(() => pending.length > 0);
+  pending[0](null);
+  await app.waitFor("id:skin-video-workspace");
+  expect(app.shows("id:skin-video")).toBe(false);
+  expect(app.shows("id:skin-video-navigation")).toBe(false);
+  expect(app.shows("id:skin-decoration-navigation")).toBe(true);
+  expect(app.viewStyle("id:skin-video-workspace")?.opacity).toBe(0.25);
+  await app.press("Toggle navigation");
+  await app.press("Toggle navigation");
+  await app.waitFor("id:skin-decoration-navigation");
+  expect(app.shows("id:skin-video-workspace")).toBe(true);
+  expect(reads).toEqual([{ action: "read", src: "skin-video:" + "c".repeat(64), offset: 0 }]);
 });

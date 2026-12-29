@@ -23,7 +23,7 @@ import {
   type AppearanceId,
   type CustomTheme,
   type Skin,
-  type SkinRegion,
+  type SkinMediaRegion,
 } from "./theme";
 
 /**
@@ -77,7 +77,7 @@ export async function waitForAppearanceWrite(): Promise<void> {
 // The host owns schema validation and the numeric ranges for all skin fields.
 function renderableSkin(skin: Skin | undefined): boolean {
   if (skin === undefined) return true;
-  return renderableSurface(skin) && [skin.navigation, skin.auxiliary].every(pane =>
+  return renderableSurface(skin) && renderableMedia(skin.workspaceMedia) && [skin.navigation, skin.auxiliary].every(pane =>
     pane === undefined || (renderableSurface(pane) && typeof pane.isLight === "boolean"
       && !!pane.palette && typeof pane.palette === "object" && !Array.isArray(pane.palette)));
 }
@@ -86,8 +86,13 @@ function renderableSurface(skin: Skin): boolean {
   if (!skin || !Number.isSafeInteger(skin.spacing) || skin.spacing <= 0 ||
       !Number.isFinite(skin.patternOpacity) || !Number.isFinite(skin.mediaOpacity)) return false;
   if (skin.gradient !== undefined && !/^#[\da-f]{6}$/i.test(skin.gradient)) return false;
-  if (skin.media === undefined) return true;
-  const { kind, src } = skin.media;
+  return renderableMedia(skin.media);
+}
+
+function renderableMedia(media: Skin["media"]): boolean {
+  if (media === undefined) return true;
+  if (!media) return false;
+  const { kind, src } = media;
   if (typeof src !== "string" || (kind !== "image" && kind !== "video")) return false;
   if (kind === "image" && /^skin-image:[\da-f]{64}$/.test(src)) return true;
   if (kind === "video" && /^skin-video:[\da-f]{64}$/.test(src)) return true;
@@ -203,16 +208,17 @@ export async function deleteCustomTheme(theme: CustomTheme): Promise<void> {
 }
 
 export async function setCustomThemeMedia(
-  theme: CustomTheme, region: SkinRegion, file: File | null, progress?: (fraction: number) => void,
+  theme: CustomTheme, region: SkinMediaRegion, source: File | NonNullable<Skin["media"]> | null, progress?: (fraction: number) => void,
 ): Promise<void> {
   const connection = backendConnection();
   const entry = entryDeviceId();
   const sameHost = () => connection === backendConnection() && entry === entryDeviceId();
   await waitForAppearanceWrite();
-  if (browserLocalAppearance() || !sameHost() || !theme.canSetMedia || !customThemes()?.includes(theme)) {
+  if (browserLocalAppearance() || !sameHost() || !theme.canSetMedia ||
+      (region === "workspace" && !theme.canSetWorkspaceMedia) || !customThemes()?.includes(theme)) {
     throw new Error("The saved theme changed before the media edit.");
   }
-  const result = await setEntryThemeMedia(theme.id, region, file, sameHost, progress);
+  const result = await setEntryThemeMedia(theme.id, region, source, sameHost, progress);
   const id = result?.effectiveValue?.themeId;
   if (!sameHost() || !result?.configured || !id) {
     throw new Error("The settings host did not confirm the media edit.");

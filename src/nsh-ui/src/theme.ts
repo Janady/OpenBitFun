@@ -886,11 +886,15 @@ export interface PaneSkin extends SkinSurface {
 }
 
 export interface Skin extends SkinSurface {
+  workspaceMedia?: SkinSurface["media"];
   navigation?: PaneSkin;
   auxiliary?: PaneSkin;
 }
 
 export type SkinRegion = "session" | "navigation" | "auxiliary";
+export type SkinMediaRegion = SkinRegion | "workspace";
+// NSH provides the value once. Pass an accessor so a live theme switch does not remount the workspace.
+export const WorkspaceMediaContext = context<() => boolean>(() => false);
 export const SkinRegionContext = context<SkinRegion>("session");
 export function skinRegion(): SkinRegion { return SkinRegionContext(); }
 
@@ -923,6 +927,7 @@ export interface CustomTheme {
   label: string;
   canDelete?: boolean;
   canSetMedia?: boolean;
+  canSetWorkspaceMedia?: boolean;
   isLight: boolean;
   palette: Partial<Palette>;
   skin?: Skin;

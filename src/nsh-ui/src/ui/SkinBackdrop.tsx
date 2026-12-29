@@ -97,10 +97,10 @@ function SkinMotion(props: { kind: NonNullable<Skin["motion"]>; ink: string; can
 
 /** A skin lives behind its scene. Gallery swatches use their own palette and
  * never fetch artwork, mount a player, or schedule animation. */
-export function SkinBackdrop(props: { skin: Skin; preview?: boolean; colors?: Palette; region?: SkinRegion }) {
+export function SkinBackdrop(props: { skin: Skin; preview?: boolean; colors?: Palette; region?: SkinRegion; workspace?: boolean; overlay?: boolean }) {
   const colors = () => props.colors ?? palette();
   const pane = () => !!props.region && props.region !== "session";
-  const suffix = () => pane() ? "-" + props.region : "";
+  const suffix = () => props.workspace ? "-workspace" : pane() ? "-" + props.region : "";
   const glass = () => pane() && props.skin.glass && !props.preview;
   const media = () => {
     const source = props.skin.media;
@@ -111,7 +111,7 @@ export function SkinBackdrop(props: { skin: Skin; preview?: boolean; colors?: Pa
     return !kind || props.preview || motionReduced() || lifecycle() !== "active" ? [] : [kind];
   };
   return <View testID={props.preview ? "skin-backdrop-preview" : "skin-backdrop" + suffix()} accessibilityElementsHidden
-    style={{ ...layer, overflow: "hidden", backgroundColor: glass() && !props.skin.media ? colors().glassSurface : colors().canvas }}>
+    style={{ ...layer, overflow: "hidden", backgroundColor: props.overlay ? "transparent" : glass() && !props.skin.media ? colors().glassSurface : colors().canvas }}>
     <If when={props.skin.gradient}>
       {color => <View testID={"skin-gradient" + suffix()} style={{ ...layer, opacity: 0.36,
         backgroundImage: `linear-gradient(130deg, ${color()}, ${colors().canvas} 86%)` }} />}

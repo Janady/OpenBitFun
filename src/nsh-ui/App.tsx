@@ -187,6 +187,7 @@ import {
   APPEARANCE_PRESETS,
   SurfaceContext,
   SkinRegionContext,
+  WorkspaceMediaContext,
   activePaneSkin,
   regionPalette,
   appearanceId,
@@ -221,7 +222,7 @@ import {
   uiFontScale,
   uiFontWeight,
 } from "./src/theme";
-import { SessionSkin, SkinMediaPrompt } from "./src/ui/SessionSkin";
+import { hasWorkspaceMedia, SessionSkin, SkinMediaPrompt, WorkspaceSkin } from "./src/ui/SessionSkin";
 import { navigationAppearance, paneSelectionText, skinSurfaceStyle, toolCanvas, toolRowStyle } from "./src/ui/skinStyle";
 import { applyAppearance, loadAppearance, syncAppearanceFromHost } from "./src/themeStore";
 import { loadFontPreference, loadLocalFontPreference } from "./src/fontPreferenceStore";
@@ -2429,7 +2430,7 @@ function AuxPaneContent(props: { captionInset?: () => number }) {
         flexDirection: "column",
         paddingBottom: compactShell() && keyboardFrame().height === 0 && (auxFillsScene() || !phoneTabScenes().includes(activeScene()))
           ? safeArea().bottom : 0,
-        backgroundColor: palette().canvas,
+        backgroundColor: WorkspaceMediaContext()() ? "transparent" : palette().canvas,
         ...skinSurfaceStyle("pane"),
       }}
     >
@@ -2879,6 +2880,12 @@ const sidebarPresentation = computed(() => {
 const overlayDrawerOpen = signal(false);
 const sidebarDocked = computed(() => sidebarPresentation() === "docked" && dockedSidebarOpen());
 const drawerOpen = computed(() => sidebarDocked() || overlayDrawerOpen());
+// The phone's list and conversation occupy the same workspace. Keep its
+// wallpaper mounted through navigation, panel moves and split resizes.
+const workspaceBackdrop = computed(() => {
+  const group = sceneGroupKey();
+  return (group === "sessions" || group === "all-sessions") && !compactChatOpen() && hasWorkspaceMedia();
+});
 
 function toggleDrawer(): void {
   switch (sidebarPresentation()) {
@@ -3550,7 +3557,7 @@ function DockedSidebarFrame(props: { handle: JSX.Element }) {
           maxWidth: layout.navMaxWidth - canvasTopInset(),
           minHeight: 0,
           flexDirection: "column",
-          backgroundColor: palette().chromeBg,
+          backgroundColor: WorkspaceMediaContext()() ? "transparent" : palette().chromeBg,
         }, skinSurfaceStyle("pane"), enter?.style]}
       >
         <SessionSkin region="navigation" />
@@ -4094,6 +4101,8 @@ function StudioApp() {
         backgroundColor: palette().chromeBg,
       }}
     >
+      <WorkspaceMediaContext.Provider value={workspaceBackdrop}>
+      <If when={workspaceBackdrop()}><WorkspaceSkin /></If>
       {/* Left Recessed Navigation Chrome */}
       <If when={sidebarDocked()}>
         <SkinRegionContext.Provider value="navigation">
@@ -4133,12 +4142,14 @@ function StudioApp() {
         insetTop={canvasTopInset()} insetOutside={canvasEdgeInset()} insetLeading={canvasLeftInset()}
         paddingLeft={compactShell() ? safeArea().left : 0} paddingRight={compactShell() ? safeArea().right : 0}
         paddingBottom={canvasBottomPadding()}
-        radius={layout.canvasRadius} fill={palette().canvas} border={palette().borderSubtle} shadow={palette().shadowSceneEdge}
+        radius={layout.canvasRadius} fill={workspaceBackdrop() ? "transparent" : palette().canvas}
+        border={palette().borderSubtle} shadow={workspaceBackdrop() ? undefined : palette().shadowSceneEdge}
       >
         <If
           when={!compactShell()}
           else={
-            <View style={{ flexShrink: 0, paddingTop: safeArea().top, backgroundColor: palette().canvas }}>
+            <View style={{ flexShrink: 0, paddingTop: safeArea().top,
+              backgroundColor: workspaceBackdrop() ? "transparent" : palette().canvas }}>
               <If when={activeScene() !== "sessions" && !(auxPaneOpen() && auxFillsScene())}>
                 <PhoneTopBar />
               </If>
@@ -4190,7 +4201,9 @@ function StudioApp() {
             </If>
 
             <If when={auxPaneOpen() && auxPaneSide() !== "bottom" && !auxFillsScene() && !auxAsSheet()}>
-              <SideAuxPane />
+              <WorkspaceMediaContext.Provider value={() => workspaceBackdrop() && !auxAsOverlay()}>
+                <SideAuxPane />
+              </WorkspaceMediaContext.Provider>
             </If>
 
             <If when={auxPaneOpen() && auxFillsScene()}>
@@ -4258,6 +4271,7 @@ function StudioApp() {
           <PhoneTabs />
         </If>
       </WorkbenchCanvas>
+      </WorkspaceMediaContext.Provider>
 
       <If when={auxAsSheet()}>
         <AuxPaneSheet />

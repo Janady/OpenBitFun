@@ -8,7 +8,7 @@ import { ControlBackground } from "../../../../design-system/packages/nsh-ui/src
 import { openGlobalSearchFromRef } from "../globalSearchStore";
 import { tr } from "../i18n";
 import { UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearance";
-import { componentAppearance, layout, palette, radii, SkinRegionContext, space, textStyle } from "../theme";
+import { componentAppearance, layout, palette, radii, SkinRegionContext, space, textStyle, WorkspaceMediaContext } from "../theme";
 import { SessionSkin, SkinMediaPrompt } from "../ui/SessionSkin";
 import { skinSurfaceStyle } from "../ui/skinStyle";
 import { DeviceSidebarTree } from "../ui/deviceSidebar";
@@ -53,7 +53,8 @@ export function SessionListScene(): JSX.Element {
   return (
     <SkinRegionContext.Provider value="navigation">
       <UiTheme.Provider value={componentAppearance("navigation")}>
-        <View style={{ flex: 1, minHeight: 0, backgroundColor: palette().canvas, ...skinSurfaceStyle("pane") }}>
+        <View style={{ flex: 1, minHeight: 0,
+          backgroundColor: WorkspaceMediaContext()() ? "transparent" : palette().canvas, ...skinSurfaceStyle("pane") }}>
           <SessionSkin region="navigation" />
           <SkinMediaPrompt region="navigation" />
           <Scroll

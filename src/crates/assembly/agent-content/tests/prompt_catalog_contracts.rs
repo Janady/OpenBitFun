@@ -465,6 +465,7 @@ fn claw_routes_theme_creation_and_selection_through_product_control() {
         "leave settings unchanged",
         "requested option is unavailable",
         "custom-theme.valueSchema.properties.skin",
+        "skin.workspaceMedia",
         "skin.navigation",
         "skin.auxiliary",
         "selectedShape",

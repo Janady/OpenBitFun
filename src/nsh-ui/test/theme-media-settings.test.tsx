@@ -1,7 +1,7 @@
 import { signal } from "nsh";
 import { expect, open, test } from "nsh/test";
 import { backendConnection, installBackendConnection } from "../src/bridge";
-import { customThemes, type CustomTheme, type Skin, type SkinRegion } from "../src/theme";
+import { customThemes, type CustomTheme, type Skin, type SkinMediaRegion } from "../src/theme";
 import { setCustomThemeMedia } from "../src/themeStore";
 import { createBackend, fleetDeviceRow, fleetObpHost } from "./support";
 
@@ -16,6 +16,7 @@ const edit = "id:appearance-media-" + theme.id;
 const pick = "id:appearance-media-pick";
 const save = "id:appearance-media-save";
 const clear = "id:appearance-media-clear";
+const workspace = "id:appearance-media-workspace";
 const storageKey = "openbitfun.nsh.appearance-id.v1";
 const chunk = 384 * 1024;
 
@@ -29,7 +30,7 @@ function themeHost(active = false) {
   backend.handlers["openbitfun.invoke"] = data => {
     const { action, request } = data as { action: string; request: {
       path?: string; action?: string; optionId?: string; offset: number; contentBase64: string;
-      value: { id: string; region: SkinRegion; media?: Skin["media"]; clear?: boolean };
+      value: { id: string; region: SkinMediaRegion; media?: Skin["media"]; clear?: boolean };
     } };
     if (action === "get_config" && request.path === "appearance.selection") return { ok: true, value: state.selection };
     if (action === "get_config" && request.path === "appearance.custom_themes") return { ok: true, value: [state.theme] };
@@ -51,9 +52,10 @@ function themeHost(active = false) {
     if (state.refuse) return { ok: false, error: "Theme is read-only" };
     const { id, region, media } = request.value;
     const existing = state.theme.skin!;
-    const skin: Skin = region === "session" ? { ...existing, media }
+    const skin: Skin = region === "workspace" ? { ...existing, workspaceMedia: media }
+      : region === "session" ? { ...existing, media }
       : { ...existing, [region]: { ...existing[region], media } };
-    state.theme = { ...state.theme, id: "custom-updated", skin };
+    state.theme = { ...state.theme, id: id === theme.id ? "custom-updated" : "custom-restored", skin };
     if (id === state.selection) state.selection = state.theme.id;
     return { ok: true, value: { configured: true, effectiveValue: { id: state.selection, themeId: state.theme.id } } };
   };
@@ -70,6 +72,8 @@ test("choosing and cancelling files stays local, then Save uploads only the sele
   expect(app.shows("id:appearance-delete-" + theme.id)).toBe(false);
   await app.press(edit);
   await app.waitFor("Background for “Dusk”");
+  expect(app.shows(workspace)).toBe(false);
+  expect(app.accessibility("id:appearance-media-session")?.selected).toBe(true);
   await app.waitFor("Choose a file and save to cache it on this device only. The file won’t sync to other devices.");
   expect(app.enabled(save)).toBe(false);
   expect(app.shows(clear)).toBe(false);
@@ -108,6 +112,68 @@ test("choosing and cancelling files stays local, then Save uploads only the sele
   expect(edits).toEqual([{ id: theme.id, region: "auxiliary", media: video }]);
   expect(app.shows("id:appearance-media-custom-updated")).toBe(true);
   expect(app.storage()[storageKey]).toBe("openbitfun-light");
+});
+
+test("global reuses the chat image in one click and removing it restores each area's original background", async () => {
+  const { backend, state, transfers, edits } = themeHost();
+  const image = { kind: "image" as const, src: "skin-image:" + "b".repeat(64) };
+  const skin = { ...theme.skin!, media: image, auxiliary: { ...pane, media: video } };
+  state.theme = { ...theme, skin, canSetWorkspaceMedia: true };
+  const app = await open("./fixtures/windowsCaptionApp.tsx", {
+    width: 1440, height: 900, platform: "windows", host: { handlers: backend.handlers },
+  });
+  await app.press("Settings");
+  await app.press("nav-settings-page-appearance");
+  await app.press(edit);
+  expect(app.accessibility(workspace)?.selected).toBe(true);
+  await app.waitFor("One image or video spans all three areas. It covers their backgrounds without deleting them.");
+  expect(app.shows("id:appearance-media-reuse-navigation")).toBe(true);
+  expect(app.shows("id:appearance-media-reuse-auxiliary")).toBe(true);
+  await app.press("id:appearance-media-reuse-session");
+  await app.waitFor("Updated the Global background for “Dusk”.");
+  expect(edits).toEqual([{ id: theme.id, region: "workspace", media: image }]);
+  expect(state.theme.skin).toEqual({ ...skin, workspaceMedia: image });
+  await app.press("id:appearance-media-custom-updated");
+  expect(app.shows("id:appearance-media-reuse-session")).toBe(false);
+  await app.press("id:appearance-media-auxiliary");
+  await app.waitFor("The global background covers this area. Remove it under Global to see this background.");
+  await app.waitFor("Video background");
+  await app.press(workspace);
+  await app.press(clear);
+  await app.waitFor("Save to remove the global background and restore each area’s own background.");
+  expect(edits).toHaveLength(1);
+  await app.press(save);
+  await app.waitFor("Removed the Global background from “Dusk”.");
+  expect(edits[1]).toEqual({ id: "custom-updated", region: "workspace", clear: true });
+  expect(state.theme.skin).toEqual({ ...skin, workspaceMedia: undefined });
+  expect(app.storage()[storageKey]).toBe("openbitfun-light");
+  expect(transfers).toEqual([]);
+  expect(app.picks()).toEqual([]);
+});
+
+test("the phone shows all four choices and saves a new global video as one upload", async () => {
+  const { backend, state, transfers, edits } = themeHost();
+  state.theme = { ...theme, canSetWorkspaceMedia: true };
+  const app = await open("../App.tsx", { width: 360, height: 800, platform: "ios", host: { handlers: backend.handlers } });
+  await app.press("phone-account");
+  await app.press("settings-compact-page-appearance");
+  await app.press(edit);
+  expect(app.accessibility(workspace)?.selected).toBe(true);
+  for (const key of ["workspace", "session", "navigation", "auxiliary"]) {
+    const frame = app.layout("id:appearance-media-" + key)!;
+    expect(frame.x).toBeGreaterThanOrEqual(0);
+    expect(frame.x + frame.width).toBeLessThanOrEqual(360);
+    expect(frame.width).toBeGreaterThanOrEqual(44);
+  }
+  app.onPick(() => [{ name: "wall.mp4", data: new TextEncoder().encode("clip") }]);
+  await app.press(pick);
+  expect(app.picks()[0]?.filters[0]?.name).toBe("Dusk · Global");
+  expect(transfers).toEqual([]);
+  await app.press(save);
+  await app.waitFor("Updated the Global background for “Dusk”.");
+  expect(edits).toEqual([{ id: theme.id, region: "workspace", media: video }]);
+  expect(transfers).toHaveLength(3);
+  expect(state.theme.skin?.navigation).toEqual(theme.skin?.navigation);
 });
 
 test("a wrong chunk acknowledgement cancels the upload without publishing a theme edit", async () => {
@@ -184,7 +250,7 @@ test("a phone names the receiving entry and can retry removing only the active n
   expect(app.storage()[storageKey]).toBe(theme.id);
   state.refuse = false;
   await app.press(save);
-  await app.waitFor("Removed the Navigation background from “Dusk”.");
+  await app.waitFor("Removed the Sidebar background from “Dusk”.");
   expect(app.storage()[storageKey]).toBe("custom-updated");
   expect(edits).toEqual([0, 1].map(() => ({ id: theme.id, region: "navigation", clear: true })));
   expect(transfers).toEqual([]);

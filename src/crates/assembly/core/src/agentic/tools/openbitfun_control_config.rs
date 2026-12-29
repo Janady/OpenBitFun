@@ -22,7 +22,8 @@ use crate::service::config::get_global_config_service;
 
 /// The only media slots exposed by the appearance configuration contract.
 /// Both attachment resolution and host availability checks use these slots.
-pub(crate) const SKIN_MEDIA_PATHS: [&str; 3] = [
+pub(crate) const SKIN_MEDIA_PATHS: [&str; 4] = [
+    "/skin/workspaceMedia",
     "/skin/media",
     "/skin/navigation/media",
     "/skin/auxiliary/media",

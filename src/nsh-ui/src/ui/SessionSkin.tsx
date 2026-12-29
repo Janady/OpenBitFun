@@ -1,13 +1,20 @@
 import { computed, Text, untracked, View } from "nsh";
 import { tr } from "../i18n";
-import { regionPalette, regionSkin, resolvedAppearanceId, space, textStyle, type Skin, type SkinRegion } from "../theme";
+import { WorkspaceMediaContext, regionPalette, regionSkin, resolvedAppearanceId, space, textStyle, type Skin, type SkinRegion } from "../theme";
 import { motionReduced } from "./motion";
 import { mediaScope, useWallpaper } from "./skinMedia";
 import { Button } from "./primitives";
 import { SkinBackdrop } from "./SkinBackdrop";
 
+export function hasWorkspaceMedia(): boolean {
+  const media = regionSkin("session")?.workspaceMedia;
+  return !!media && (media.kind !== "video" || !motionReduced());
+}
+
 function externalSource(region: SkinRegion): string {
-  const media = regionSkin(region)?.media;
+  const workspace = regionSkin("session")?.workspaceMedia;
+  // One consent prompt in the session controls the whole backdrop.
+  const media = workspace ? (region === "session" ? workspace : undefined) : regionSkin(region)?.media;
   if (!media?.src.startsWith("https://") || (media.kind === "video" && motionReduced())) return "";
   return media.src;
 }
@@ -53,7 +60,7 @@ export function SkinMediaPrompt(props: { region?: SkinRegion } = {}) {
   </If>;
 }
 
-function SelectedBackdrop(props: { skin: Skin; region: SkinRegion }) {
+function SelectedBackdrop(props: { skin: Skin; region: SkinRegion; workspace: boolean; overlay: boolean }) {
   const src = props.skin.media?.src;
   const image = src?.startsWith("skin-image:") ? useWallpaper(src) : undefined;
   const resolved = computed<Skin>(() => {
@@ -63,23 +70,45 @@ function SelectedBackdrop(props: { skin: Skin; region: SkinRegion }) {
     if (pixels) return { ...skin, media: { kind: "image", src: pixels } };
     return skinMediaAllowed(props.region) ? skin : { ...skin, media: undefined };
   });
-  return <SkinBackdrop region={props.region} skin={resolved()} colors={regionPalette(props.region)} />;
+  return <SkinBackdrop region={props.region} workspace={props.workspace} overlay={props.overlay}
+    skin={resolved()} colors={regionPalette(props.region)} />;
 }
 
-/** The session canvas is shared across split views. A pane owns only its own
- * backdrop, even when its controls inherit the session's shape and font. */
+/** A single surface owns crop, video playback and motion across docked panes. */
+export function WorkspaceSkin() {
+  return <BackdropLayer region="session" workspace />;
+}
+
 export function SessionSkin(props: { region?: SkinRegion } = {}) {
-  const region = () => props.region ?? "session";
+  return <BackdropLayer region={props.region ?? "session"} />;
+}
+
+function BackdropLayer(props: { region: SkinRegion; workspace?: boolean }) {
+  const overlay = () => !props.workspace && WorkspaceMediaContext()();
+  const paint = (): Skin | undefined => {
+    const session = regionSkin("session");
+    const skin = regionSkin(props.region);
+    if (props.workspace) {
+      if (!WorkspaceMediaContext()() || !session?.workspaceMedia) return;
+      const { workspaceMedia: media, mediaOpacity, spacing, patternOpacity } = session;
+      return { media, mediaOpacity, spacing, patternOpacity };
+    }
+    if (!session?.workspaceMedia || !skin) return skin;
+    // Keep the region's vector decorations. Outside a docked workspace
+    // a standalone session (for example on a phone) owns the shared image.
+    const media = !overlay() && props.region === "session" ? session.workspaceMedia : undefined;
+    return { ...skin, media };
+  };
   // A change of entry can precede the replacement of the theme catalog. Never
   // take the old theme's digest to the new entry while its settings load.
-  const selection = computed(() => ({ skin: regionSkin(region()), scope: untracked(mediaScope) }));
+  const selection = computed(() => ({ skin: paint(), scope: untracked(mediaScope) }));
   const source = computed(() => selection().skin?.media?.src);
-  const key = computed(() => ({ region: region(), source: source(), id: resolvedAppearanceId() }));
+  const key = computed(() => ({ region: props.region, source: source(), id: resolvedAppearanceId() }));
   const layers = () => {
     const { skin, scope } = selection();
     return skin && scope === mediaScope() ? [{ skin, key: key() }] : [];
   };
   return <Each of={layers()} key={item => item.key}>
-    {item => <SelectedBackdrop skin={item().skin} region={item().key.region} />}
+    {item => <SelectedBackdrop skin={item().skin} region={item().key.region} workspace={!!props.workspace} overlay={overlay()} />}
   </Each>;
 }

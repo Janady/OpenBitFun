@@ -1009,10 +1009,11 @@ impl AppearanceConfig {
         media: Option<serde_json::Value>,
     ) -> Result<String, String> {
         use crate::custom_theme::CustomTheme;
-        let path = match region {
-            "session" => "/skin",
-            "navigation" => "/skin/navigation",
-            "auxiliary" => "/skin/auxiliary",
+        let (path, field) = match region {
+            "workspace" => ("/skin", "workspaceMedia"),
+            "session" => ("/skin", "media"),
+            "navigation" => ("/skin/navigation", "media"),
+            "auxiliary" => ("/skin/auxiliary", "media"),
             _ => return Err("Unknown skin region".into()),
         };
         let saved = self
@@ -1025,19 +1026,19 @@ impl AppearanceConfig {
             if !media.is_object() {
                 return Err("Expected a media object".into());
             }
-            if region == "session" {
-                seed["skin"]["media"] = media;
+            if path == "/skin" {
+                seed["skin"][field] = media;
             } else {
-                seed["skin"][region]["media"] = media;
+                seed["skin"][region][field] = media;
             }
         } else if let Some(pane) = seed
             .pointer_mut(path)
             .and_then(serde_json::Value::as_object_mut)
         {
-            if pane.remove("media").is_none() {
+            if pane.remove(field).is_none() {
                 return Ok(id.to_string());
             }
-            if pane.is_empty() && region != "session" {
+            if pane.is_empty() && path != "/skin" {
                 seed["skin"].as_object_mut().unwrap().remove(region);
             }
             if seed["skin"].as_object().is_some_and(|skin| skin.is_empty()) {

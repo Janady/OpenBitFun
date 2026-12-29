@@ -146,3 +146,25 @@ test("selected panes share one image read, and a stale reply never restores pixe
   await app.waitUntil(() => !app.shows("id:skin-image-navigation"));
   expect(app.shows("id:skin-image-auxiliary")).toBe(false);
 });
+
+test("one approval covers the workspace layer without loading any of the three region sources", async () => {
+  const { backend, state } = host({ ...panels, workspaceMedia: video("shared.mp4") });
+  const app = await open(scene, { ...desktop, host: { handlers: backend.handlers } });
+  await app.waitFor("id:skin-allow-media");
+  expect(app.shows("id:skin-allow-media-navigation")).toBe(false);
+  expect(app.shows("id:skin-allow-media-auxiliary")).toBe(false);
+  expect(app.shows("id:skin-video-workspace")).toBe(false);
+  await app.press("id:skin-allow-media");
+  await app.waitFor("id:skin-video-workspace");
+  for (const suffix of ["", "-auxiliary", "-navigation"]) {
+    expect(app.shows("id:skin-video" + suffix)).toBe(false);
+    expect(app.shows("id:skin-decoration" + suffix)).toBe(true);
+  }
+  await app.press("Change entry");
+  await app.waitFor("id:skin-allow-media");
+  expect(app.shows("id:skin-video-workspace")).toBe(false);
+  state.selection = "openbitfun-dark";
+  await app.press("Reload");
+  await app.waitUntil(() => !app.shows("id:skin-backdrop-workspace"));
+  expect(app.shows("id:skin-allow-media")).toBe(false);
+});

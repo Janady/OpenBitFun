@@ -80,7 +80,7 @@ fn theme_media() -> ProductControlValueSchema {
     ProductControlValueSchema {
         properties: Some(json!({
             "id": {"type":"string", "description":"Exact ID from customThemes"},
-            "region": {"type":"string", "enum":["session","navigation","auxiliary"]},
+            "region": {"type":"string", "enum":["workspace","session","navigation","auxiliary"]},
             "media": skin_media(),
             "clear": {"type":"boolean", "description":"Use true instead of media to remove this background"},
         })),
@@ -119,6 +119,7 @@ fn custom_theme() -> ProductControlValueSchema {
         pane["properties"][key] = color.clone();
     }
     pane["properties"]["selectedShape"] = shape.clone();
+    skin["properties"]["workspaceMedia"] = skin_media();
     skin["properties"]["composerShape"] = shape.clone();
     skin["properties"]["bubbleShape"] = shape;
     skin["properties"]["navigation"] = pane.clone();
@@ -2557,6 +2558,8 @@ mod tests {
         assert!(option.validate_value(&edit).is_err());
         edit.as_object_mut().unwrap().remove("clear");
         option.validate_value(&edit).unwrap();
+        edit["region"] = json!("workspace");
+        option.validate_value(&edit).unwrap();
         edit["region"] = json!("all");
         assert!(option.validate_value(&edit).is_err());
         for edit in [
@@ -2584,6 +2587,8 @@ mod tests {
             "openbitfun://current-session/attachments/images/{}.png",
             "abcd".repeat(16)
         ));
+        value["skin"]["workspaceMedia"] = value["skin"]["media"].clone();
+        validate(&value).unwrap();
         value["skin"]["navigation"] = json!({
             "shape":"rounded", "selectedShape":"cut", "background":"#FEFEFE", "selection":"#111144"
         });
@@ -2592,6 +2597,8 @@ mod tests {
         });
         validate(&value).unwrap();
         for invalid in [
+            json!({"navigation":{"workspaceMedia":{"kind":"video","src":"https://example.com/loop.mp4"}}}),
+            json!({"workspaceMedia":{"src":"https://example.com/loop.mp4"}}),
             json!({"navigation":{"palette":{}}}),
             json!({"navigation":{"composerShape":"pill"}}),
             json!({"auxiliary":{"auxiliary":{}}}),

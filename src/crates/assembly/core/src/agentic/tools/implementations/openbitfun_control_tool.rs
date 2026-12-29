@@ -1609,7 +1609,7 @@ mod tests {
         let mut input = json!({
             "action":"configure","capability_id":"setting.application.appearance","option_id":"custom-theme",
             "value_object":{"name":"Loop","scheme":"dark","background":"#141415","accent":"#ffee23",
-                "skin":{"media":{"kind":"video","src":uri}}}
+                "skin":{"workspaceMedia":{"kind":"video","src":uri}}}
         });
         let mut peer = input.clone();
         peer["target"] = json!("peer-device");
@@ -1621,22 +1621,22 @@ mod tests {
             uri.replace("/attachments/", "/secrets/"),
             format!("skin-video:{}", "0".repeat(64)),
         ] {
-            input["value_object"]["skin"]["media"]["src"] = json!(invalid);
+            input["value_object"]["skin"]["workspaceMedia"]["src"] = json!(invalid);
             assert!(tool.call_impl(&input, &context).await.is_err());
         }
-        input["value_object"]["skin"]["media"]["src"] = json!(uri);
+        input["value_object"]["skin"]["workspaceMedia"]["src"] = json!(uri);
         let result = tool.call_impl(&input, &context).await.unwrap();
         let ToolResult::Result { data, .. } = &result[0] else {
             panic!("expected a theme")
         };
         let value = &data["effectiveValue"];
-        assert!(value["skin"]["media"]["src"]
+        assert!(value["skin"]["workspaceMedia"]["src"]
             .as_str()
             .unwrap()
             .starts_with("skin-video:"));
         assert!(!data.to_string().contains(uri));
         input["option_id"] = json!("theme-media");
-        input["value_object"] = json!({"id":value["id"],"region":"session","clear":true});
+        input["value_object"] = json!({"id":value["id"],"region":"workspace","clear":true});
         let cleared = tool.call_impl(&input, &context).await.unwrap();
         let ToolResult::Result { data, .. } = &cleared[0] else {
             panic!("expected an edit")
@@ -1644,7 +1644,7 @@ mod tests {
         let edited = &data["effectiveValue"]["themeId"];
         assert_ne!(edited, &value["id"]);
         input["value_object"] =
-            json!({"id":edited,"region":"session","media":{"kind":"video","src":uri}});
+            json!({"id":edited,"region":"workspace","media":{"kind":"video","src":uri}});
         let restored = tool.call_impl(&input, &context).await.unwrap();
         let ToolResult::Result { data, .. } = &restored[0] else {
             panic!("expected an edit")

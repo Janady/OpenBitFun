@@ -514,6 +514,7 @@ import {
 import { SessionSkin, SkinMediaPrompt } from "../ui/SessionSkin";
 import {
   activeSkin,
+  WorkspaceMediaContext,
   compactLayout,
   componentAppearance,
   controlHeight,
@@ -8929,7 +8930,8 @@ function SessionPaneShell(props: {
       style={{
         minHeight: 0,
         flexDirection: "column",
-        backgroundColor: activeSkin() ? props.hasHistory ? tintedInk(palette().canvas, 0.68) : "transparent" : palette().canvas,
+        backgroundColor: WorkspaceMediaContext()() ? "transparent"
+          : activeSkin() ? props.hasHistory ? tintedInk(palette().canvas, 0.68) : "transparent" : palette().canvas,
         transform: [{ translateX: props.travel.pane.offset }],
         ...props.style(),
       }}
@@ -16354,7 +16356,9 @@ function SessionPane(props: {
           />
         }
         banners={<>
-          <If when={props.isPrimarySlot && !compact && activeSkin()?.media}><SkinMediaPrompt /></If>
+          <If when={props.isPrimarySlot && !compact && (activeSkin()?.media || activeSkin()?.workspaceMedia)}>
+            <SkinMediaPrompt />
+          </If>
           {model.buildBanners(runtime, compact)}
         </>}
         transcript={
@@ -16576,7 +16580,7 @@ function SessionWorkspace(props: SessionsSceneProps) {
         minWidth: 0,
         minHeight: 0,
         flexDirection: showSplit() ? "row" : "column",
-        backgroundColor: palette().canvas,
+        backgroundColor: WorkspaceMediaContext()() ? "transparent" : palette().canvas,
         ...(reserveSpaceForPanes() ? overlayInset() : {}),
       }}
     >

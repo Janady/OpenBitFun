@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "digest": "fnv1a64:59ac74089969bb7e",
+  "digest": "fnv1a64:462a6ae3153f7fd7",
   "capabilities": {
     "ids": [
       "model_routing_v1",
@@ -14323,6 +14323,12 @@
     },
     {
       "id": "test_image_generation_service",
+      "route": {
+        "kind": "by_target"
+      }
+    },
+    {
+      "id": "theme_media_transfer",
       "route": {
         "kind": "by_target"
       }
