@@ -148,8 +148,8 @@ test("connected views load custom themes only from their fleet entry and refresh
   expect(backend.actions()).not.toContain("report_openbitfun_control_result");
   appearance["appearance.custom_themes"] = [{ ...theme, isLight: true, palette: {} }];
   await app.host.send("openbitfun.obpFrames", [JSON.stringify({ jsonrpc: "2.0", method: "event", params: {
-    seq: 2, origin: "dev-a", originInstance: "dev-a-1", event: "account://settings-applied",
-    payload: { keys: ["appearance.generated_themes"] },
+    seq: 2, origin: "dev-a", originInstance: "dev-a-1", event: "agentic://openbitfun-control-applied",
+    payload: { capabilityId: "setting.application.appearance", optionId: "custom-theme" },
   } })]);
   await app.waitFor("Showing the light scheme");
   await app.press("appearance-swatch-openbitfun-dark");
@@ -245,7 +245,7 @@ test("duplicate sync keeps live paint and draft identity but applies a changed s
   }
 });
 
-test("a synced skin draws immediately but asks before contacting an external media host", async () => {
+test("a saved skin draws immediately but asks before contacting an external media host", async () => {
   const { backend } = appearanceHost(industrial.id, [industrial]);
   const app = await open("./fixtures/windowsCaptionApp.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   await app.waitFor("id:skin-backdrop");

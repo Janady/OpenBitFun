@@ -245,7 +245,7 @@ struct Uploads {
 
 // A range or chunk read verifies the selection twice. Keep only the current
 // validated projection, keyed by both selection and the exact persisted seed.
-// Even a partial account sync can remove a seed before updating the selection.
+// A legacy partial sync may have removed a seed before updating the selection.
 struct SelectedSkin {
     id: String,
     index: usize,

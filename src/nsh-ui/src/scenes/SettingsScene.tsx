@@ -581,6 +581,7 @@ import {
   clearAccountSyncWriteError,
   loadAccountSync,
   setAccountSyncEnabled,
+  themesDeviceLocal,
 } from "../accountSyncStore";
 import { openAccountAuthModal } from "../ui/AccountAuthModal";
 import { Icon, type IconName } from "../ui/icons";
@@ -6654,7 +6655,10 @@ function CustomThemeList() {
       </>}>
       <If when={target()}>
         {theme => <View style={{ gap: space.sm }}>
-          <Text style={textStyle("body")}>{tr("settings.appearance.deleteHint", { name: theme().label })}</Text>
+          <Text style={textStyle("body")}>{tr(
+            themesDeviceLocal() ? "settings.appearance.deleteLocalHint" : "settings.appearance.deleteHint",
+            { name: theme().label, device: fleetDeviceById(entryDeviceId() ?? "")?.name || unnamedHostInline() },
+          )}</Text>
           <If when={active(theme())}>
             <Text style={textStyle("body")}>{tr("settings.appearance.deleteActive", {
               preset: tr(theme().isLight ? "settings.appearance.presetLight" : "settings.appearance.presetDark"),
@@ -7862,7 +7866,8 @@ function AccountSyncSection() {
           )}
         </If>
         <SettingsGroup id="account-sync" title={tr("settings.sync.title")} hideTitle={true}>
-          <SettingsRow label={tr("settings.sync.title")} description={tr("settings.sync.body")} first={true}>
+          <SettingsRow label={tr("settings.sync.title")}
+            description={tr(themesDeviceLocal() ? "settings.sync.bodyLocalThemes" : "settings.sync.body")} first={true}>
             <ToggleSwitch
               value={accountSync()?.enabled !== false}
               disabled={accountSyncBusy()}
@@ -9600,7 +9605,8 @@ function SettingsPageViewport(props: { pageId: SettingsPageId; deviceId: string;
   let lastRestoration = 0;
   const page = () => settingsPageEntry(pageId);
   const showBack = () => settingsCompact() && !props.shellBackButton;
-  const showSync = () => settingsScopeOf(pageId) === "preferences" && accountSyncCaptionShown();
+  const showSync = () => settingsScopeOf(pageId) === "preferences" && accountSyncCaptionShown()
+    && (pageId !== "appearance" || themesDeviceLocal());
   const showTarget = () => pageId === "desktop-control" && Boolean(scopeDeviceName() || computerUseStatus()?.platform);
   const stopRestoring = () => { restoring = false; };
   const restore = () => {
@@ -9650,7 +9656,7 @@ function SettingsPageViewport(props: { pageId: SettingsPageId; deviceId: string;
                 </If>
                 <If when={showSync()}>
                   <Text accessibilityLabel="settings-synced" style={textStyle("caption", { color: palette().textMuted })}>
-                    {tr("settings.synced")}
+                    {tr(pageId === "appearance" ? "settings.appearance.syncScope" : "settings.synced")}
                   </Text>
                 </If>
               </View>

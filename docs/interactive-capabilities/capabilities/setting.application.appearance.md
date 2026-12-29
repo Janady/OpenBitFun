@@ -118,8 +118,8 @@ Ask Claw to create a skin with custom colors and shapes for menus, pickers and t
   - Looking for the UI Language dropdown? It lives at the top of Preferences → General, or you can ask the Agent to switch it directly.
 - 调整这里的「界面字号」不会改变代码编辑区字体大小；想单独放大代码字号请前往「设置 → 设备 → 编辑器」。
   - UI Font Size scales menus and chat without altering code buffers—tune code font size independently under Settings → Device → Editor.
-- 可先让 Claw 只给设计方案。同名更新会替换原主题。上传的图片或视频壁纸保存在执行设备。外部媒体地址会随设置同步，每个客户端允许后才加载。系统开启减弱动效时暂停动态背景。
-  - Ask Claw for a design first if you want to review it. Reusing a name updates that theme. Uploaded images and videos stay on the executing device. External media URLs can sync with settings and load only after you allow them on each client. Reduced motion pauses animated backgrounds.
+- 可先让 Claw 只给设计方案。同名更新会替换原主题。主题选择、自定义主题、背景和图标由各设备单独保存，不随账号同步。外部媒体需经各客户端允许后才加载。系统开启减弱动效时暂停动态背景。
+  - Ask Claw for a design first if you want to review it. Reusing a name updates that theme. Each device keeps its own theme selection, custom themes, backgrounds and icons. External media loads only after you allow it on each client. Reduced motion pauses animated backgrounds.
 
 关联条目 / Related: `setting.application.general`, `setting.application.development`, `feature.ai-assistant`
 

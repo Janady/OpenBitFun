@@ -1251,7 +1251,8 @@ const SETTINGS_DESCRIPTOR: Record<string, Record<string, unknown>> = {
 export function createBackend(options: BackendOptions = {}): Backend {
   let accountSyncStatus: Record<string, unknown> | null =
     options.accountSync === undefined
-      ? { enabled: true, phase: "synced", pending: 0, peers: 1, peersOnline: 1, active: true, groups: ["preferences", "permissions"] }
+      ? { enabled: true, phase: "synced", pending: 0, peers: 1, peersOnline: 1, active: true,
+        themesDeviceLocal: true, groups: ["preferences", "permissions"] }
       : options.accountSync;
   const calls: BackendCall[] = [];
   // features (wave 5): what the presentation surface reported back.
