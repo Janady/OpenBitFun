@@ -1,6 +1,6 @@
 import { Text, View, type JSX, type StyleProp, type TextStyle, type ViewRef, type ViewStyle } from "nsh";
 import { Button as NativeButton, Collapsible, Radio, RadioGroup } from "nsh/base";
-import { focusPaint, Glyph, sizeToken, space, surfacePaint, TextLabel, textRecipe, token, useAppearance, type GlyphArtwork } from "./appearance";
+import { focusPaint, Glyph, shapeStyle, sizeToken, space, surfacePaint, TextLabel, textRecipe, token, useAppearance, type GlyphArtwork } from "./appearance";
 import { MOTION_SPRING, pressTransition } from "./motion";
 
 export interface RadioOption<T extends string> {
@@ -28,7 +28,7 @@ export function RadioOptions<T extends string>(props: {
             accessibilityLabel={item().label} onChange={() => props.onChange(item().value)}
             focusVisibleStyle={{ outlineWidth: 2, outlineColor: token("color.focus.ring"), outlineOffset: 2 }}
             checkedStyle={props.selectedStyle ?? { backgroundColor: token("color.selection.surface") }}
-            style={[{ borderRadius: 8, cursor: "pointer" }, props.itemStyle]}>
+            style={[{ borderRadius: sizeToken("radius.md"), cursor: "pointer", ...shapeStyle("control", props.itemStyle) }, props.itemStyle]}>
             {props.children(item)}
           </Radio>
         )}

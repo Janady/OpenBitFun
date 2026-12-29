@@ -188,7 +188,6 @@ import {
   SurfaceContext,
   SkinRegionContext,
   WorkspaceMediaContext,
-  activePaneSkin,
   regionPalette,
   regionSkin,
   appearanceId,
@@ -1084,7 +1083,7 @@ function AccountRow() {
     >
       <UiTheme.Provider value={componentChromeAppearance()}>
         <NavigationItem label="account-row" expanded={accountMenuOpen()}
-          style={{ flex: 1, ...skinSurfaceStyle("navigation", { skin: activePaneSkin() }) }}
+          style={{ flex: 1, ...skinSurfaceStyle("navigation") }}
           onPress={() => accountMenuOpen.update(open => !open)}
           leading={<AccountAvatar size={space.xl} testID="sidebar-account-avatar" />}
           actions={<>

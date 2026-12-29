@@ -87,6 +87,48 @@ test("control corners follow size and preserve split seams, explicit pills and c
   expect(app.layout("Small")!.height).toBeGreaterThanOrEqual(44);
 });
 
+test("angular geometry reaches inset faces, split seams and dialogs without reshaping avatars or dots", async () => {
+  const app = await open("ControlShapes.fixture.tsx", { width: 390, height: 940, platform: "ios", reducedMotion: true });
+  const corners = (selector: string) => {
+    const style = app.viewStyle(selector);
+    expect(!!style).toBe(true);
+    return style!.cornerRadii ?? [0, 0, 0, 0];
+  };
+  const before = app.layout("id:small");
+  const pressCorner = (target: string) => app.press(target, { position: { x: app.layout(target)!.width - 2, y: 2 } });
+  for (const mode of ["square", "cut"]) {
+    await app.press(mode);
+    for (const target of ["Explicit", "Split", "Action", "Legacy", "role:radio[Narrow]", "id:card",
+      "id:small", "id:small-surface", "id:icon", "id:icon-surface", "id:inset", "id:inset-surface"]) {
+      expect(corners(target)).toEqual([0, 0, 0, 0]);
+    }
+    for (const target of ["id:local", "id:local-surface"]) expect(corners(target)).toEqual([4, 4, 4, 4]);
+    // Only a cut mask excludes this point. The explicit local radius must replace it.
+    if (mode === "cut") await expect(pressCorner("id:small")).rejects.toMatchObject({ code: "ERR_NSH_TEST_COVERED" });
+    else await pressCorner("id:small");
+    await pressCorner("id:local");
+    for (const target of ["Online", "Profile"]) {
+      expect(corners(target).every(radius => radius >= app.layout(target)!.height / 2)).toBe(true);
+    }
+    await app.press("Dialog");
+    await app.waitFor("role:dialog[Corners]");
+    expect(corners("role:dialog[Corners] >> nth=1")).toEqual([0, 0, 0, 0]);
+    await app.press("modal-close");
+  }
+  await app.press("rounded");
+  for (const target of ["id:small", "id:small-surface", "id:icon", "id:icon-surface"]) {
+    expect(corners(target)).toEqual([7, 7, 7, 7]);
+  }
+  expect(corners("Split")).toEqual([7, 0, 0, 7]);
+  expect(corners("Action")).toEqual([0, 7, 7, 0]);
+  expect(corners("id:inset")).toEqual([5, 5, 5, 5]);
+  expect(corners("id:inset-surface")).toEqual([5, 5, 5, 5]);
+  expect(corners("id:card")).toEqual([12, 12, 12, 12]);
+  await app.press("default");
+  expect(corners("id:small-surface")).toEqual([6, 6, 6, 6]);
+  expect(app.layout("id:small")).toEqual(before);
+});
+
 test("inline delete confirm keeps the delete button style and geometry", async () => {
   const app = await openSpecimen("InlineDeleteConfirm");
   const idleButton = "role:button[Remove workspace]";

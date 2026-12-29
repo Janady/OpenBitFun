@@ -56,7 +56,7 @@ export function Card(props: { appearance?: "raised" | "subtle" | "plain"; paddin
   return <View testID={props.testID} accessibilityLabel={props.label} style={[{ minWidth: 0, padding: props.padding ?? sizeToken("layout.card.paddingMd"),
     gap: props.gap ?? sizeToken("layout.card.gapMd"),
     ...cardFrameStyle({ radius: props.radius, surface: props.appearance === "plain" ? "transparent" : props.appearance,
-      border: props.border ?? (props.appearance === "plain" ? "none" : "subtle") }),
+      border: props.border ?? (props.appearance === "plain" ? "none" : "subtle"), style: props.style }),
     overflow: props.clip ? "hidden" : undefined,
   }, props.style]}>{props.children}</View>;
 }

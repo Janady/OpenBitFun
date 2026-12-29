@@ -47,6 +47,7 @@ import {
   layout,
   palette,
   radii,
+  skinRadius,
   space,
   textStyle,
   touchSlop,
@@ -1038,7 +1039,7 @@ function TransferDialog(): JSX.Element {
               <View
                 style={{
                   height: 4,
-                  borderRadius: radii.pill,
+                  borderRadius: skinRadius(radii.pill),
                   backgroundColor: palette().surfaceTertiary,
                   overflow: "hidden",
                 }}
@@ -1047,7 +1048,7 @@ function TransferDialog(): JSX.Element {
                   style={{
                     width: `${progressPercent()}%`,
                     height: "100%",
-                    borderRadius: radii.pill,
+                    borderRadius: skinRadius(radii.pill),
                     backgroundColor: palette().accent,
                   }}
                 />

@@ -45,7 +45,7 @@ export function UnderlineTabs<T extends string>(props: UnderlineTabsProps<T>) {
   const mutedColor = () => props.colors?.textMuted ?? token("color.content.muted");
   const underline = (): ViewStyle => ({
     zIndex: 1,
-    borderRadius: sizeToken("radius.pill"),
+    borderRadius: selectedPaint().style?.borderRadius ?? sizeToken("radius.pill"),
     backgroundColor: selectedColor(),
   });
   return (

@@ -528,6 +528,7 @@ import {
   radii,
   resolvedAppearanceId,
   resolvedScheme,
+  skinRadius,
   space,
   lineBoxHeight,
   textLineHeight,
@@ -2569,6 +2570,7 @@ function FieldSection(props: {
             borderRadius: radii.md,
             borderCurve: "continuous",
             cursor: "pointer",
+            ...skinSurfaceStyle("icon", { quiet: true }),
           }}
           hoverStyle={{ backgroundColor: palette().surfaceSubtle }}
           activeStyle={tactileActiveStyle(0.99)}
@@ -2691,6 +2693,7 @@ function SelectableChip(props: {
         backgroundColor: activeBg(),
         cursor: "pointer",
         userSelect: "none",
+        ...skinSurfaceStyle("button", { quiet: true }),
         ...pressTransition(MOTION_DURATION.fast),
       }}
       hoverStyle={{ backgroundColor: props.active ? activeBg() : palette().surfaceSubtle }}
@@ -4672,7 +4675,7 @@ function UsageSection() {
                     <View
                       style={{
                         height: 3,
-                        borderRadius: radii.pill,
+                        borderRadius: skinRadius(radii.pill),
                         backgroundColor: palette().segmentedTrackBg,
                         overflow: "hidden",
                       }}
@@ -4681,7 +4684,7 @@ function UsageSection() {
                         style={{
                           height: "100%",
                           width: `${distributionPeak() > 0 ? Math.max(2, Math.round((entry().tokens / distributionPeak()) * 100)) : 0}%`,
-                          borderRadius: radii.pill,
+                          borderRadius: skinRadius(radii.pill),
                           backgroundColor: palette().accent,
                           opacity: 0.82,
                         }}
@@ -6336,10 +6339,8 @@ function PanePreview(props: { region: "navigation" | "auxiliary"; skin: PaneSkin
 }
 
 function AppearanceSwatchGallery() {
-  const outerR = radii.md;
   const pad = space.sm;
-  const previewR = concentricRadius(outerR, pad);
-  const canvasR = concentricRadius(previewR, space.hair);
+  const previewR = () => concentricRadius(radii.md, pad);
   return (
     <View
       style={{
@@ -6366,7 +6367,7 @@ function AppearanceSwatchGallery() {
                 style={{
                   gap: space.sm,
                   padding: pad,
-                  borderRadius: outerR,
+                  borderRadius: radii.md,
                   borderCurve: "continuous",
                   borderWidth: 2,
                   borderColor: active() ? palette().accent : palette().borderSubtle,
@@ -6387,7 +6388,7 @@ function AppearanceSwatchGallery() {
                   style={{
                     position: "relative",
                     height: 54,
-                    borderRadius: previewR,
+                    borderRadius: previewR(),
                     borderCurve: "continuous",
                     borderWidth: 1,
                     borderColor: sw().borderStrong,
@@ -6454,7 +6455,7 @@ function AppearanceSwatchGallery() {
                   <View
                     style={{
                       flex: 1,
-                      borderRadius: canvasR,
+                      borderRadius: concentricRadius(previewR(), space.hair),
                       borderCurve: "continuous",
                       backgroundColor: sw().canvas,
                       overflow: "hidden",
@@ -6703,7 +6704,7 @@ function AppearanceSection() {
                 <View style={{ width: "54%", maxWidth: 320, padding: space.sm, flexDirection: "row",
                   alignItems: "center", justifyContent: "space-between", borderRadius: radii.md,
                   backgroundColor: palette().panelRaised, ...skinSurfaceStyle("composer") }}>
-                  <View style={{ width: "44%", height: space.xs, marginLeft: space.sm, borderRadius: radii.pill,
+                  <View style={{ width: "44%", height: space.xs, marginLeft: space.sm, borderRadius: skinRadius(radii.pill),
                     backgroundColor: palette().textMuted, opacity: 0.45 }} />
                   <View style={{ width: space.xl, height: space.xl, alignItems: "center", justifyContent: "center",
                     borderRadius: radii.md, backgroundColor: palette().actionPrimaryBg,
@@ -9771,6 +9772,7 @@ export function SettingsScene(props: { dockedNavigation?: boolean; shellBackButt
               <NavigationItem
                 label={tr("common.back")}
                 testID="settings-exit-back"
+                style={skinSurfaceStyle("navigation")}
                 height={settingsNavigationMetrics.itemHeight}
                 onPress={() => {
                   if (canGoBack()) goBackScene();
@@ -9814,6 +9816,7 @@ export function SettingsDockedNavigation() {
         <NavigationItem
           label={tr("common.back")}
           testID="settings-exit-back"
+          style={skinSurfaceStyle("navigation")}
           height={settingsNavigationMetrics.itemHeight}
           onPress={exitSettings}
           leading={<Icon name="arrow-left" size={14} color={palette().chromeTextMuted} />}
@@ -9870,11 +9873,11 @@ function SettingsNavRow(props: {
   const colors = designControlColors;
   const metrics = settingsNavigationMetrics;
   const hasDescription = () => Boolean(props.secondary);
-  const iconColor = () => props.docked
+  const iconColor = () => paneSelectionText(props.active) ?? (props.docked
     ? (props.active ? palette().chromeText : palette().chromeTextMuted)
-    : (props.active ? palette().text : palette().textSecondary);
+    : (props.active ? palette().text : palette().textSecondary));
   return (
-    <UiTheme.Provider value={props.docked ? componentChromeAppearance() : componentAppearance()}>
+    <UiTheme.Provider value={navigationAppearance(props.active, props.docked ? componentChromeAppearance() : componentAppearance())}>
       <View style={{ position: "relative" }}>
         <If when={props.compact && !props.first}><RowSeparator edge="top" /></If>
         <NavigationItem label={props.accessibilityLabel} selected={props.active} pressRef={props.rowRef}
@@ -9884,6 +9887,7 @@ function SettingsNavRow(props: {
           style={{
             paddingHorizontal: props.compact ? SETTINGS_ROW_INSET : metrics.itemPadding,
             ...(props.compact ? { borderRadius: 0 } : {}),
+            ...skinSurfaceStyle("navigation", { selected: props.active }),
             ...(props.highlighted && !props.active
               ? { backgroundColor: props.docked ? palette().chromeHover : (colors()?.navigationHover ?? palette().surfaceSubtle) } : {}),
           }}

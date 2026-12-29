@@ -528,6 +528,7 @@ import {
   layout,
   palette,
   radii,
+  skinRadius,
   space,
   lineBoxHeight,
   textLineHeight,
@@ -1295,7 +1296,7 @@ function overlayPopoverStyle(maxWidth: number): ViewStyle {
 /** Shared geometry for all anchored composer popovers, concentric with `menuSurfaceStyle()` (`16 - 8 = 8`). */
 const POPOVER_MENU = designTokens.metrics.menu;
 const POPOVER_PADDING = POPOVER_MENU.padding;
-const POPOVER_ROW_RADIUS = POPOVER_MENU.itemRadius;
+const popoverRowRadius = () => skinRadius(POPOVER_MENU.itemRadius);
 const POPOVER_ROW_GAP = POPOVER_MENU.rowGap;
 const POPOVER_ROW_PADDING_X = POPOVER_MENU.itemPadding;
 const POPOVER_ICON_SIZE = POPOVER_MENU.itemIconSize;
@@ -1310,7 +1311,7 @@ function popoverRowStyle(highlighted = false, disabled = false): ViewStyle {
     minHeight: compactLayout() || sessionsCompact() ? layout.touchTarget : 34,
     paddingHorizontal: POPOVER_ROW_PADDING_X,
     paddingVertical: space.chip,
-    borderRadius: POPOVER_ROW_RADIUS,
+    borderRadius: popoverRowRadius(),
     borderCurve: "continuous",
     backgroundColor: highlighted ? listRowHoverBg() : "transparent",
     opacity: disabled ? 0.45 : 1,
@@ -2647,6 +2648,7 @@ function UserBubble(props: {
                   cursor: "pointer",
                   userSelect: "none",
                   ...pressTransition(MOTION_DURATION.fast),
+                  ...skinSurfaceStyle("button", { quiet: true }),
                 }}
                 hoverStyle={{ backgroundColor: palette().panelHover, borderColor: palette().border }}
                 activeStyle={tactileActiveStyle(0.97)}
@@ -2729,6 +2731,7 @@ function UserBubble(props: {
               cursor: "pointer",
               userSelect: "none",
               ...pressTransition(MOTION_DURATION.fast),
+              ...skinSurfaceStyle("button", { quiet: true }),
             }}
             hoverStyle={{ backgroundColor: palette().panelHover }}
             activeStyle={tactileActiveStyle(0.98)}
@@ -4002,6 +4005,7 @@ function WhiteboardTurnReview(props: { turnId: () => string; sessionKey: () => s
         flexDirection: "row", flexWrap: "wrap", alignItems: "center", maxWidth: "100%",
         padding: space.hair, borderRadius: radii.md, borderCurve: "continuous",
         borderWidth: 1, borderColor: palette().borderSubtle, backgroundColor: palette().panelRaised,
+        ...skinSurfaceStyle("card", { quiet: true }),
       }}>
         <Button size="sm" variant="ghost" leadingIcon="eye" label={tr("common.preview")}
           accessibilityLabel={tr("board.preview")} tooltip={tr("board.preview")}
@@ -4554,6 +4558,7 @@ function LatestButton(props: { visible: () => boolean; onPress: () => void; acce
           cursor: "pointer",
           userSelect: "none",
           ...pressTransition(MOTION_DURATION.fast),
+          ...skinSurfaceStyle("icon", { quiet: true }),
         }}
         hoverStyle={{ backgroundColor: palette().panelHover }}
         activeStyle={tactileActiveStyle(0.95)}
@@ -6271,7 +6276,7 @@ function SlashCommandRow(props: {
         gap: space.sm + 2,
         height: compactLayout() ? layout.touchTarget : 36,
         paddingHorizontal: space.md,
-        borderRadius: POPOVER_ROW_RADIUS,
+        borderRadius: popoverRowRadius(),
         borderCurve: "continuous",
         backgroundColor: props.selected() ? listRowHoverBg() : "transparent",
         cursor: "pointer",
@@ -6734,7 +6739,7 @@ function PermissionModeSurface(props: { placement: Placement; align: "start" | "
         <SlidingRowHighlight
           activeRect={() => rowRects.rect(hoveredKey())}
           backgroundColor={listRowHoverBg}
-          radius={POPOVER_ROW_RADIUS}
+          radius={popoverRowRadius()}
         />
         <Each of={PERMISSION_MODE_ROWS} key={row => String(row.mode)}>
           {row => {
@@ -7013,6 +7018,7 @@ function ContextUsageRing(props: {
                 cursor: "pointer",
                 userSelect: "none",
                 ...pressTransition(MOTION_DURATION.fast),
+                ...skinSurfaceStyle("icon", { quiet: true }),
               }}
               hoverStyle={props.embedded ? undefined : { backgroundColor: palette().surfaceSubtle }}
               activeStyle={tactileActiveStyle(0.95)}
@@ -7276,7 +7282,7 @@ function ContextUsageSurface(props: { usage: NonNullable<ReturnType<typeof popov
           style={{
             height: 6,
             width: "100%",
-            borderRadius: radii.pill,
+            borderRadius: skinRadius(radii.pill),
             backgroundColor: palette().surfaceTertiary,
             overflow: "hidden",
             flexDirection: "row",
@@ -7289,7 +7295,7 @@ function ContextUsageSurface(props: { usage: NonNullable<ReturnType<typeof popov
                 style={{
                   height: "100%",
                   width: `${Math.max(2, Math.round((ratio() ?? 0) * 100))}%`,
-                  borderRadius: radii.pill,
+                  borderRadius: skinRadius(radii.pill),
                   backgroundColor: fillColor(),
                 }}
               />
@@ -7300,7 +7306,7 @@ function ContextUsageSurface(props: { usage: NonNullable<ReturnType<typeof popov
               style={{
                 height: "100%",
                 width: `${segmentMeter().filledPct}%`,
-                borderRadius: radii.pill,
+                borderRadius: skinRadius(radii.pill),
                 overflow: "hidden",
                 flexDirection: "row",
                 gap: 1,
@@ -9695,7 +9701,7 @@ function MentionHitRow(props: {
         flexDirection: "row",
         alignItems: "center",
         gap: space.hair,
-        borderRadius: POPOVER_ROW_RADIUS,
+        borderRadius: popoverRowRadius(),
         borderCurve: "continuous",
         backgroundColor: props.selected() ? listRowHoverBg() : "transparent",
         ...paintTransition(MOTION_DURATION.fast),
@@ -10653,7 +10659,7 @@ function AgentSubmenuContent(props: {
             <SlidingRowHighlight
               activeRect={() => props.locked() ? null : rowRects.rect(hoveredKey())}
               backgroundColor={listRowHoverBg}
-              radius={POPOVER_ROW_RADIUS}
+              radius={popoverRowRadius()}
             />
             <Each of={choices()} key={choice => choice.id}>
               {choice => (
@@ -11029,7 +11035,7 @@ function AgentPickerSurface(props: { placement: Placement }) {
                     return rowRects.rect(key);
                   }}
                   backgroundColor={listRowHoverBg}
-                  radius={POPOVER_ROW_RADIUS}
+                  radius={popoverRowRadius()}
                 />
                 <If when={hasProfiles()}>
                   <Each of={profiles()} key={choice => choice.id}>
@@ -12395,7 +12401,7 @@ function ModelPickerRow(props: {
         gap: space.hair,
         paddingHorizontal: MODEL_PICKER_ROW_PAD_X,
         paddingVertical: compactLayout() ? 10 : space.sm,
-        borderRadius: POPOVER_ROW_RADIUS,
+        borderRadius: popoverRowRadius(),
         borderCurve: "continuous",
         backgroundColor: props.highlighted || inspected()
           ? listRowHoverBg()
@@ -13114,7 +13120,7 @@ async function sendSessionPermission(prompt: FleetPrompt, answer: PromptAnswer):
 
 /**
  * The session's blocked prompts, above the composer: one `PromptAttention`
- * per request in a radius-12 hairline box (spec §3 AttentionItem, composer
+ * per request in a bordered card (spec §3 AttentionItem, composer
  * placement). The reason field and "Allow all" stay for this session's own
  * requests.
  */
@@ -13405,6 +13411,7 @@ function SessionQueuedPanel(props: { model: SessionPaneModel; runtime: SessionPa
                     paddingHorizontal: space.sm,
                     paddingVertical: space.xs,
                     borderRadius: radii.sm,
+                    ...skinSurfaceStyle("button", { quiet: true }),
                     borderCurve: "continuous",
                     cursor: "pointer",
                     userSelect: "none",
@@ -13429,7 +13436,7 @@ function SessionQueuedPanel(props: { model: SessionPaneModel; runtime: SessionPa
             }
             open={!runtime.queueCollapsed()}
             onOpenChange={open => runtime.queueCollapsed.set(!open)}
-            style={enter?.style}
+            style={[skinSurfaceStyle("card", { quiet: true }), enter?.style]}
           >
             <Scroll wheelLineHeight={desktopWheelLineHeight()} smoothWheel style={{ maxHeight: 168, minHeight: 0 }} scrollbar={true}>
               <View style={{ gap: space.hair }}>
@@ -13498,12 +13505,13 @@ function SessionQueuedPanel(props: { model: SessionPaneModel; runtime: SessionPa
                               paddingVertical: 2,
                               borderRadius: radii.sm,
                               backgroundColor: palette().surfaceSubtle,
+                              ...skinPaint("badge").style,
                             }}
                           >
-                            <Icon name="image" size={11} color={palette().textMuted} />
+                            <Icon name="image" size={11} color={skinPaint("badge").ink ?? palette().textMuted} />
                             <Text
                               style={{
-                                color: palette().textMuted,
+                                color: skinPaint("badge").ink ?? palette().textMuted,
                                 fontSize: textSize(11),
                                 lineHeight: textLineHeight(11, 1.2),
                                 fontVariant: ["tabular-nums"],
@@ -16281,6 +16289,7 @@ function SessionPaneComposer(props: {
                         borderRadius: radii.sm,
                         borderCurve: "continuous",
                         backgroundColor: palette().surfaceTertiary,
+                        ...skinSurfaceStyle("button", { quiet: true }),
                         cursor: "pointer",
                       }}
                     >
@@ -16303,10 +16312,11 @@ function SessionPaneComposer(props: {
                       borderRadius: radii.sm,
                       borderCurve: "continuous",
                       backgroundColor: palette().surfaceTertiary,
+                      ...skinPaint("badge").style,
                     }}
                   >
-                    <Icon name="layout-grid" size={12} color={palette().accent} />
-                    <Text style={textStyle("caption", { color: palette().text })}>
+                    <Icon name="layout-grid" size={12} color={skinPaint("badge").ink ?? palette().accent} />
+                    <Text style={textStyle("caption", { color: skinPaint("badge").ink ?? palette().text })}>
                       {tr("spaces.chat.linked", { name: claim().title || claim().appName })}
                     </Text>
                     <IconButton

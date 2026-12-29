@@ -80,6 +80,7 @@ import {
   paintTransition,
   desktopWheelLineHeight,
 } from "./motion";
+import { skinSurfaceStyle } from "./skinStyle";
 import { copyTextToClipboard } from "./overlays";
 import { Button, IconButton, focusRingStyle } from "./primitives";
 import { SmallCopyButton, SubagentSteps, persistedToolState } from "./toolCards";
@@ -428,6 +429,7 @@ function SubagentCardItem(props: {
     cursor: interactive() ? "pointer" : "default",
     userSelect: "none",
     ...paintTransition(MOTION_DURATION.fast),
+    ...skinSurfaceStyle("card", { quiet: true }),
   });
 
   const statusTextStyle = () => ({
@@ -708,6 +710,7 @@ function SubagentDetailDrawer(props: {
           padding: space.md,
           gap: space.sm,
         },
+        skinSurfaceStyle("card", { quiet: true }),
         enter?.style,
       ]}
     >
@@ -806,6 +809,7 @@ function SubagentDetailDrawer(props: {
               borderWidth: 1,
               borderColor: props.model().state === "failed" ? stateBorderColor("failed") : palette().borderSubtle,
               backgroundColor: palette().panelRaised,
+              ...skinSurfaceStyle("card", { quiet: true }),
               paddingHorizontal: space.md,
               paddingVertical: space.sm,
             }}

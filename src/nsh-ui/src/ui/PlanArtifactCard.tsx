@@ -1,3 +1,4 @@
+import { skinSurfaceStyle } from "./skinStyle";
 import { FloatingNotice } from "./overlays";
 import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
 import { createWorkspaceDirectory } from "../api";
@@ -198,7 +199,8 @@ export function PlanArtifactCard(props: {
 
   return <View accessibilityLabel="transcript-plan" style={{ width: "100%", minWidth: 0,
     borderRadius: metrics.prominentRadius, borderCurve: "continuous", borderWidth: metrics.borderWidth,
-    borderColor: palette().border, backgroundColor: designControlColors()?.toolCardSurface ?? palette().panelRaised }}>
+    borderColor: palette().border, backgroundColor: designControlColors()?.toolCardSurface ?? palette().panelRaised,
+    ...skinSurfaceStyle("card") }}>
     <View style={{ ...inset, flexDirection: "row", alignItems: "center", gap: space.sm }}>
       <Icon name="file-text" size={metrics.iconSize} color={palette().textSecondary} />
       <View onContextMenu={event => showSessionFileMenu(event, planTarget())}

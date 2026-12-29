@@ -1168,13 +1168,26 @@ const workbenchControlPaint = byRegion(region => {
   };
 });
 
+const defaultRadii = designTokens.metrics.radius;
+const angular = byRegion(region => {
+  const shape = controlSkin(region)?.shape;
+  return shape === "square" || shape === "cut";
+});
+
+/** Rectangular surfaces inherit their plane's shape, including nested fills.
+ * Circular indicators keep their own geometry. Explicit shape overrides
+ * resolve against the original measurements below, even inside a square pane. */
+export function skinRadius(value: number, region: SkinRegion = skinRegion()): number {
+  return angular(region) ? 0 : value;
+}
+
 export function skinShapeStyle(shape: SkinShape | undefined, surface: "control" | "icon" | "composer" | "panel"): ViewStyle {
   const control = surface === "control" || surface === "icon";
   switch (shape) {
     case "square": return { borderRadius: 0 };
-    case "rounded": return { borderRadius: control ? radii.md : radii.lg };
+    case "rounded": return { borderRadius: control ? defaultRadii.md : defaultRadii.lg };
     // Keep the corners out of multiline text and the composer's toolbar.
-    case "pill": return { borderRadius: control ? radii.pill : surface === "composer" ? space.xxl : radii.xl };
+    case "pill": return { borderRadius: control ? defaultRadii.pill : surface === "composer" ? space.xxl : defaultRadii.xl };
     case "cut": {
       const cut = surface === "icon" ? space.xs : control ? space.chip : space.sm;
       const end = `calc(100% - ${cut}px)`;
@@ -1233,6 +1246,14 @@ export function skinPaint(role: UiSurfaceRole, state: UiSurfaceState = {}, regio
   return { style, ink };
 }
 
+// The library has component-specific dimensions in addition to the radius
+// scale. Leave dots, knobs and the chat bubble's shared padding metric
+// intact. Its visible shape is supplied separately on UserMessageSurface.
+const angularRadiusTokens = Object.fromEntries(Object.keys(designTokens.componentTokens)
+  .filter(name => name !== "radius.pill" && name !== "layout.spinner.matrixRadius" && name !== "control.flowChat.userMessageRadius" &&
+    (name.startsWith("radius.") || /\.[^.]*[Rr]adius(?:Sm|Md|Lg)?$/.test(name)))
+  .map(name => [name, "0px"]));
+
 /** Resolves the component library tokens against the product's active canvas appearance. */
 export const componentAppearance = byRegion(region => {
   const scheme = resolvedScheme(region);
@@ -1283,13 +1304,17 @@ export const componentAppearance = byRegion(region => {
     "shadow.menu": colors.shadowOverlay,
     "shadow.overlay": colors.shadowOverlay,
   };
-  const shape = paneSkin(region)?.shape;
-  const radius = shape === "square" || shape === "cut" ? "0px" : shape === "pill" ? designTokens.componentTokens["radius.pill"] : undefined;
-  return { surfacePaint: controlSkin(region)
-      ? (role: UiSurfaceRole, state?: UiSurfaceState) => skinPaint(role, state, region) : undefined,
+  const skin = controlSkin(region);
+  return {
+    surfacePaint: skin ? (role: UiSurfaceRole, state?: UiSurfaceState) => skinPaint(role, state, region) : undefined,
+    shapeStyle: skin ? (role: "button" | "icon" | "card" | "control") => {
+      const shape = (role === "card" ? skin.cardShape : role === "control" ? undefined : skin.buttonShape) ?? skin.shape;
+      return shape ? skinShapeStyle(shape, role === "card" ? "panel" : role === "icon" ? "icon" : "control") : undefined;
+    } : undefined,
     tokens: { ...designTokens.componentTokens, ...tokens,
-    ...(radius ? { "radius.base": radius } : {}),
-    "radius.md": String(designTokens.metrics.radius.md), "radius.lg": String(designTokens.metrics.radius.lg) },
+      "radius.md": String(defaultRadii.md), "radius.lg": String(defaultRadii.lg),
+      ...(angular(region) ? angularRadiusTokens : skin?.shape === "pill" ? { "radius.base": designTokens.componentTokens["radius.pill"] } : {}),
+    },
     fontFamily: fontSans(currentLocale(), region), monospace: fontMono(region), scaleText: textSize };
 });
 
@@ -1427,7 +1452,7 @@ export function syncGlobalNativeTheme(family = fontSans(currentLocale(), "sessio
   const nativeTheme: Theme = {
     cssVars: {
       theme: {
-        radius: `${designTokens.metrics.radius.md / 16}rem`,
+        radius: `${skinRadius(defaultRadii.md, "session") / 16}rem`,
         "font-sans": family,
         "font-mono": fontMono("session"),
       },
@@ -1549,7 +1574,7 @@ export const layout = {
   navItemHeight: designTokens.metrics.navigationPanel.itemHeight,
   /** Vertical gap between adjacent left-sidebar buttons (1 px). */
   navItemGap: 1,
-  canvasRadius: designTokens.metrics.radius.scene,
+  get canvasRadius() { return skinRadius(defaultRadii.scene); },
   inspectorWidth: 420,
   inspectorMinWidth: 360,
   inspectorMaxWidth: 640,
@@ -1613,7 +1638,16 @@ export type ControlSize = keyof typeof controlHeight;
  * - `xl` 16: the composer, modals, phone sheets (top corners)
  * - `pill`: status dots, avatars, toggles, slider thumbs and progress tracks
  */
-export const radii = { ...designTokens.metrics.radius, surface: layout.canvasRadius } as const;
+export const radii = {
+  get xs() { return skinRadius(defaultRadii.xs); },
+  get sm() { return skinRadius(defaultRadii.sm); },
+  get md() { return skinRadius(defaultRadii.md); },
+  get lg() { return skinRadius(defaultRadii.lg); },
+  get xl() { return skinRadius(defaultRadii.xl); },
+  get scene() { return skinRadius(defaultRadii.scene); },
+  get surface() { return layout.canvasRadius; },
+  pill: defaultRadii.pill,
+} as const;
 
 /** Computes an optically concentric inner border radius for nested rounded surfaces. */
 export function concentricRadius(outer: number, inset: number): number {

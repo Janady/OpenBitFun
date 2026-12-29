@@ -2,7 +2,7 @@ import type { GlyphArtwork } from "./appearance";
 import { cleanup, effect, Picker, safeAreaInsets, Scroll, signal, View, windowSize, type JSX, type PickedFile, type PickFilesOptions,
   type PanResponder, type StyleProp, type ViewStyle } from "nsh";
 import { Button as NativeButton, Collapsible, Dialog, RadioGroup, Sheet, Tab, Tabs } from "nsh/base";
-import { focusPaint, Glyph, sizeToken, space, TextLabel, textRecipe, token, uiFontWeight } from "./appearance";
+import { focusPaint, Glyph, sizeToken, space, surfacePaint, TextLabel, textRecipe, token, uiFontWeight } from "./appearance";
 import { Button, Link, TabGroup } from "./controls";
 import { Avatar, Card } from "./content";
 import { Alert, type AlertTone } from "./feedback";
@@ -79,6 +79,7 @@ export function MobileSheet(props: {
   testID?: string;
 }) {
   const insets = safeAreaInsets();
+  const dialogShape = () => surfacePaint("dialog").style;
   return <Sheet open={props.open} side="bottom" accessibilityLabel={props.title}
     closeOnEscape={props.dismissible !== false} closeOnBackdropPress={props.dismissible !== false} closeOnSwipe={props.dismissible !== false}
     onOpenChange={event => { if (!event.open && props.dismissible !== false) props.onClose(); }}
@@ -86,7 +87,8 @@ export function MobileSheet(props: {
     backdropStyle={{ backgroundColor: token("color.overlay.scrim") }}>
     <View testID={props.testID} style={{ width: "100%", maxWidth: props.maxWidth ?? 520, minWidth: 0, maxHeight: Math.min(windowSize().height * 0.88, 760),
       overflow: "hidden", borderWidth: 1, borderColor: token("color.border.subtle"),
-      borderTopLeftRadius: Number.parseFloat(token("radius.2xl")), borderTopRightRadius: Number.parseFloat(token("radius.2xl")),
+      borderTopLeftRadius: dialogShape()?.borderRadius ?? sizeToken("radius.2xl"),
+      borderTopRightRadius: dialogShape()?.borderRadius ?? sizeToken("radius.2xl"), clipPath: dialogShape()?.clipPath,
       backgroundColor: token("color.surface.panel"), boxShadow: token("shadow.overlay"), gap: space(2), padding: space(3),
       paddingTop: space(2), paddingBottom: space(3) + (props.safeAreaBottom ?? insets().bottom) }}>
       <View style={{ width: 36, height: 4, alignSelf: "center", backgroundColor: token("color.border.strong"), borderRadius: 9999 }} />

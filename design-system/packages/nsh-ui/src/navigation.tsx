@@ -1,7 +1,7 @@
 import { cleanup, computed, PanResponder, reduceMotion, signal, View, type JSX, type Point, type StyleProp, type TextStyle, type ViewProps, type ViewRef, type ViewStyle } from "nsh";
 import { ResizablePanel, ResizablePanelGroup, Tab, Tabs, Toolbar as NativeToolbar,
   ToolbarGroup as NativeToolbarGroup, ToolbarSeparator as NativeToolbarSeparator } from "nsh/base";
-import { focusPaint, lineBoxHeight, sizeToken, space, surfacePaint, TextLabel, token, useAppearance, type UiAppearance } from "./appearance";
+import { focusPaint, lineBoxHeight, shapeStyle, sizeToken, space, surfacePaint, TextLabel, token, useAppearance, type UiAppearance } from "./appearance";
 import { NumberBadge, ScrollArea } from "./content";
 import { IconButton } from "./controls";
 import { ControlBackground } from "./fieldSurface";
@@ -66,7 +66,8 @@ export function NavigationItem(props: {
 }) {
   const disabled = () => props.disabled || Boolean(props.disabledReason);
   const search = () => props.variant === "search";
-  const radius = () => navigationSize("itemRadius");
+  const shape = computed(() => shapeStyle("control", props.style));
+  const radius = () => shape()?.borderRadius ?? navigationSize("itemRadius");
   const resting = () => props.selected ? token("color.selection.surface") : "transparent";
   const size = () => props.leadingSize ?? (search() ? sizeToken("control.iconButton.xsSize") : navigationSize("itemIconSize"));
   const row = () => ({ flexDirection: "row" as const, alignItems: "center" as const, gap: navigationSize("itemGap"), minWidth: 0 });
@@ -75,7 +76,7 @@ export function NavigationItem(props: {
     onContextMenu={props.onContextMenu}
     style={[{
       ...row(), minHeight: props.height ?? (search() ? navigationSize("itemHeight") + space(1) : navigationSize("itemHeight")),
-      borderRadius: radius(),
+      borderRadius: radius(), ...shape(),
       borderCurve: "continuous", backgroundColor: props.surfaceHeight ? "transparent" : resting(),
       paddingLeft: navigationSize("itemPaddingInline") + (props.indent ?? 0), paddingRight: navigationSize("itemPaddingInline"),
       outlineWidth: search() ? 1 : undefined, outlineOffset: -1,
@@ -84,7 +85,8 @@ export function NavigationItem(props: {
     hoverStyle={disabled() || props.selected || props.surfaceHeight ? undefined : { backgroundColor: token("color.action.neutral.surface") }}
     activeStyle={disabled() || props.selected ? undefined : { backgroundColor: token("color.action.neutral.surfacePressed") }}>
     <If when={props.selected ? props.surfaceHeight : undefined}>{height =>
-      <ControlBackground maxHeight={height()} style={{ borderRadius: radius(), backgroundColor: resting() }} />
+      <ControlBackground maxHeight={height()} testID={props.testID && props.testID + "-surface"}
+        style={{ borderRadius: radius(), ...shape(), backgroundColor: resting() }} />
     }</If>
     <View ref={node => props.pressRef?.(node)} role="button" testID={props.testID} accessibilityLabel={props.label} accessibilityHint={props.disabledReason}
       accessibilityState={{ disabled: disabled(), selected: props.expanded === undefined ? Boolean(props.selected) : undefined, expanded: props.expanded }}
@@ -281,7 +283,7 @@ export function DocumentTabs(props: {
           style={{
             position: "relative", flexDirection: "row", alignItems: "center",
             ...tabSizing(), height: tabHeight(),
-            borderRadius: tabRadius(), borderCurve: "continuous",
+            borderRadius: paint().style?.borderRadius ?? tabRadius(), borderCurve: "continuous",
             backgroundColor: active() && !capsuleReady() ? tabFill(row(), true, activeAppearance()) : "transparent",
             flexShrink: 0,
             ...(active() && capsuleReady() ? undefined : paint().style),
@@ -290,7 +292,7 @@ export function DocumentTabs(props: {
           <Tab selected={active()} testID={id} accessibilityLabel={item().label}
             tooltip={resolveTooltipElement(item().label)} onPress={() => props.onSelect(id)} focusVisibleStyle={focusPaint()}
             style={{ position: "relative", flexGrow: 1, flexShrink: 1, minWidth: 0, height: "100%", flexDirection: "row",
-              borderRadius: tabRadius(), borderCurve: "continuous", cursor: "pointer" }}>
+              borderRadius: paint().style?.borderRadius ?? tabRadius(), borderCurve: "continuous", cursor: "pointer" }}>
             <View
               onLongPress={props.onContextMenu ? event => props.onContextMenu?.(id, event?.pagePosition ?? { x: 0, y: 0 }) : undefined}
               style={{ flexGrow: 1, flexShrink: 1, minWidth: 0, height: "100%",
@@ -408,7 +410,7 @@ export function PillTabs(props: {
           gap: space(1), height: tabHeight(), minWidth: showLabel() ? undefined : tabHeight(),
           flexShrink: 0,
           paddingHorizontal: showLabel() ? space(2) : space(1),
-          borderRadius: tabRadius(), borderCurve: "continuous",
+          borderRadius: paint().style?.borderRadius ?? tabRadius(), borderCurve: "continuous",
           backgroundColor: active()
             ? capsuleReady()
               ? "transparent"

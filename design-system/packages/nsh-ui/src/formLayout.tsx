@@ -1,5 +1,5 @@
 import { context, signal, Text, View, type JSX, type StyleProp, type ViewRef, type ViewStyle } from "nsh";
-import { focusPaint, Glyph, selectedRowFontWeight, sizeToken, space, surfacePaint, textRecipe, token, useAppearance, type GlyphArtwork } from "./appearance";
+import { focusPaint, Glyph, selectedRowFontWeight, shapeStyle, sizeToken, space, surfacePaint, textRecipe, token, useAppearance, type GlyphArtwork } from "./appearance";
 import { controlPaintTransition } from "./controlPaint";
 import { tactileActiveStyle } from "./motion";
 
@@ -84,6 +84,7 @@ export function FormSection(props: FormSectionProps) {
     {props.notice}
     <View style={[{ minWidth: 0, padding: inset(),
       borderRadius: props.inline ? undefined : sizeToken("layout.fieldGroup.radius"), borderCurve: "continuous",
+      ...(props.inline ? undefined : shapeStyle("card", props.bodyStyle)),
       backgroundColor: props.inline ? undefined : token("color.field.groupBackground"),
       overflow: props.inline ? undefined : "hidden" }, props.bodyStyle]}>
       <FieldGroupInset.Provider value={inset()}>

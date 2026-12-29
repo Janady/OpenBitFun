@@ -17,7 +17,12 @@ export interface UiSurfacePaint {
   ink?: string;
 }
 
+type ShapeRole = "button" | "icon" | "card" | "control";
+type ShapeStyle = Pick<ViewStyle, "borderRadius" | "clipPath">;
+
 export interface UiAppearance {
+  /** Optional geometry for controls that own their colors and interaction states. */
+  shapeStyle?: (role: ShapeRole) => ShapeStyle | undefined;
   /** Optional host paint for an existing control. Layout and interaction stay in the component. */
   surfacePaint?: (role: UiSurfaceRole, state?: UiSurfaceState) => UiSurfacePaint;
   tokens: Readonly<Record<string, string | number>>;
@@ -55,6 +60,29 @@ const defaultSurface: UiSurfacePaint = {};
 
 export function surfacePaint(role: UiSurfaceRole, state?: UiSurfaceState, appearance = UiTheme()): UiSurfacePaint {
   return appearance?.surfacePaint?.(role, state) ?? defaultSurface;
+}
+
+export function surfaceShape(style?: ViewStyle): ShapeStyle | undefined {
+  if (style && (style.borderRadius !== undefined || style.clipPath)) {
+    return { borderRadius: style.borderRadius, clipPath: style.clipPath };
+  }
+}
+
+// Hosts can supply more specific geometry in a style list, e.g. for a selected
+// row. Copy only that geometry onto the inset face, never layout or hit slop.
+function localShape(style: StyleProp<ViewStyle>): ShapeStyle | undefined {
+  if (!style) return;
+  if (!Array.isArray(style)) return surfaceShape(style as ViewStyle);
+  for (let i = style.length - 1; i >= 0; i--) {
+    const shape = localShape(style[i]);
+    if (shape) return shape;
+  }
+}
+
+export function shapeStyle(role: ShapeRole, local?: StyleProp<ViewStyle>): ShapeStyle | undefined {
+  const shape = UiTheme()?.shapeStyle?.(role);
+  // A local radius replaces a cut mask completely, including on the inner face.
+  return shape && (localShape(local) ?? shape);
 }
 
 export function token(name: string, appearance = useAppearance()): string {

@@ -51,17 +51,20 @@ export function toolCanvas(): string {
 
 /** Preserve the original document and tool row styling outside the inspector. */
 export function toolRowStyle(selected: boolean): ViewStyle | undefined {
-  return skinRegion() === "auxiliary" && activePaneSkin()
+  return skinRegion() === "auxiliary" && (activePaneSkin() || activeSkin()?.shape)
     ? skinSurfaceStyle("navigation", { selected }) : undefined;
 }
 
 /** Apply paint inside the existing frame. Never change padding or the layout of hit targets. */
 export function skinSurfaceStyle(surface: Surface, options: SurfaceOptions = {}): ViewStyle | undefined {
   const skin = "skin" in options ? options.skin : surface === "pane" ? activePaneSkin() : activeSkin();
-  if (!skin) return undefined;
+  // A plain dock still inherits the workspace edge without copying wallpaper,
+  // glass or borders that were only requested for the conversation.
+  const inherited = surface === "pane" && !("skin" in options) ? activeSkin()?.shape : undefined;
+  if (!skin) return inherited ? skinShapeStyle(inherited, "panel") : undefined;
   const colors = options.palette ?? palette();
   const pane = "isLight" in skin ? skin : undefined;
-  const shape = (surface === "pane" ? skin.shape
+  const shape = (surface === "pane" ? skin.shape ?? inherited
     : surface === "navigation" ? options.selected ? pane?.selectedShape : undefined
     : surface === "composer" ? skin.composerShape
     : surface === "card" ? skin.cardShape

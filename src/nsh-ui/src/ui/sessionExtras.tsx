@@ -107,6 +107,7 @@ import {
   uiFontWeight,
 } from "../theme";
 import { BrandSpinner, MOTION_DURATION, paintTransition, pressTransition, tactileActiveStyle, desktopWheelLineHeight } from "./motion";
+import { skinSurfaceStyle } from "./skinStyle";
 import {
   FloatingNotice,
   DropdownMenu,
@@ -364,6 +365,7 @@ export function GoalStrip(props: { target?: () => GoalTarget | null; prefix?: st
                 alignItems: "center",
                 gap: space.sm,
                 borderRadius: radii.sm,
+                ...skinSurfaceStyle("button", { quiet: true }),
                 cursor: "pointer",
                 userSelect: "none",
               }}
@@ -534,6 +536,7 @@ function GoalDialog(): JSX.Element {
                       paddingHorizontal: space.sm,
                       paddingVertical: space.xs + 1,
                       borderRadius: radii.sm,
+                      ...skinSurfaceStyle("button", { quiet: true }),
                       borderCurve: "continuous",
                       backgroundColor: palette().surfaceTertiary,
                       cursor: "pointer",
@@ -674,6 +677,7 @@ function BackgroundCommandRow(props: { command: BackgroundCommand; target: Backg
         cursor: "pointer",
         userSelect: "none",
         ...pressTransition(MOTION_DURATION.fast),
+        ...skinSurfaceStyle("button", { quiet: true }),
       }}
       hoverStyle={{ backgroundColor: palette().panelHover }}
       activeStyle={tactileActiveStyle(0.985)}
@@ -828,6 +832,7 @@ function BackgroundCommandsDialog(): JSX.Element {
                 minHeight: 0,
                 borderRadius: radii.md,
                 backgroundColor: palette().surfaceTertiary,
+                ...skinSurfaceStyle("card", { quiet: true }),
               }}
               scrollbar={true}
             >
@@ -1078,6 +1083,7 @@ function McpAppPanel(): JSX.Element {
                 backgroundColor: palette().canvas,
                 borderRadius: radii.md,
                 overflow: "hidden",
+                ...skinSurfaceStyle("card", { quiet: true }),
               }}
             />
           )}

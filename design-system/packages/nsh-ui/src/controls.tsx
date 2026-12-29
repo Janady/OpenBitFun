@@ -5,7 +5,7 @@ import {
 import { Button as NativeButton, Dialog, Link as NativeLink, Select as NativeSelect, Tab, Tabs,
   type InputProps } from "nsh/base";
 
-import { focusPaint, Glyph, ink, sizeToken, space, surfacePaint, TextLabel, textRecipe, token, useAppearance, type GlyphArtwork } from "./appearance";
+import { focusPaint, Glyph, ink, shapeStyle, sizeToken, space, surfacePaint, surfaceShape, TextLabel, textRecipe, token, useAppearance, type GlyphArtwork } from "./appearance";
 import { Spinner } from "./spinner";
 
 import { Icon, type LibraryIconName } from "./icon";
@@ -92,6 +92,7 @@ export function Button(props: PressProps & {
   const fontSize = () => useAppearance().scaleText?.(baseSize()) ?? baseSize();
   const height = () => buttonHeight(size());
   const face = () => props.surfaceHeight ?? (props.touch ? height() : undefined);
+  const shape = computed(() => isText() ? undefined : shapeStyle("button", props.style));
   const corner = () => {
     if (isText()) return 0;
     return sizeToken(props.pill ? "radius.pill" : size() === "xs" ? "radius.sm" : "radius.md");
@@ -111,7 +112,7 @@ export function Button(props: PressProps & {
       paddingHorizontal: padding(),
       flexDirection: "row", alignItems: "center", justifyContent: "center", flexShrink: 0,
       alignSelf: props.fullWidth ? "stretch" : undefined, borderWidth: 1, borderColor: basePaint().border,
-      borderRadius: corner(),
+      borderRadius: corner(), ...shape(),
       borderCurve: "continuous", backdropFilter: paint().blur, backgroundColor: basePaint().background,
       cursor: disabled() ? fieldSave() ? "default" : "not-allowed" : "pointer", userSelect: "none",
       ...pressTransition(),
@@ -121,8 +122,8 @@ export function Button(props: PressProps & {
       backgroundColor: paint().pressed.background, borderColor: paint().pressed.border,
     }), face() ? { backgroundColor: "transparent" } : undefined, props.activeStyle]}>
     <If when={face()}>{maxHeight =>
-      <ControlBackground maxHeight={maxHeight()} style={{
-        borderWidth: 1, borderColor: basePaint().border, borderRadius: corner(),
+      <ControlBackground maxHeight={maxHeight()} testID={props.testID && props.testID + "-surface"} style={{
+        borderWidth: 1, borderColor: basePaint().border, borderRadius: corner(), ...shape(),
         backdropFilter: paint().blur, backgroundColor: basePaint().background,
       }} />
     }</If>
@@ -180,6 +181,7 @@ export function IconButton(props: PressProps & {
   const hovered = signal(false);
   const paint = computed(() => iconButtonPaint(props.variant, props.tone === "danger", disabled(), Boolean(props.selected)));
   const needsHoverJs = () => Boolean(paint().hoverContent);
+  const shape = computed(() => shapeStyle("icon", props.style));
   const radius = () => sizeToken(props.shape === "circle" ? "radius.pill" : level() === "xs" ? "radius.sm" : "radius.md");
   const color = () => (!disabled() ? props.iconColor : undefined) ??
     (needsHoverJs() && hovered() ? paint().hoverContent : undefined) ?? paint().content;
@@ -191,7 +193,7 @@ export function IconButton(props: PressProps & {
     onMouseLeave={needsHoverJs() ? (() => hovered.set(false)) : undefined}
     focusVisibleStyle={focusPaint()} disabledStyle={props.disabledStyle}
     style={[{ boxSizing: "border-box", width: size(), height: size(), flexShrink: 0, alignItems: "center", justifyContent: "center",
-      borderRadius: radius(),
+      borderRadius: radius(), ...shape(),
       borderWidth: 1, borderCurve: "continuous", borderColor: paint().resting.border,
       backgroundColor: paint().resting.background, backdropFilter: paint().blur,
       cursor: disabled() ? "not-allowed" : "pointer", userSelect: "none",
@@ -202,9 +204,9 @@ export function IconButton(props: PressProps & {
       backgroundColor: paint().pressed.background, borderColor: paint().pressed.border,
     }), props.surfaceSize ? { backgroundColor: "transparent" } : undefined, props.activeStyle]}>
     <If when={props.surfaceSize}>{side =>
-      <View accessibilityElementsHidden style={{
+      <View accessibilityElementsHidden testID={props.testID && props.testID + "-surface"} style={{
         position: "absolute", width: side(), height: side(), pointerEvents: "none",
-        borderWidth: 1, borderRadius: radius(), borderCurve: "continuous", borderColor: paint().resting.border,
+        borderWidth: 1, borderRadius: radius(), ...shape(), borderCurve: "continuous", borderColor: paint().resting.border,
         backgroundColor: paint().resting.background, backdropFilter: paint().blur,
       }} />
     }</If>
@@ -365,7 +367,7 @@ export function SelectTrigger(props: Pick<ViewProps, "testID" | "role" | "disabl
       borderWidth: sizeToken("border.width.default"), borderColor: border(), backgroundColor: background(),
       cursor: props.disabled ? "not-allowed" : props.raised && !active() ? "default" : "pointer", userSelect: "none",
       ...(props.raised ? pressTransition(MOTION_DURATION.fast) : controlPaintTransition()),
-    }, props.style, face() ? { borderWidth: 0, backgroundColor: "transparent" } : field().style]}
+    }, props.style, face() ? { borderWidth: 0, backgroundColor: "transparent", ...surfaceShape(field().style) } : field().style]}
     hoverStyle={face() ? undefined : [props.hoverStyle ?? hover(), field().style]}
     focusVisibleStyle={props.focusVisibleStyle ?? (props.raised && !active() ? undefined : focusPaint())}
     disabledStyle={props.disabledStyle} activeStyle={props.activeStyle ?? (props.raised && active() ? tactileActiveStyle(0.97) : undefined)}>

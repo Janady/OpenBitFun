@@ -1,7 +1,7 @@
 import { Scroll, signal, View, type JSX, type StyleProp, type ViewRef, type ViewStyle } from "nsh";
 import { Button as NativeButton, Checkbox as NativeCheckbox, Combobox as NativeCombobox,
   NumberInput as NativeNumberInput, Radio as NativeRadio, type SelectItem } from "nsh/base";
-import { focusPaint, Glyph, sizeToken, space, surfacePaint, TextLabel, token, useAppearance } from "./appearance";
+import { focusPaint, Glyph, shapeStyle, sizeToken, space, surfacePaint, TextLabel, token, useAppearance } from "./appearance";
 import { Button, Field } from "./controls";
 import { KeyHint, OptionRow } from "./selection";
 import { Spinner } from "./spinner";
@@ -381,6 +381,7 @@ export function FieldGroup(props: { title?: string; description?: string; leadin
       </View>
     </If>
     <View style={{ borderRadius: sizeToken("layout.card.radiusMd"), gap: space(3), padding: props.appearance === "plain" ? 0 : space(4),
+      ...(props.appearance === "plain" ? undefined : shapeStyle("card")),
       backgroundColor: props.appearance === "plain" ? "transparent" : token(props.fieldSurface === "raised" ? "color.surface.raised" : "color.surface.subtle") }}>
       {props.children}
     </View>

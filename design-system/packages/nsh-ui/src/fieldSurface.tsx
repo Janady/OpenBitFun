@@ -1,6 +1,6 @@
 import { computed, context, signal, View, type JSX, type StyleProp, type ViewStyle } from "nsh";
 import { Input, type InputProps } from "nsh/base";
-import { space, surfacePaint, textRecipe, sizeToken, token, type UiSurfaceState } from "./appearance";
+import { space, surfacePaint, surfaceShape, textRecipe, sizeToken, token, type UiSurfaceState } from "./appearance";
 import { useFieldSurface } from "./formLayout";
 
 // Only the owner of a painted field can choose an ink for its children.
@@ -90,7 +90,7 @@ export function FieldSurface(props: {
     borderWidth: embedded() || inset() ? 0 : sizeToken("border.width.default"), borderColor: border("border"),
     borderRadius: radius(),
     borderCurve: "continuous", backgroundColor: inset() ? "transparent" : background(), boxShadow: panel() ? token("shadow.menu") : undefined,
-  }, props.style, inset() ? undefined : paint()]}
+  }, props.style, inset() ? surfaceShape(paint()) : paint()]}
     onFocusIn={inset() ? () => focused.set(true) : undefined}
     onFocusOut={inset() ? () => focused.set(false) : undefined}
     hoverStyle={interactive() && !inset() ? {
@@ -99,7 +99,7 @@ export function FieldSurface(props: {
     } : undefined}
     focusWithinStyle={interactive() && !inset() ? { borderColor: border("borderActive"), boxShadow: props.focusShadow } : undefined}>
     <If when={inset() ? props.surfaceHeight : undefined}>{height =>
-      <ControlBackground maxHeight={height()} style={{
+      <ControlBackground maxHeight={height()} testID={props.testID && props.testID + "-surface"} style={{
         borderWidth: sizeToken("border.width.default"), borderRadius: radius(), backgroundColor: background(),
         borderColor: border(focused() && interactive() ? "borderActive" : "border"),
         boxShadow: focused() && interactive() ? props.focusShadow : undefined,

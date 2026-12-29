@@ -1,11 +1,11 @@
 import type { GlyphArtwork } from "./appearance";
 import { View, type JSX, type StyleProp, type ViewStyle } from "nsh";
-import { Glyph, sizeToken, surfacePaint, TextLabel, token, useAppearance } from "./appearance";
+import { Glyph, shapeStyle, sizeToken, surfacePaint, TextLabel, token, useAppearance } from "./appearance";
 
 export function cardFrameStyle(props: { radius?: number; surface?: "panel" | "raised" | "subtle" | "transparent";
-  border?: "default" | "subtle" | "none" } = {}): ViewStyle {
+  border?: "default" | "subtle" | "none"; style?: StyleProp<ViewStyle> } = {}): ViewStyle {
   return {
-    borderRadius: props.radius ?? sizeToken("layout.card.radiusMd"), borderCurve: "continuous",
+    borderRadius: props.radius ?? sizeToken("layout.card.radiusMd"), borderCurve: "continuous", ...shapeStyle("card", props.style),
     borderWidth: props.border === "none" ? 0 : sizeToken("border.width.default"),
     borderColor: token(props.border === "default" ? "color.border.default" : "color.border.subtle"),
     backgroundColor: props.surface === "transparent" ? "transparent" : token(`color.surface.${props.surface ?? "raised"}`),
@@ -28,7 +28,7 @@ export function overlayFrameStyle(role: "menu" | "picker" | "dialog", appearance
 export function CardSurface(props: { appearance?: "raised" | "plain" | "subtle"; children?: JSX.Element; style?: StyleProp<ViewStyle> }) {
   return <View style={[{ minWidth: 0, padding: 16, gap: 12,
     ...cardFrameStyle({ radius: sizeToken("radius.lg"), surface: props.appearance === "plain" ? "transparent" : props.appearance,
-      border: props.appearance === "plain" ? "none" : "subtle" }),
+      border: props.appearance === "plain" ? "none" : "subtle", style: props.style }),
   }, props.style]}>{props.children}</View>;
 }
 
@@ -36,7 +36,7 @@ export function AlertSurface(props: { title: string; message: string; tone: "inf
   icon: GlyphArtwork; actions?: JSX.Element; style?: StyleProp<ViewStyle> }) {
   return <View role={props.tone === "danger" || props.tone === "warning" ? "alert" : "region"} accessibilityLabel={props.title}
     style={[{ flexDirection: "row", gap: 12, padding: 12, minWidth: 0, borderWidth: 1,
-      borderRadius: Number.parseFloat(token("radius.md")), borderColor: token(`color.status.${props.tone}.border`),
+      borderRadius: sizeToken("radius.md"), ...shapeStyle("card", props.style), borderColor: token(`color.status.${props.tone}.border`),
       backgroundColor: token(`color.status.${props.tone}.surface`) }, props.style]}>
     <Glyph paths={props.icon} tone={props.tone} size={16} />
     <View style={{ flex: 1, minWidth: 0, gap: 4 }}>

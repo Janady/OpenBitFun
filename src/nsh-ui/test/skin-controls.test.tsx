@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 import { getAppearancePreset, radii, type CustomTheme, type Skin } from "../src/theme";
 import { skinSurfaceStyle } from "../src/ui/skinStyle";
-import { composerValue, createBackend, openSession } from "./support";
+import { composerValue, createBackend, openSession, openSessionToolTab } from "./support";
 
 const desktop = { width: 1440, height: 900, platform: "macos" as const };
 const palette = getAppearancePreset("openbitfun-midnight").palette;
@@ -83,4 +83,45 @@ test("a light cut skin keeps the narrow phone editor and full touch target insid
   expect(send.width).toBeGreaterThanOrEqual(44);
   expect(send.x + send.width).toBeLessThanOrEqual(frame.x + frame.width);
   expect(composerValue(app)).toBe("Phone draft");
+});
+
+test("the global shape reaches both docks, the canvas and settings and restores their original radii", async () => {
+  const flat = (shape: "square" | "cut"): CustomTheme => ({
+    ...theme, id: `custom-${shape}`, skin: { shape, mediaOpacity: 25, patternOpacity: 8, spacing: 36 },
+  });
+  const square = flat("square"), cut = flat("cut");
+  const backend = createBackend({ configs: { appearance: { selection: "system", custom_themes: [square, cut] } } });
+  const app = await open("../App.tsx", { ...desktop, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await openSessionToolTab(app, "files");
+  const frames = ["id:shell-canvas", "id:sidebar-workspace-row-workspace-1", "id:search-mode-name"];
+  await app.waitFor("id:search-mode-name");
+  const corners = () => frames.map(key => app.viewStyle(key)!.cornerRadii?.[0] ?? 0);
+  const original = corners();
+  for (const radius of original) expect(radius).toBeGreaterThan(0);
+  const avatar = "id:sidebar-account-avatar";
+  const choose = async (value: string) => {
+    await app.host.send("openbitfun.event", {
+      event: "agentic://openbitfun-control-effect",
+      payload: { requestId: value, phase: "commit", optionId: "theme", changedPaths: ["appearance.selection"], value },
+    });
+    await app.waitUntil(() => !!backend.controlReports?.some(report => report.requestId === value && report.success));
+  };
+  await choose(square.id);
+  expect(corners()).toEqual([0, 0, 0]);
+  expect(app.viewStyle(avatar)?.cornerRadii?.[0]).toBeGreaterThan(0);
+  await app.press("nav-settings-button");
+  const selected = "nav-settings-page-appearance";
+  await app.press(selected);
+  await app.waitFor("Themes");
+  for (const key of [selected, "id:settings-exit-back"]) {
+    expect(app.viewStyle(key)!.cornerRadii ?? []).toEqual([]);
+  }
+  await choose(cut.id);
+  expect(app.viewStyle(selected)!.cornerRadii ?? []).toEqual([]);
+  await app.press("id:settings-exit-back");
+  await app.waitFor("id:sidebar-workspace-row-workspace-1");
+  expect(corners()).toEqual([0, 0, 0]);
+  await choose("system");
+  expect(corners()).toEqual(original);
 });

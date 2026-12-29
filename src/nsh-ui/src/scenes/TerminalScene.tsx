@@ -182,7 +182,7 @@ function TabChip(props: {
   const hovered = signal(false);
   const menuPosition = signal<Point | null>(null);
   const chipRef = signal<ViewRef | null>(null);
-  const innerRadius = concentricRadius(radii.sm, space.hair);
+  const innerRadius = () => concentricRadius(radii.sm, space.hair);
   effect(() => {
     if (!props.active) return;
     const node = chipRef();
@@ -250,7 +250,7 @@ function TabChip(props: {
           paddingVertical: space.hair,
           paddingLeft: compactLayout() ? space.md : space.hair,
           paddingRight: space.hair,
-          borderRadius: innerRadius,
+          borderRadius: innerRadius(),
           borderCurve: "continuous",
           cursor: "pointer",
           userSelect: "none",
@@ -332,7 +332,7 @@ function TabChip(props: {
         tooltip={tr("terminal.closeShell")}
         accessibilityLabel={"\u00d7"}
         style={{
-          borderRadius: innerRadius,
+          borderRadius: innerRadius(),
           opacity: compactLayout() || props.active || hovered() ? 0.86 : 0.34,
         }}
         onPress={() => void closeTerminalTab(props.tabId)}
