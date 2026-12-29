@@ -6,6 +6,9 @@ use crate::service::config::{
 };
 use std::fs;
 
+#[cfg(feature = "remote-workspace")]
+mod remote;
+
 fn turn(root: &Path) -> ExternalDelegationTurn {
     Arc::new(test_support::test_coordinator().0)
         .external_delegation_turn(
@@ -115,7 +118,10 @@ async fn paths_cannot_escape_the_session_workspace() {
         ("ExecCommand", json!({"cmd":"echo test","workdir":".."})),
     ] {
         assert!(
-            check_workspace_call(name, &args, &context).is_err(),
+            turn.workspace_guard
+                .check(name, &args, &context, true)
+                .await
+                .is_err(),
             "{name}: {args}"
         );
     }
@@ -124,16 +130,27 @@ async fn paths_cannot_escape_the_session_workspace() {
         std::os::unix::fs::symlink(root.path(), workspace.join("outside")).unwrap();
         std::os::unix::fs::symlink(root.path().join("secret"), workspace.join("dangling")).unwrap();
         for target in ["outside/secret", "dangling"] {
-            assert!(check_workspace_call(
-                "Write",
-                &json!({"payload":format!("+++ {target}\ndata")}),
-                &context
-            )
-            .is_err());
+            assert!(turn
+                .workspace_guard
+                .check(
+                    "Write",
+                    &json!({"payload":format!("+++ {target}\ndata")}),
+                    &context,
+                    true
+                )
+                .await
+                .is_err());
         }
-        assert!(
-            check_workspace_call("Glob", &json!({"pattern":"outside/**/*.rs"}), &context).is_err()
-        );
+        assert!(turn
+            .workspace_guard
+            .check(
+                "Glob",
+                &json!({"pattern":"outside/**/*.rs"}),
+                &context,
+                true
+            )
+            .await
+            .is_err());
     }
 }
 

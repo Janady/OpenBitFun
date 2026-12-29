@@ -1,7 +1,7 @@
 mod catalog;
 use catalog::CatalogAgent;
 pub use catalog::{AcpClientListing, GetAcpClientsRequest};
-mod delegation;
+pub(super) mod delegation;
 mod delegation_models;
 pub use delegation_models::AcpDelegationModels;
 mod fleet;
@@ -208,6 +208,7 @@ pub struct AcpClientService {
     config_service: Arc<ConfigService>,
     pub(super) session_persistence: AcpSessionPersistence,
     remote_capability_store: RemoteAcpCapabilityStore,
+    remote_probe_locks: DashMap<String, Arc<Mutex<()>>>,
     local_requirement_probes: RwLock<Option<Vec<AcpClientRequirementProbe>>>,
     clients: DashMap<String, Arc<AcpClientConnection>>,
     pending_permissions: DashMap<String, PendingPermission>,
@@ -295,6 +296,7 @@ impl Drop for ClientStartGuard<'_> {
 }
 
 struct AcpClientConnection {
+    model_discovery: bool,
     antigravity_questions: AtomicBool,
     supports_steering: AtomicBool,
     detached_after_stop: AtomicBool,
@@ -340,6 +342,48 @@ enum StartClientConfig {
 }
 
 impl StartClientConfig {
+    // Permissions and the launch environment are captured at process startup.
+    // The provider manages its fleet pipes separately. Model defaults are read
+    // per delegation, so changing them must not interrupt active conversations.
+    fn can_reuse(&self, id: &str, saved: Option<&AcpClientConfig>) -> bool {
+        let Self::Configured {
+            remote_connection_id,
+            config,
+        } = self
+        else {
+            return true;
+        };
+        let Some(updated) = saved else {
+            return remote_connection_id.is_some()
+                && default_config_for_remote_client(id).as_ref() == Some(config);
+        };
+        updated.enabled
+            && updated.permission_mode == config.permission_mode
+            && updated.readonly == config.readonly
+            && updated.command == config.command
+            && updated.args == config.args
+            && updated.env == config.env
+    }
+
+    fn workspace_connection(&self) -> Option<&str> {
+        match self {
+            Self::Configured {
+                remote_connection_id,
+                ..
+            } => remote_connection_id.as_deref(),
+            Self::Fleet(target) => target.remote_connection_id.as_deref(),
+        }
+    }
+
+    fn check_workspace(&self, connection: Option<&str>) -> OpenBitFunResult<()> {
+        if self.workspace_connection() != connection {
+            return Err(OpenBitFunError::validation(
+                "ACP session belongs to a different workspace connection",
+            ));
+        }
+        Ok(())
+    }
+
     fn is_remote(&self) -> bool {
         !matches!(
             self,
@@ -572,6 +616,7 @@ impl AcpClientService {
             required_restores: DashMap::new(),
             config_service,
             session_persistence: AcpSessionPersistence::new(path_manager.clone())?,
+            remote_probe_locks: DashMap::new(),
             remote_capability_store: RemoteAcpCapabilityStore::new(
                 path_manager
                     .user_data_dir()
@@ -961,25 +1006,18 @@ impl AcpClientService {
         self.fleet_owner.retain_enabled(&configs);
         self.register_configured_tools(&configs).await;
 
-        let configured_ids = configs
-            .keys()
-            .cloned()
-            .collect::<std::collections::HashSet<_>>();
-        let running_connections = self
+        let stopped = self
             .clients
             .iter()
-            .filter(|entry| !matches!(entry.launch, StartClientConfig::Fleet(_)))
-            .map(|entry| (entry.key().clone(), entry.value().client_id.clone()))
+            .filter(|entry| {
+                !entry
+                    .launch
+                    .can_reuse(&entry.client_id, configs.get(&entry.client_id))
+            })
+            .map(|entry| entry.value().clone())
             .collect::<Vec<_>>();
-        for (connection_id, client_id) in running_connections {
-            let should_stop = !configured_ids.contains(&client_id)
-                || configs
-                    .get(&client_id)
-                    .map(|config| !config.enabled)
-                    .unwrap_or(true);
-            if should_stop {
-                let _ = self.stop_connection(&connection_id).await;
-            }
+        for connection in stopped {
+            self.stop_connection_instance(&connection).await;
         }
 
         Ok(())
@@ -1031,21 +1069,8 @@ impl AcpClientService {
         remote_connection_id: Option<&str>,
         force_refresh: bool,
     ) -> OpenBitFunResult<Vec<AcpClientRequirementProbe>> {
-        if let Some(remote_connection_id) = remote_connection_id
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        {
-            return if force_refresh {
-                self.refresh_remote_client_requirements(remote_connection_id)
-                    .await
-            } else {
-                Ok(self
-                    .remote_capability_store
-                    .get(remote_connection_id)
-                    .await
-                    .map(|snapshot| snapshot.probes)
-                    .unwrap_or_default())
-            };
+        if let Some(connection) = remote_connection_id {
+            return self.workspace_probes(connection, force_refresh).await;
         }
 
         let configs = self.load_configs().await?;
@@ -1117,59 +1142,13 @@ impl AcpClientService {
     }
 
     /// Returns external ACP entries for `get_session_mode_catalog`.
-    /// For SSH remote workspaces (`remote_connection_id: Some(..)`), returns only
-    /// cached remote probes so local binaries are never misrepresented as remote.
-    /// For local workspaces, reads configured enabled clients and annotates them
-    /// with cached local probes, while fetching peer catalogs in parallel.
+    /// Merge peer agents with the target environment's clients. SSH probes
+    /// replace device-local probes so local binaries never appear as SSH agents.
     pub async fn mode_catalog_sources(
         self: &Arc<Self>,
         remote_connection_id: Option<&str>,
     ) -> Vec<openbitfun_core::agentic::session_policy::SessionModeSource> {
-        use openbitfun_core::agentic::session_policy::{SessionModeSource, ACP_MODE_PREFIX};
-
-        if let Some(conn_id) = remote_connection_id
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        {
-            let Some(snapshot) = self.remote_capability_store.get(conn_id).await else {
-                return Vec::new();
-            };
-            return snapshot
-                .probes
-                .into_iter()
-                .map(|probe| {
-                    let name = probe
-                        .preset_name
-                        .clone()
-                        .unwrap_or_else(|| probe.id.clone());
-                    let availability = if probe.runnable {
-                        "ready"
-                    } else {
-                        "needs_setup"
-                    };
-                    let status_hint = if probe.runnable {
-                        None
-                    } else {
-                        probe
-                            .notes
-                            .first()
-                            .cloned()
-                            .or_else(|| Some("Setup required on remote host".to_string()))
-                    };
-                    SessionModeSource {
-                        id: format!("{ACP_MODE_PREFIX}{}", probe.id),
-                        name,
-                        description: probe.tool.path.unwrap_or_default(),
-                        runtime_kind: Some("acp".to_string()),
-                        client_id: Some(probe.id),
-                        availability: Some(availability.to_string()),
-                        status_hint,
-                    }
-                })
-                .collect();
-        }
-
-        self.catalog_agents()
+        self.catalog_agents(remote_connection_id)
             .await
             .unwrap_or_default()
             .into_iter()
@@ -1277,17 +1256,44 @@ impl AcpClientService {
         &self,
         remote_connection_id: &str,
     ) -> OpenBitFunResult<Vec<AcpClientRequirementProbe>> {
-        let probes = self
-            .probe_remote_client_requirements(remote_connection_id)
-            .await?;
+        self.workspace_probes(remote_connection_id, true).await
+    }
+
+    // The main picker, mentions and tool catalog share one probe per SSH
+    // connection. Never substitute the runtime's PATH for an empty result.
+    async fn workspace_probes(
+        &self,
+        remote_connection_id: &str,
+        force: bool,
+    ) -> OpenBitFunResult<Vec<AcpClientRequirementProbe>> {
+        if remote_connection_id.trim().is_empty() {
+            return Err(OpenBitFunError::validation(
+                "A remote ACP connection is required",
+            ));
+        }
+        let gate = self
+            .remote_probe_locks
+            .entry(remote_connection_id.to_owned())
+            .or_default()
+            .clone();
+        let _guard = gate.lock().await;
         self.remote_capability_store
-            .set(RemoteAcpClientRequirementSnapshot {
-                connection_id: remote_connection_id.to_string(),
-                last_probed_at: current_unix_timestamp_ms(),
-                probes: probes.clone(),
-            })
-            .await?;
-        Ok(probes)
+            .get_or_probe(
+                remote_connection_id,
+                force,
+                current_unix_timestamp_ms(),
+                async {
+                    let probes = self
+                        .probe_remote_client_requirements(remote_connection_id)
+                        .await?;
+                    Ok(RemoteAcpClientRequirementSnapshot {
+                        connection_id: remote_connection_id.to_owned(),
+                        last_probed_at: current_unix_timestamp_ms(),
+                        probes,
+                    })
+                },
+            )
+            .await
     }
 
     async fn probe_remote_client_requirements(
@@ -1310,77 +1316,96 @@ impl AcpClientService {
         }
         ids.sort();
 
-        let mut probes = Vec::with_capacity(ids.len());
-        for id in ids {
-            let config = resolve_config_for_client(&config_file, &id, Some(remote_connection_id));
-            let spec = acp_requirement_spec(&id, config.as_ref());
-            let tool = probe_remote_executable(
-                &ssh_manager,
-                remote_connection_id,
-                spec.tool_command,
-                config.as_ref().map(|config| &config.env),
-            )
-            .await;
-            let adapter = match spec.adapter {
-                Some(adapter) => Some(
-                    probe_remote_npx_adapter(
-                        &ssh_manager,
-                        remote_connection_id,
-                        adapter.package,
-                        config.as_ref().map(|config| &config.env),
-                    )
-                    .await,
-                ),
-                None => None,
-            };
-            let update_required = required_tool_update(&id, config.as_ref(), &tool, true);
-            let runnable = tool.installed
-                && update_required.is_none()
-                && adapter
-                    .as_ref()
-                    .map(|adapter| adapter.installed)
-                    .unwrap_or(true);
-            let mut notes = Vec::new();
-            if let Some(minimum) = &update_required {
-                notes.push(format!(
-                    "{} {minimum} or newer is required",
-                    spec.tool_command
-                ));
-            }
-            if !tool.installed {
-                notes.push(format!(
-                    "{} is not available on remote PATH",
-                    spec.tool_command
-                ));
-            }
-            if let Some(adapter) = adapter.as_ref() {
-                if !adapter.installed {
-                    notes.push("npx is not available on remote PATH".to_string());
+        // Keep discovery bounded on SSH servers with low channel limits. It
+        // must not send provider credentials or run disabled configurations.
+        use futures::{StreamExt, TryStreamExt};
+        let configs = ids
+            .into_iter()
+            .filter_map(|id| {
+                let config =
+                    resolve_config_for_client(&config_file, &id, Some(remote_connection_id))?;
+                (config.enabled && !id.starts_with(fleet::PREFIX)).then_some((id, config))
+            })
+            .collect::<Vec<_>>();
+        let probes = futures::stream::iter(configs).map(|(id, config)| {
+            let ssh_manager = ssh_manager.clone();
+            async move {
+                let env: HashMap<_, _> = config
+                    .env
+                    .get("PATH")
+                    .map(|path| ("PATH".to_owned(), path.clone()))
+                    .into_iter()
+                    .collect();
+                let spec = acp_requirement_spec(&id, Some(&config));
+                let tool = probe_remote_executable(
+                    &ssh_manager,
+                    remote_connection_id,
+                    spec.tool_command,
+                    Some(&env),
+                    id == "pi",
+                )
+                .await?;
+                let adapter = match spec.adapter {
+                    Some(adapter) => Some(
+                        probe_remote_npx_adapter(
+                            &ssh_manager,
+                            remote_connection_id,
+                            adapter.package,
+                            Some(&env),
+                        )
+                        .await?,
+                    ),
+                    None => None,
+                };
+                let update_required = required_tool_update(&id, Some(&config), &tool, true);
+                let runnable = tool.installed
+                    && update_required.is_none()
+                    && adapter
+                        .as_ref()
+                        .map(|adapter| adapter.installed)
+                        .unwrap_or(true);
+                let mut notes = Vec::new();
+                if let Some(minimum) = &update_required {
+                    notes.push(format!(
+                        "{} {minimum} or newer is required",
+                        spec.tool_command
+                    ));
                 }
+                if !tool.installed {
+                    notes.push(format!(
+                        "{} is not available on remote PATH",
+                        spec.tool_command
+                    ));
+                }
+                if let Some(adapter) = adapter.as_ref() {
+                    if !adapter.installed {
+                        notes.push("npx is not available on remote PATH".to_string());
+                    }
+                }
+
+                debug!(
+                    "Remote ACP probe: id={} tool={} adapter={} runnable={} notes={:?}",
+                    id,
+                    tool.installed,
+                    adapter.as_ref().is_none_or(|a| a.installed),
+                    runnable,
+                    notes
+                );
+
+                Ok::<_, OpenBitFunError>(AcpClientRequirementProbe {
+                    preset_name: builtin_acp_client_preset(&id)
+                        .map(|preset| preset.name.to_owned()),
+                    cli_installable: spec.install_package.is_some(),
+                    update_required,
+                    id,
+                    tool,
+                    adapter,
+                    runnable,
+                    notes,
+                })
             }
-
-            debug!(
-                "Remote ACP requirement probe: id={} tool_installed={} adapter_installed={} runnable={} notes={:?}",
-                id,
-                tool.installed,
-                adapter.as_ref().map(|adapter| adapter.installed).unwrap_or(true),
-                runnable,
-                notes
-            );
-
-            probes.push(AcpClientRequirementProbe {
-                preset_name: builtin_acp_client_preset(&id).map(|preset| preset.name.to_owned()),
-                cli_installable: spec.install_package.is_some(),
-                update_required,
-                id,
-                tool,
-                adapter,
-                runnable,
-                notes,
-            });
-        }
-
-        Ok(probes)
+        });
+        probes.buffered(3).try_collect().await
     }
 
     pub async fn predownload_client_adapter(
@@ -1408,9 +1433,11 @@ impl AcpClientService {
         client_id: &str,
         remote_connection_id: Option<&str>,
     ) -> OpenBitFunResult<()> {
-        let remote_connection_id = remote_connection_id
-            .map(str::trim)
-            .filter(|value| !value.is_empty());
+        if remote_connection_id.is_some_and(|id| id.trim().is_empty()) {
+            return Err(OpenBitFunError::validation(
+                "A remote ACP connection is required",
+            ));
+        }
         let config_file = self.load_config_file().await?;
         let config = resolve_config_for_client(&config_file, client_id, remote_connection_id);
         let spec = acp_requirement_spec(client_id, config.as_ref());
@@ -1465,14 +1492,13 @@ impl AcpClientService {
         fleet_role: fleet::Role,
     ) -> OpenBitFunResult<()> {
         let started_at = Instant::now();
-        let remote = remote_connection_id.is_some_and(|id| !id.trim().is_empty());
-        if remote && client_id.starts_with(fleet::PREFIX) {
-            return Err(OpenBitFunError::validation(
-                "Fleet ACP cannot run in an SSH workspace",
-            ));
+        if let Some(id) = remote_connection_id {
+            super::delegation_request::validate_remote_workspace(workspace_path, id)
+                .map_err(OpenBitFunError::validation)?;
         }
         let connection = loop {
             if let Some(existing) = self.clients.get(connection_id).map(|entry| entry.clone()) {
+                existing.launch.check_workspace(remote_connection_id)?;
                 let status = *existing.status.read().await;
                 match status {
                     AcpClientStatus::Running => return Ok(()),
@@ -1489,22 +1515,23 @@ impl AcpClientService {
             }
 
             let mut launch = self
-                .resolve_start_client_config(client_id, workspace_path, remote_connection_id)
+                .resolve_start_client_config(client_id, remote_connection_id)
                 .await?;
             if let StartClientConfig::Fleet(target) = &mut launch {
                 target.role = fleet_role;
+                target.remote_connection_id = remote_connection_id.map(str::to_owned);
             }
-            let candidate = Arc::new(AcpClientConnection::new(
-                connection_id.to_string(),
-                client_id.to_string(),
-                launch,
-            ));
+            let mut candidate =
+                AcpClientConnection::new(connection_id.to_string(), client_id.to_string(), launch);
+            candidate.model_discovery = fleet_role == fleet::Role::ModelDiscovery;
+            let candidate = Arc::new(candidate);
 
             match claim_client_start(&self.clients, connection_id, candidate) {
                 ClientStartClaim::Owned(connection) => {
                     break connection;
                 }
                 ClientStartClaim::Existing(existing) => {
+                    existing.launch.check_workspace(remote_connection_id)?;
                     let status = *existing.status.read().await;
                     match status {
                         AcpClientStatus::Running => return Ok(()),
@@ -2313,17 +2340,21 @@ impl AcpClientService {
         client_id: &str,
         prompt: String,
         workspace_path: Option<String>,
+        remote_connection_id: Option<String>,
         session_id: String,
         deadline: Option<tokio::time::Instant>,
         selection: Option<AcpModelSelection>,
     ) -> OpenBitFunResult<String> {
-        let default =
-            before_direct_deadline(deadline, self.local_delegation_default(client_id)).await?;
+        let default = before_direct_deadline(
+            deadline,
+            self.delegation_default(client_id, remote_connection_id.as_deref()),
+        )
+        .await?;
         self.prompt_with_origin(
             client_id,
             prompt,
             workspace_path,
-            None,
+            remote_connection_id,
             session_id,
             None,
             deadline.map(PromptTimeout::DirectDeadline),
@@ -2492,10 +2523,13 @@ impl AcpClientService {
         let admission_required = admitted_turn.is_some();
         let delegation_origin = admitted_turn
             .filter(|_| {
-                remote_connection_id.is_none()
-                    && workspace_path
-                        .as_deref()
-                        .is_some_and(|path| Path::new(path).is_absolute())
+                workspace_path.as_deref().is_some_and(|path| {
+                    if remote_connection_id.is_some() {
+                        path.starts_with('/')
+                    } else {
+                        Path::new(path).is_absolute()
+                    }
+                })
             })
             .map(|turn| delegation::Origin::root(turn, client_id));
         let resolving = tokio::spawn({
@@ -2946,6 +2980,7 @@ impl AcpClientService {
         fleet_role: fleet::Role,
     ) -> OpenBitFunResult<(Arc<AcpClientConnection>, PathBuf, String)> {
         if client_id.starts_with(fleet::PREFIX)
+            && remote_connection_id.is_none()
             && !workspace_path
                 .as_deref()
                 .is_some_and(|path| Path::new(path).is_absolute())
@@ -3101,10 +3136,14 @@ impl AcpClientService {
             .as_ref()
             .is_some_and(|caps| caps.mcp_capabilities.http);
         drop(capabilities);
+        let remote = client.launch.workspace_connection();
         let binding = if client.supports_delegation(supports_http)
-            && delegation::has_targets(&self.load_configs().await?, &client.client_id)
+            && delegation::has_targets(&self.delegation_configs(remote).await?, &client.client_id)
         {
-            Some(self.delegation.bind().await?)
+            Some(match remote {
+                Some(connection) => delegation::Binding::for_workspace(connection).await?,
+                None => self.delegation.bind().await?,
+            })
         } else {
             None
         };
@@ -3439,12 +3478,22 @@ impl AcpClientService {
                 )) as Arc<dyn openbitfun_core::agentic::tools::framework::Tool>
             })
             .collect::<Vec<_>>();
-        if !tools.is_empty() || self.fleet_peers.get().is_some() {
-            tools.push(Arc::new(super::tool::AcpModelCatalogTool {
-                service: self.clone(),
-                has_local: !tools.is_empty(),
-            }));
+        let has_local = !tools.is_empty();
+        // SSH targets can have installed presets absent from this runtime.
+        // A configured but disabled client must never reappear as a preset.
+        for id in builtin_client_ids().filter(|id| !configs.contains_key(*id)) {
+            if let Some(config) = default_config_for_remote_client(id) {
+                tools.push(Arc::new(AcpAgentTool::remote_preset(
+                    id.to_owned(),
+                    &config,
+                    self.clone(),
+                )));
+            }
         }
+        tools.push(Arc::new(super::tool::AcpModelCatalogTool {
+            service: self.clone(),
+            has_local,
+        }));
         if self.fleet_peers.get().is_some() {
             tools.push(Arc::new(AcpAgentTool::fleet(self.clone())));
         }
@@ -3907,14 +3956,9 @@ impl AcpClientService {
     async fn resolve_start_client_config(
         &self,
         client_id: &str,
-        workspace_path: Option<&str>,
         remote_connection_id: Option<&str>,
     ) -> OpenBitFunResult<StartClientConfig> {
-        let remote_connection_id = remote_connection_id
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(ToOwned::to_owned);
-        let is_remote = remote_connection_id.is_some();
+        let remote_connection_id = remote_connection_id.map(str::to_owned);
         if let Some(target) = self.fleet_target(client_id)? {
             return Ok(StartClientConfig::Fleet(target));
         }
@@ -3938,10 +3982,6 @@ impl AcpClientService {
             )));
         }
 
-        if is_remote {
-            ensure_remote_client_supported(client_id, workspace_path)?;
-        }
-
         Ok(StartClientConfig::Configured {
             remote_connection_id,
             config,
@@ -3959,22 +3999,6 @@ fn resolve_config_for_client(
         .get(client_id)
         .cloned()
         .or_else(|| remote_connection_id.and_then(|_| default_config_for_remote_client(client_id)))
-}
-
-fn ensure_remote_client_supported(
-    _client_id: &str,
-    workspace_path: Option<&str>,
-) -> OpenBitFunResult<()> {
-    if workspace_path
-        .map(str::trim)
-        .is_none_or(|workspace_path| workspace_path.is_empty())
-    {
-        return Err(OpenBitFunError::validation(
-            "Workspace path is required for remote ACP sessions".to_string(),
-        ));
-    }
-
-    Ok(())
 }
 
 fn render_remote_client_command(
@@ -4002,7 +4026,7 @@ fn render_remote_client_command(
     parts.extend(command_parts);
 
     let command = parts.join(" ");
-    let workspace_path = workspace_path.map(str::trim).unwrap_or_default();
+    let workspace_path = workspace_path.unwrap_or_default();
     let body = if workspace_path.is_empty() {
         command
     } else {
@@ -4021,6 +4045,7 @@ fn current_unix_timestamp_ms() -> u64 {
 impl AcpClientConnection {
     fn new(id: String, client_id: String, launch: impl Into<StartClientConfig>) -> Self {
         Self {
+            model_discovery: false,
             antigravity_questions: AtomicBool::new(false),
             supports_steering: AtomicBool::new(false),
             detached_after_stop: AtomicBool::new(false),
@@ -4907,6 +4932,34 @@ mod recovery_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_refresh_keeps_unsaved_ssh_presets_but_retires_stale_permissions() {
+        let config = default_config_for_remote_client("codex").unwrap();
+        for remote_connection_id in [None, Some("ssh".to_owned())] {
+            let launch = StartClientConfig::Configured {
+                remote_connection_id: remote_connection_id.clone(),
+                config: config.clone(),
+            };
+            assert_eq!(
+                launch.can_reuse("codex", None),
+                remote_connection_id.is_some()
+            );
+            assert!(!launch.can_reuse("removed-custom", None));
+            let mut updated = config.clone();
+            updated.subagent.default_model_id = Some("new-model".into());
+            assert!(launch.can_reuse("codex", Some(&updated)));
+            updated.readonly = true;
+            assert!(!launch.can_reuse("codex", Some(&updated)));
+            updated.readonly = false;
+            updated.permission_mode = AcpClientPermissionMode::AllowOnce;
+            let auto = StartClientConfig::Configured {
+                remote_connection_id,
+                config: updated,
+            };
+            assert!(!auto.can_reuse("codex", Some(&config)));
+        }
+    }
 
     #[test]
     fn permission_mode_change_touches_only_the_named_client() {

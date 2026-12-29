@@ -11633,6 +11633,11 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
                 .await;
         }
         drop(session_name);
+        // An ACP request can wait for capacity while the workspace catalog
+        // is updated. Keep the admitted connection through final dispatch.
+        let external_connection = external_executor
+            .as_ref()
+            .and_then(|_| session_config.remote_connection_id.clone());
         drop(session_config);
         drop(created_by);
         drop(prompt_cache_source_session_id);
@@ -12036,6 +12041,7 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
                     execution_context,
                     initial_messages,
                     external_cancel,
+                    external_connection,
                 )
                 .await;
             }

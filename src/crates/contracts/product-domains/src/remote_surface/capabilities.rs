@@ -119,6 +119,8 @@ pub enum PeerHostCapability {
     AcpClientHostV1,
     /// Relays an external ACP client's protocol to another runtime of the account.
     FleetAcpV1,
+    /// ACP discovery and delegation honor SSH and container workspace bindings.
+    SshAcpDelegationV1,
     /// `submit_user_answers` is implemented for Runtime-owned questions.
     UserQuestionResponse,
     /// First human interaction disables the unattended question timeout.
@@ -206,6 +208,7 @@ impl PeerHostCapability {
         Self::SessionReferenceBrowseV1,
         Self::AcpClientHostV1,
         Self::FleetAcpV1,
+        Self::SshAcpDelegationV1,
         Self::UserQuestionResponse,
         Self::UserQuestionInteractionV1,
         Self::SshNoneAuthV1,
@@ -273,6 +276,7 @@ impl PeerHostCapability {
             Self::SessionReferenceBrowseV1 => "session_reference_browse_v1",
             Self::AcpClientHostV1 => "acp_client_host_v1",
             Self::FleetAcpV1 => "fleet_acp_v1",
+            Self::SshAcpDelegationV1 => "ssh_acp_delegation_v1",
             Self::WholeSessionCopyV1 => "whole_session_copy_v1",
             Self::SessionForkV1 => "session_fork_v1",
             Self::SessionHtmlExportV1 => "session_html_export_v1",
@@ -355,6 +359,7 @@ const DESKTOP_CAPABILITIES: &[PeerHostCapability] = &[
     PeerHostCapability::SessionReferenceBrowseV1,
     PeerHostCapability::AcpClientHostV1,
     PeerHostCapability::FleetAcpV1,
+    PeerHostCapability::SshAcpDelegationV1,
     PeerHostCapability::UserQuestionResponse,
     PeerHostCapability::UserQuestionInteractionV1,
     PeerHostCapability::SshNoneAuthV1,
@@ -405,6 +410,7 @@ const CLI_CAPABILITIES: &[PeerHostCapability] = &[
     PeerHostCapability::SessionReferenceBrowseV1,
     PeerHostCapability::AcpClientHostV1,
     PeerHostCapability::FleetAcpV1,
+    PeerHostCapability::SshAcpDelegationV1,
     PeerHostCapability::ChatMcpCatalogV1,
     PeerHostCapability::WorkspaceIconV1,
     PeerHostCapability::WorkspaceIdReferencesV1,

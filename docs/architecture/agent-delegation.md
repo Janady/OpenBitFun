@@ -44,16 +44,16 @@ Claude Code（用户直接选择的 ACP 主 Agent）
 
 ## 委派入口和权限
 
-- **直接选用 ACP 主 Agent**。本机绝对工作区路径、宿主已接纳的轮次和 ACP 的 HTTP MCP 能力是派活条件。[客户端桥接](../../src/crates/interfaces/acp/src/client/manager/delegation.rs) 在本机回环地址提供三个工具。会话凭据通过 HTTP 头传递。只有当前轮次可以使用它生成的 `turn_ref`，轮次结束时取消未完成的子任务。
-- **内置主 Agent 选用本机 ACP**。使用已注册的 `acp__<client>__prompt`。当该客户端有可委派目标时，普通本地顶层工具调用使用独立的子会话，等待文本返回。子级可以继续派活一次。[协调器](../../src/crates/assembly/core/src/agentic/coordination/coordinator/external_delegation.rs) 复用已有子任务执行、并发许可和结果存储。根为第 0 层，最多两层子任务。嵌套执行拿不到并发名额会直接失败。
+- **直接选用 ACP 主 Agent**。需要有效工作区、宿主已接纳的轮次及可用的 MCP 传输。[客户端桥接](../../src/crates/interfaces/acp/src/client/manager/delegation.rs) 为本机进程提供带凭据的回环 HTTP 服务，为 SSH 进程提供 stdio MCP 服务。只有当前轮次可以使用它生成的 `turn_ref`，轮次结束时取消未完成的子任务。
+- **内置主 Agent 选用工作区的 ACP**。使用已注册的 `acp__<client>__prompt`。当该客户端有可委派目标时，顶层工具调用使用独立的子会话，等待文本返回。子级可以继续派活一次。[协调器](../../src/crates/assembly/core/src/agentic/coordination/coordinator/external_delegation.rs) 复用已有子任务执行、并发许可和结果存储。根为第 0 层，最多两层子任务。嵌套执行拿不到并发名额会直接失败。
 - **内置主 Agent 选用其他设备的 ACP**。在 `@ → ACP` 里选择同账号在线设备上允许委派的智能体。`acp__fleet_prompt` 按引用中的完整标识派发，目标设备在启动前复核权限。文件操作、命令和审批归属发起会话的工作区和轮次。
 - **并行执行**。同一批次中的独立 ACP 调用遵循「子智能体批量调度」，与其他子任务共用「子智能体最大并发数」。同一 ACP 协议会话依次处理请求。取消单个调用只撤销该调用的审批和执行。
 - **授权**。目标须启用并允许作为子 Agent。只读调用者不能派活，自动批准的目标不可选。`reject_once` 调用方只可使用同为 `reject_once` 的目标。授权针对 ACP 协议请求，外部进程仍须由用户信任。子会话隔离对话，共享工作区。
-- **范围**。MCP 目录只列出 ACP 目标。内置 `AgentSpawn` 的统一目录、ACP 调内置、断线重领和远程工作区传输尚未接入。未引入对子任务的中途插话、同级消息或额外调度器。
+- **范围**。MCP 目录只列出 ACP 目标。内置 `AgentSpawn` 的统一目录、ACP 调内置、断线重领尚未接入。未引入对子任务的中途插话、同级消息或额外调度器。
 
 ## 子任务生命周期
 
-1. 宿主在打开、加载或恢复本地 ACP 会话时检查 HTTP MCP 能力。符合条件的会话共享一个仅监听本机回环地址的服务，每个绑定使用独立的请求头凭据。会话绑定释放时撤销凭据。
+1. 宿主在打开、加载或恢复本地 ACP 会话时检查 HTTP MCP 能力。符合条件的会话共享一个仅监听本机回环地址的服务，每个绑定使用独立的请求头凭据。会话绑定释放时撤销凭据。SSH 工作区通过独立的工作区通道转发 stdio MCP 消息，使用相同的轮次授权和工具实现。
 2. 宿主接纳轮次后绑定父会话、轮次和工作区。MCP 回调无需获取父会话执行 prompt 时持有的锁。`ListAvailableAgents` 返回当前可用的 `acp:<client_id>` 以及这一轮的 `turn_ref`。
 3. `AgentSpawn` 接受 `turn_ref`、`agent_id`、`agent_type`、`prompt` 和可选的 `model_id`、`thought_level`。宿主在派发和实际启动时检查权限和祖先链。协调器创建独立的后台任务，返回 `bg_task_id`。调用方不能指定父会话、工作区或已有的子会话。
 4. `AgentWait` 校验轮次引用和整组任务 ID 的归属后，才从协调器领取结果。单次等待默认 30 秒，范围为 1 到 60 秒。等待超时可以使用相同任务 ID 再次查询。父轮次结束时撤销委派权限并取消未完成的任务。
@@ -61,9 +61,17 @@ Claude Code（用户直接选择的 ACP 主 Agent）
 
 ## 运行边界
 
-委派服务由执行节点持有，外部进程必须能访问该节点的本地 MCP 服务。SSH 和容器工作区不启用这条委派路径。远程控制与 Fleet 仍通过会话所属节点的现有命令与事件访问会话。此功能没有新增跨设备委派协议，也不提供 Detached Dispatch 的断线后结果重领保证。
+SSH 工作区复用会话所属设备的配置，在目标环境探测命令。主会话和委派使用相同的 SSH 连接与 POSIX 项目路径。外部进程要继续派活，须支持 ACP 的 stdio MCP 服务，目标环境须提供 Bash、mkfifo 和可写的 /tmp。[SSH 通道](../../src/crates/interfaces/acp/src/client/manager/delegation/ssh.rs) 在私有临时目录内创建管道，无需开放入站端口。子任务目录限于同一目标环境中获准的智能体。内置 DSH、Pi 可以作为主智能体或接收任务，当前适配器无法使用通用 MCP 再委派。
+
+借用其他设备上的智能体时，进程仍在提供方启动。OpenBitFun 项目工具通过会话所属设备读取 SSH 文件、执行命令并处理审批。智能体自带的工具可能直接在提供方执行。远程控制与 Fleet 仍通过会话所属节点的现有命令与事件访问会话。此功能没有新增跨设备委派协议，也不提供 Detached Dispatch 的断线后结果重领保证。
 
 ## 验证
+
+[SSH 集成测试](../../src/crates/interfaces/acp/src/client/manager/fleet/tests/project/ssh.rs) 需要仅用于测试的回环 SSH/SFTP 服务、Bash、mkfifo 和 Python 3。设置 `OPENBITFUN_TEST_ACP_SSH_PORT`、`OPENBITFUN_TEST_ACP_SSH_USER`、`OPENBITFUN_TEST_ACP_SSH_PASSWORD` 和 `OPENBITFUN_TEST_ACP_SSH_ROOT`。根目录须为可写的绝对路径。测试自动同意临时项目的工具请求，用测试进程模拟智能体和同账号设备。
+
+```sh
+cargo test -p openbitfun-acp --no-default-features --features client,openbitfun-core/git --lib ssh_delegation_roundtrip -- --ignored
+```
 
 [委派模型测试](../../src/crates/interfaces/acp/src/client/manager/fleet/tests/models.rs) 可在隔离的测试账号和配置目录中按预设运行。它通过本机和同进程模拟的设备对查询模型。如果智能体提供多个选项，测试会在新的委派会话里切换模型，随后重新打开会话检查默认值，不发送推理任务。
 

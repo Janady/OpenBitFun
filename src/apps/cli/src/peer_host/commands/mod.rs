@@ -323,7 +323,7 @@ pub(crate) fn dispatch<'a>(
         }
         // ACP client management and ACP flow sessions
         "initialize_acp_clients" => Box::pin(acp::initialize_acp_clients()),
-        "get_acp_clients" => Box::pin(acp::get_acp_clients(args)),
+        "get_acp_clients" => Box::pin(acp::get_acp_clients(state, args)),
         "get_acp_delegation_models" => Box::pin(acp::get_acp_delegation_models(state, args)),
         "probe_acp_client_requirements" => Box::pin(acp::probe_acp_client_requirements(args)),
         "predownload_acp_client_adapter" => Box::pin(acp::predownload_acp_client_adapter(args)),

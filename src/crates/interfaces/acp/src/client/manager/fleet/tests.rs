@@ -202,9 +202,13 @@ async fn catalog_is_passive_redacted_and_fails_closed() -> OpenBitFunResult<()> 
         )
         .await?;
     assert!(options.agent_disconnected);
-    assert!(host.mode_catalog_sources(Some("ssh")).await.is_empty());
+    // A missing SSH catalog cannot make the controller's own agents appear.
+    // The peer catalog is independent and remains available.
+    let remote = host.mode_catalog_sources(Some("ssh")).await;
+    assert_eq!(remote.len(), 1);
+    assert_eq!(remote[0].id, format!("acp:{CLIENT}"));
     assert!(host
-        .start_client_for_session(CLIENT, "s", Some("/private"), Some("ssh"))
+        .start_client_for_session(CLIENT, "s", Some("relative"), Some("ssh"))
         .await
         .is_err());
     pair.online.store(false, Ordering::Relaxed);
@@ -225,7 +229,7 @@ async fn catalog_is_passive_redacted_and_fails_closed() -> OpenBitFunResult<()> 
     }
     assert_eq!(
         *pair.requests.lock().unwrap(),
-        vec![json!({"op":"catalog"})]
+        vec![json!({"op":"catalog"}), json!({"op":"catalog"})]
     );
     assert!(host.clients.is_empty());
     Ok(())
@@ -278,6 +282,7 @@ async fn mentions_are_distinct_from_settings_and_respect_provider_revocation(
     let mentions = || {
         host.client_listing(GetAcpClientsRequest {
             for_delegation: true,
+            workspace_id: None,
         })
     };
     let rows = json!(mentions().await?);

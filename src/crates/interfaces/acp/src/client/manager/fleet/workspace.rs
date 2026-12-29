@@ -7,7 +7,7 @@ use tokio_util::sync::CancellationToken;
 
 pub(in crate::client::manager) const GUIDANCE: &str = concat!(
     "<openbitfun-workspace>\n",
-    "The user's project is on the session device. Your process directory is separate and does not contain the project. ",
+    "The user's project belongs to the session workspace. Your process directory is separate and does not contain the project. ",
     "Use only the openbitfun_workspace MCP tools for project operations, including file access, edits, git and running commands or tests. ",
     "Discover these tools first (ToolSearch if deferred). Use paths relative to the project root. ",
     "Start by listing the project and reading applicable AGENTS.md instructions. ",
@@ -48,10 +48,11 @@ pub(in crate::client::manager) fn activate(
         OpenBitFunError::service("The session device's workspace runtime is unavailable")
     })?;
     let cancel = CancellationToken::new();
-    let runtime = coordinator.external_delegation_turn(
+    let runtime = coordinator.external_delegation_turn_for_workspace(
         session.to_owned(),
         turn.to_owned(),
         resolved.cwd.to_string_lossy().into_owned(),
+        target.remote_connection_id.clone(),
         0,
         cancel.clone(),
     )?;

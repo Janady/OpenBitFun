@@ -272,6 +272,7 @@ impl AcpClientService {
             device_id: device.id,
             client_id: client_id.to_owned(),
             role: Role::Conversation,
+            remote_connection_id: None,
             permission_mode: OnceLock::new(),
             default_model_id: OnceLock::new(),
             supports_stdio: OnceLock::new(),
@@ -294,6 +295,8 @@ pub(super) struct Target {
     device_id: String,
     client_id: String,
     pub(super) role: Role,
+    // Session host only. Never forward this connection identity or its root to the agent provider.
+    pub(super) remote_connection_id: Option<String>,
     pub(super) permission_mode: OnceLock<AcpClientPermissionMode>,
     pub(super) default_model_id: OnceLock<String>,
     supports_stdio: OnceLock<bool>,

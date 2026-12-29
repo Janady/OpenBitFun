@@ -235,7 +235,7 @@ import type { PromptAnswer } from "../attentionStore";
 import { fleetDeviceById, fleetDevices, fleetSessionRow, fleetWorkspaceByKey } from "../fleetStore";
 import { isDeviceOnThisMachine, unnamedHostLabel } from "../shared/deviceScope";
 import { pendingAuxOpenTargetInfo, splitPanesHaveDifferentWorkspaces } from "../auxScope";
-import type { FleetPrompt } from "../fleetTypes";
+import type { FleetPrompt, FleetWorkspace } from "../fleetTypes";
 import { activeConversationId } from "../superagentStore";
 import { AskUser } from "../ui/AskUser";
 import { QuestionOutcomeCard } from "../ui/QuestionOutcomeCard";
@@ -334,7 +334,9 @@ import {
   reloadAgentModesForTarget,
   secondaryAgentCatalogNotice,
   secondaryAgentChoices,
+  sshAcpWorkspace,
 } from "../agentModeStore";
+import { installSshAcpClient, probeSshAcpClients, type AcpProbe } from "../acpStore";
 import {
   composerAgentType,
   previewAcpHandoff,
@@ -386,8 +388,10 @@ import {
   mentionResultSource,
   mentionSearched,
   mentionSource,
+  mentionSshAcpWorkspace,
   mentionTruncated,
   openMention,
+  refreshSshAcpMentions,
   retryMentionCatalog,
   parseSlashCommand,
   runSlashCommand,
@@ -9746,6 +9750,102 @@ function MentionHitRow(props: {
   );
 }
 
+/** Explicit SSH discovery must never overwrite the device's local ACP settings probes. */
+function SshAcpActions(props: {
+  workspace: () => FleetWorkspace | null;
+  onRefresh: () => void;
+  setup?: Signal<AgentChoice | null>;
+}) {
+  const busy = signal<"refresh" | "install" | null>(null);
+  const error = signal("");
+  const probe = signal<AcpProbe | null>(null);
+  const choice = () => props.setup?.();
+  const scope = computed(() => {
+    const workspace = props.workspace();
+    return workspace && JSON.stringify([workspace.deviceId, workspace.workspaceId, workspace.connectionId]);
+  });
+  const canInstall = () => {
+    const row = probe();
+    return row?.cliInstallable && row.id === choice()?.clientId && (row.updateRequired || row.tool?.installed === false);
+  };
+  let mounted = true;
+  cleanup(() => { mounted = false; });
+  effect(() => {
+    scope();
+    props.setup?.set(null);
+    error.set("");
+  });
+  // Opening a setup row only reads the owner's existing SSH probe. Installation
+  // needs a separate, explicit click while still on the same connection.
+  effect(() => {
+    const clientId = choice()?.clientId;
+    // Navigator changes unrelated to this connection must not trigger reads.
+    const workspace = untracked(props.workspace);
+    probe.set(null);
+    error.set("");
+    if (!clientId || !workspace?.connectionId?.trim()) return;
+    let current = true;
+    cleanup(() => { current = false; });
+    void probeSshAcpClients(workspace.deviceId, workspace.connectionId, false).then(rows => {
+      if (current) probe.set(rows.find(row => row.id === clientId) ?? null);
+    }, failure => {
+      if (current) error.set(localizeHostError(errorMessageOf(failure)));
+    });
+  });
+  const run = async (action: "refresh" | "install") => {
+    const workspace = props.workspace();
+    if (busy() || !workspace?.connectionId?.trim()) return;
+    const { deviceId, connectionId } = workspace;
+    const start = scope();
+    const current = () => mounted && scope() === start;
+    busy.set(action);
+    error.set("");
+    try {
+      if (action === "install") {
+        const clientId = choice()?.clientId;
+        if (!clientId || !canInstall()) return;
+        await installSshAcpClient(deviceId, connectionId, clientId);
+      }
+      await probeSshAcpClients(deviceId, connectionId, true);
+      if (current()) {
+        props.setup?.set(null);
+        props.onRefresh();
+      }
+    } catch (failure) {
+      if (current()) error.set(localizeHostError(errorMessageOf(failure)));
+    } finally {
+      if (mounted) busy.set(null);
+    }
+  };
+  return (
+    <View style={{ gap: space.xs }}>
+      <If when={choice()}>
+        {agent => (
+          <View style={{ gap: space.xs, paddingHorizontal: POPOVER_ROW_PADDING_X }}>
+            <Text style={textStyle("caption", { color: palette().textSecondary })}>
+              {tr("sessions.sshAcpSetup", {
+                name: agent().label, host: remoteWorkspaceAliasOf(props.workspace()) || tr("ssh.remoteHost"),
+              })}
+            </Text>
+            <If when={agent().statusHint}>
+              <Text style={textStyle("caption", { color: palette().textMuted })}>{agent().statusHint}</Text>
+            </If>
+            <If when={canInstall()}>
+              <Button testID="install-ssh-acp" size="sm" variant="outline" focusable={false}
+                label={tr(probe()?.updateRequired ? "settings.acp.updateCli" : "settings.acp.installCli")}
+                loading={busy() === "install"} disabled={!!busy()} onPress={() => void run("install")} />
+            </If>
+          </View>
+        )}
+      </If>
+      <If when={error()}><FloatingNotice tone="warning" message={error()} /></If>
+      <Button testID="refresh-ssh-acp" size="sm" variant="ghost" focusable={false}
+        label={tr("sessions.sshAcpRefresh")} leadingIcon="refresh"
+        loading={busy() === "refresh"} disabled={!!busy()} onPress={() => void run("refresh")} />
+    </View>
+  );
+}
+
 function MentionPopoverSurface(props: { placement: Placement; maxHeight?: number }) {
   // Inline completions use the shared opacity fade without moving away from the caret.
   const open = usePopupOpen();
@@ -9758,6 +9858,7 @@ function MentionPopoverSurface(props: { placement: Placement; maxHeight?: number
   const source = whileOpen(mentionResultSource);
   const query = whileOpen(mentionFilterQuery);
   const acpTarget = whileOpen(mentionAcpModelTarget);
+  const sshAcp = () => source() === "acp" && !acpTarget() ? mentionSshAcpWorkspace() : null;
   const directory = whileOpen(mentionBrowseDir);
   const breadcrumbs = whileOpen(mentionBrowseBreadcrumbs);
   const loading = whileOpen(mentionLoading);
@@ -10170,7 +10271,7 @@ function MentionPopoverSurface(props: { placement: Placement; maxHeight?: number
             lineHeight: textLineHeight(12, 1.35),
           }}
         >
-          {tr(mentionEmptyMessageKey(source()))}
+          {tr(sshAcp() ? "sessions.sshAcpEmpty" : mentionEmptyMessageKey(source()))}
         </Text>
       </If>
       <If when={mentionTruncated()}>
@@ -10215,6 +10316,9 @@ function MentionPopoverSurface(props: { placement: Placement; maxHeight?: number
             </Each>
           </View>
         </Scroll>
+      </If>
+      <If when={sshAcp()}>
+        <SshAcpActions workspace={sshAcp} onRefresh={refreshSshAcpMentions} />
       </If>
       <If when={!compactLayout() && source() !== "sources"}>
         <PopoverKeyHintBar
@@ -10287,6 +10391,7 @@ function QuickActionsSurface(props: { placement: Placement }) {
 type AgentSubmenuKind = "builtin" | "external";
 
 function AgentRow(props: {
+  onSetup?: (choice: AgentChoice) => void;
   onHandoff?: (choice: AgentChoice) => void;
   onChoose?: (modeId: string) => void;
   choice: AgentChoice;
@@ -10327,6 +10432,10 @@ function AgentRow(props: {
       onPress={() => {
         if (rowDisabled()) return;
         if (needsSetup()) {
+          if (props.onSetup) {
+            props.onSetup(props.choice);
+            return;
+          }
           closePickers();
           openDeviceSettings("external-agents", props.settingsDeviceId());
           return;
@@ -10435,10 +10544,28 @@ function AgentSubmenuContent(props: {
   });
   const choices = () => (props.kind() === "builtin" ? props.builtinChoices() : props.externalChoices());
   const isExternal = () => props.kind() === "external";
-  const workspaceHost = computed(() => {
+  const setup = signal<AgentChoice | null>(null);
+  const sshAcp = () => sshAcpWorkspace(props.settingsDeviceId(), agentPickerTarget()?.workspaceId?.());
+  const pickerWorkspace = computed(() => {
     const target = agentPickerTarget();
-    const workspace = target && paneRuntimeFor(target.paneId)?.model.workspace();
-    if (isRemoteWorkspace(workspace)) return remoteWorkspaceAliasOf(workspace) || tr("ssh.remoteHost");
+    return target && paneRuntimeFor(target.paneId)?.model.workspace();
+  });
+  const remote = () => isRemoteWorkspace(pickerWorkspace());
+  const refreshCatalog = () => {
+    const target = agentPickerTarget();
+    const workspace = sshAcp();
+    if (!target || !workspace) return;
+    if (target.pane === 0) {
+      reloadAgentModes();
+    } else {
+      reloadAgentModesForTarget({
+        workspaceId: workspace.workspaceId, deviceId: workspace.deviceId,
+        sessionId: target.sessionId(), workspacePath: agentPickerTargetWorkspacePath(target),
+      });
+    }
+  };
+  const workspaceHost = computed(() => {
+    if (remote()) return remoteWorkspaceAliasOf(sshAcp() ?? pickerWorkspace()) || tr("ssh.remoteHost");
     return fleetDeviceById(props.settingsDeviceId())?.name || unnamedHostLabel();
   });
   const deviceName = (row: AgentChoice) => {
@@ -10470,6 +10597,7 @@ function AgentSubmenuContent(props: {
                 <AgentRow
                   choice={choice()}
                   deviceName={deviceName(choice())}
+                  onSetup={remote() ? setup.set : undefined}
                   currentModeId={props.currentModeId}
                   locked={props.locked}
                   settingsDeviceId={props.settingsDeviceId}
@@ -10499,7 +10627,7 @@ function AgentSubmenuContent(props: {
               lineHeight: textLineHeight(12, 1.4),
             }}
           >
-            {tr("settings.acp.empty")}
+            {tr(remote() ? "sessions.sshAcpEmpty" : "settings.acp.empty")}
           </Text>
         </View>
       </If>
@@ -10512,24 +10640,35 @@ function AgentSubmenuContent(props: {
             marginHorizontal: POPOVER_ROW_PADDING_X,
           }}
         />
-        <View
-          role="button"
-          accessibilityLabel="agent-picker-manage-acp"
-          onPress={() => {
-            closePickers();
-            openDeviceSettings("external-agents", props.settingsDeviceId());
-          }}
-          style={singleLinePopoverRowStyle()}
-          hoverStyle={popoverRowHoverStyle()}
-          activeStyle={popoverRowActiveStyle()}
-          focusVisibleStyle={focusRingStyle(-1)}
-        >
-          <ListRowContent
-            icon="settings"
-            title={tr("sessions.agentManageExternal")}
-            titleWeight="400"
-          />
-        </View>
+        <If when={remote()}>
+          <If when={sshAcp()} else={
+            <Text style={textStyle("caption", { color: palette().textMuted })}>
+              {tr("sessions.sshAcpDisconnected")}
+            </Text>
+          }>
+            <SshAcpActions workspace={sshAcp} onRefresh={refreshCatalog} setup={setup} />
+          </If>
+        </If>
+        <If when={!remote()}>
+          <View
+            role="button"
+            accessibilityLabel="agent-picker-manage-acp"
+            onPress={() => {
+              closePickers();
+              openDeviceSettings("external-agents", props.settingsDeviceId());
+            }}
+            style={singleLinePopoverRowStyle()}
+            hoverStyle={popoverRowHoverStyle()}
+            activeStyle={popoverRowActiveStyle()}
+            focusVisibleStyle={focusRingStyle(-1)}
+          >
+            <ListRowContent
+              icon="settings"
+              title={tr("sessions.agentManageExternal")}
+              titleWeight="400"
+            />
+          </View>
+        </If>
       </If>
     </View>
   );

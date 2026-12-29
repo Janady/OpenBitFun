@@ -1,13 +1,8 @@
 // External agents (ACP clients): the CLIs OpenBitFun can drive over the Agent
 // Client Protocol, and the stored document that configures them.
 //
-// The desktop page is a large surface — a local registry, a per-SSH-host
-// registry, install flows, requirement probes and a JSON editor. This surface
-// keeps the parts that need no remote host: the client list, the requirement
-// probe that tells a user why a client cannot run, stop/install for one client,
-// and the whole stored document (which is where a client this surface does not
-// draw is still edited). Per-connection install state is not drawn; the probe
-// and the list report this machine only.
+// Settings always target the selected device itself. The SSH workspace picker
+// reads its own probes without publishing them into device settings.
 
 import { tr } from "./i18n";
 import { computed, signal } from "nsh";
@@ -149,6 +144,21 @@ function readProbe(entry: unknown): AcpProbe | null {
     runnable: record.runnable === true,
     notes: Array.isArray(record.notes) ? record.notes.filter(value => typeof value === "string") : [],
   };
+}
+
+/** The host treats missing/blank connection ids as device-local probes. */
+export async function probeSshAcpClients(deviceId: string, remoteConnectionId: string, forceRefresh: boolean) {
+  if (!deviceId || !remoteConnectionId.trim()) throw new Error(tr("sessions.sshAcpDisconnected"));
+  const rows = await invokeCommand<unknown>("probe_acp_client_requirements", {
+    remoteConnectionId, forceRefresh,
+  }, { target: deviceId });
+  if (!Array.isArray(rows)) throw new Error(tr("sessions.mentionAcpFailed"));
+  return rows.map(readProbe).filter((probe): probe is AcpProbe => probe !== null);
+}
+
+export async function installSshAcpClient(deviceId: string, remoteConnectionId: string, clientId: string) {
+  if (!deviceId || !remoteConnectionId.trim()) throw new Error(tr("sessions.sshAcpDisconnected"));
+  await invokeSettingsMutation("install_acp_client_cli", { remoteConnectionId, clientId }, { target: deviceId });
 }
 
 /** The settings page is keyed by device. Re-read on every visit. */
