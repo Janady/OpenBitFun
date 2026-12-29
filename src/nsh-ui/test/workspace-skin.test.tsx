@@ -159,10 +159,14 @@ for (const region of ["session", "workspace"] as const) {
     await app.waitFor("composer");
     expectMounted();
     const initialReads = catalogReads;
+    const keybindingReads = () => backend.calls.filter(call => call.action === "get_config"
+      && (call.request as { path?: string })?.path === "app.keybindings").length;
+    const before = keybindingReads();
     await app.host.send("openbitfun.wireEvents", JSON.stringify([{
-      seq: 1, event: "account://settings-applied", payload: { keys: ["appearance.selection"] },
+      seq: 1, event: "account://settings-applied", payload: { keys: ["appearance.selection", "appearance.generated_themes", "app.keybindings"] },
     }]));
-    await app.waitUntil(() => catalogReads > initialReads);
+    await app.waitUntil(() => keybindingReads() > before);
+    expect(catalogReads).toBe(initialReads);
     expectMounted();
     await app.setLifecycle("inactive");
     expectMounted();
@@ -189,10 +193,10 @@ for (const region of ["session", "workspace"] as const) {
     await app.waitFor(player);
     expect(app.viewStyle(player)?.opacity).toBe(0.5);
     expectMounted();
-    // The account sync path publishes a replacement catalog and selection too.
+    // Refresh a replacement catalog from a committed edit on this host.
     catalog = theme;
     await app.host.send("openbitfun.wireEvents", JSON.stringify([{
-      seq: 4, event: "account://settings-applied", payload: { keys: ["appearance.selection", "appearance.generated_themes"] },
+      seq: 4, event: "agentic://openbitfun-control-applied", payload: { capabilityId: "setting.application.appearance", optionId: "custom-theme" },
     }]));
     await app.waitUntil(() => (app.viewStyle(player)?.opacity ?? 1) < 0.4);
     expectMounted();

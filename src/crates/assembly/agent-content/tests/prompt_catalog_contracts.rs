@@ -487,6 +487,7 @@ fn claw_routes_theme_creation_and_selection_through_product_control() {
         "Preserve unrelated slots",
         "selectedShape",
         "source_image_reference",
+        "Theme choices, saved themes and assets stay on the executing device",
         "Verify selection separately from media playback",
     ] {
         assert!(

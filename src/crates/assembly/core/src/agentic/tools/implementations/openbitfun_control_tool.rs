@@ -107,7 +107,7 @@ impl OpenBitFunControlTool {
     }
 
     /// Convert an attachment reference before the host transaction. Only the
-    /// opaque asset ID may reach persisted settings, readback and account sync.
+    /// opaque asset ID may reach persisted settings and readback.
     async fn prepare_skin_media(
         &self,
         seed: &mut Value,

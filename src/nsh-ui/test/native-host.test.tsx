@@ -8,7 +8,7 @@ import { expect, open, test } from "nsh/test";
 import { createHost } from "../host.js";
 import { mainWindowChrome } from "../src/nshDesktopShell";
 import { createTextChunkCoalescer } from "../src/textChunkCoalescer";
-import { layout, space } from "../src/theme";
+import { APPEARANCE_ID_STORAGE_KEY, layout, space } from "../src/theme";
 import { showAllSessions, openSession, createBackend, type Backend } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
@@ -109,6 +109,18 @@ test("the native wire carries every command as its Tauri args and never touches 
   // A `request` command arrives wrapped as Tauri received it.
   const configRead = wire.invokes.find(call => call.command === "get_config");
   expect(Object.keys(configRead?.args ?? {})).toEqual(["request"]);
+});
+
+test("a native desktop migrates its own cached appearance preset to the local backend", async () => {
+  const backend = createBackend({ configs: { appearance: { selection: "system" } } });
+  const wire = wireHost(backend);
+  const preset = "openbitfun-midnight";
+  const app = await open("./fixtures/nativeApp.tsx", {
+    ...DESKTOP, storage: { [APPEARANCE_ID_STORAGE_KEY]: preset }, host: { handlers: wire.handlers },
+  });
+  await app.waitUntil(() => backend.settingsWrites.some(write => write.path === "appearance.selection"));
+  expect(backend.settingsWrites.filter(write => write.path === "appearance.selection"))
+    .toEqual([{ path: "appearance.selection", value: preset }]);
 });
 
 test("session export uses Save As on the controller and cancellation stays silent", async () => {

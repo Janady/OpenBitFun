@@ -141,8 +141,8 @@ impl GlobalConfig {
         use serde_json::to_value;
 
         let mut value = to_value(self)?;
-        // An explicitly restored empty catalog must propagate through settings
-        // sync even though the on-disk default omits it.
+        // Readers must see an empty catalog after the last local theme is
+        // deleted, even though the on-disk default omits it.
         if self.appearance.generated_themes.is_empty() {
             value["appearance"]["generated_themes"] = serde_json::json!([]);
         }

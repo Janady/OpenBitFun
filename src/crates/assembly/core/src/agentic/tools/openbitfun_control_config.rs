@@ -97,7 +97,7 @@ fn apply_custom_theme(
                 return Err(conflict());
             }
         }
-        // A sync-only asset can stay in its exact slot, never move to
+        // An unavailable asset can stay in its exact slot, never move to
         // another region or silently become a new reference.
         for (path, error) in unavailable {
             if previous
@@ -868,8 +868,8 @@ pub async fn configure_config_backed_option(
             continue;
         };
         if let Err(error) = required {
-            // Account sync carries the seed but leaves private files on their
-            // source device. Only a full theme edit can retain such a reference.
+            // Legacy synced themes can refer to files on another device.
+            // Only a full theme edit can retain such a reference.
             if !matches!(option.handler, ProductCapabilityOptionHandler::CustomTheme)
                 || !matches!(error, OpenBitFunError::Io(_))
             {
@@ -1250,7 +1250,7 @@ mod tests {
             "workspaceMedia":{"kind":"video","src":video},
             "navigation":{"media":image}
         });
-        // The remote seed arrives via settings sync without any host files.
+        // Older builds synced theme parameters without their files.
         assert!(configure_config_backed_option(&service, create, &synced)
             .await
             .is_err());

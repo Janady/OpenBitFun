@@ -4,8 +4,8 @@
   "title": "OpenBitFun Playbook",
   "origin": "https://playbook.openbitfun.com",
   "source": "src/shared/interactive-capabilities/catalog.json",
-  "digest": "fd2f16b4c6f2ad9c9fb828259f9b00a7c2de40b59d6fe54ee51b6e806d5dd054",
-  "ownerDigest": "82d91507f8fa5a7a688ace700774274e8d97412cf12a4253b025de293fa0e985",
+  "digest": "0d93c09e807c1091295296432ee0b1c9be2e0613446bb71dcb752f9d7dcd26c8",
+  "ownerDigest": "5c81347132208d18a596b094443864cd53e03238ae93819c757839e7d533c77f",
   "searchAcceptance": [
     {
       "id": "native-office-generation",
@@ -16916,7 +16916,7 @@
                         "type": "string"
                       },
                       "src": {
-                        "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
+                        "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. The executing device stores this URL with the theme. Each connected client controls whether to load it. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
                         "maxLength": 2048,
                         "type": "string"
                       }
@@ -18031,7 +18031,7 @@
                     "type": "string"
                   },
                   "src": {
-                    "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
+                    "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. The executing device stores this URL with the theme. Each connected client controls whether to load it. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
                     "maxLength": 2048,
                     "type": "string"
                   }
@@ -18278,7 +18278,7 @@
                         "type": "string"
                       },
                       "src": {
-                        "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
+                        "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. The executing device stores this URL with the theme. Each connected client controls whether to load it. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
                         "maxLength": 2048,
                         "type": "string"
                       }
@@ -18404,7 +18404,7 @@
                     "type": "string"
                   },
                   "src": {
-                    "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
+                    "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. The executing device stores this URL with the theme. Each connected client controls whether to load it. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
                     "maxLength": 2048,
                     "type": "string"
                   }
@@ -18490,7 +18490,7 @@
                 "type": "string"
               },
               "src": {
-                "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
+                "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. The executing device stores this URL with the theme. Each connected client controls whether to load it. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
                 "maxLength": 2048,
                 "type": "string"
               }
@@ -40151,7 +40151,7 @@
                             "type": "string"
                           },
                           "src": {
-                            "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
+                            "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. The executing device stores this URL with the theme. Each connected client controls whether to load it. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
                             "maxLength": 2048,
                             "type": "string"
                           }
@@ -41266,7 +41266,7 @@
                         "type": "string"
                       },
                       "src": {
-                        "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
+                        "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. The executing device stores this URL with the theme. Each connected client controls whether to load it. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
                         "maxLength": 2048,
                         "type": "string"
                       }
@@ -41513,7 +41513,7 @@
                             "type": "string"
                           },
                           "src": {
-                            "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
+                            "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. The executing device stores this URL with the theme. Each connected client controls whether to load it. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
                             "maxLength": 2048,
                             "type": "string"
                           }
@@ -41639,7 +41639,7 @@
                         "type": "string"
                       },
                       "src": {
-                        "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
+                        "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. The executing device stores this URL with the theme. Each connected client controls whether to load it. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
                         "maxLength": 2048,
                         "type": "string"
                       }
@@ -41694,7 +41694,7 @@
                     "type": "string"
                   },
                   "src": {
-                    "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
+                    "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. The executing device stores this URL with the theme. Each connected client controls whether to load it. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG, WebP, MP4 and WebM are supported. Video playback depends on client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs.",
                     "maxLength": 2048,
                     "type": "string"
                   }
