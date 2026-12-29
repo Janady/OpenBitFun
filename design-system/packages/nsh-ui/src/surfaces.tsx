@@ -1,6 +1,6 @@
 import type { GlyphArtwork } from "./appearance";
 import { View, type JSX, type StyleProp, type ViewStyle } from "nsh";
-import { Glyph, sizeToken, TextLabel, token, useAppearance } from "./appearance";
+import { Glyph, sizeToken, surfacePaint, TextLabel, token, useAppearance } from "./appearance";
 
 export function cardFrameStyle(props: { radius?: number; surface?: "panel" | "raised" | "subtle" | "transparent";
   border?: "default" | "subtle" | "none" } = {}): ViewStyle {
@@ -12,7 +12,8 @@ export function cardFrameStyle(props: { radius?: number; surface?: "panel" | "ra
   };
 }
 
-export function overlayFrameStyle(kind: "menu" | "dialog", appearance = useAppearance()): ViewStyle {
+export function overlayFrameStyle(role: "menu" | "picker" | "dialog", appearance = useAppearance()): ViewStyle {
+  const kind = role === "picker" ? "menu" : role;
   return {
     borderRadius: sizeToken(`overlay.${kind}.surfaceRadius`, appearance),
     borderCurve: "continuous",
@@ -20,6 +21,7 @@ export function overlayFrameStyle(kind: "menu" | "dialog", appearance = useAppea
     borderColor: token(kind === "menu" ? "color.border.default" : "color.border.subtle", appearance),
     backgroundColor: token(kind === "menu" ? "color.surface.panel" : "color.surface.raised", appearance),
     boxShadow: token(kind === "menu" ? "shadow.menu" : "shadow.overlay", appearance),
+    ...surfacePaint(role, undefined, appearance).style,
   };
 }
 

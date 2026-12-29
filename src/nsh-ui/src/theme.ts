@@ -19,6 +19,7 @@ import {
   setTheme,
   signal,
   type TextStyle,
+  type ViewStyle,
   type Theme,
 } from "nsh";
 import { Scrollbar } from "nsh/base";
@@ -27,6 +28,7 @@ import { designTokens } from "./generated/designTokens";
 import { currentLocale } from "./i18n";
 
 import {
+  type UiSurfaceRole, type UiSurfaceState, type UiSurfacePaint,
   lineBoxHeight,
   selectedRowFontWeight,
   uiFontWeight,
@@ -885,7 +887,24 @@ export interface PaneSkin extends SkinSurface {
   border?: string;
 }
 
+export interface SkinControl {
+  shape?: SkinShape;
+  selectedShape?: SkinShape;
+  background?: string;
+  foreground?: string;
+  border?: string;
+  hover?: string;
+  hoverText?: string;
+  selection?: string;
+  selectionText?: string;
+  fillOpacity?: number;
+  outline?: boolean;
+  glass?: boolean;
+  glow?: boolean;
+}
+
 export interface Skin extends SkinSurface {
+  controls?: Partial<Record<UiSurfaceRole, SkinControl>>;
   workspaceMedia?: SkinSurface["media"];
   navigation?: PaneSkin;
   auxiliary?: PaneSkin;
@@ -929,6 +948,7 @@ export interface CustomTheme {
   canSetMedia?: boolean;
   canSetWorkspaceMedia?: boolean;
   canImportLocalMedia?: boolean;
+  canStyleControls?: boolean;
   isLight: boolean;
   palette: Partial<Palette>;
   skin?: Skin;
@@ -1102,7 +1122,7 @@ const controlSkin = byRegion((region): Skin | undefined => {
   const pane = paneSkin(region);
   if (!pane || !base) return base;
   return {
-    shape: base.shape, buttonShape: base.buttonShape, cardShape: base.cardShape,
+    controls: base.controls, shape: base.shape, buttonShape: base.buttonShape, cardShape: base.cardShape,
     font: base.font, iconStyle: base.iconStyle, outline: base.outline, glow: base.glow, glass: base.glass,
     ...pane,
   };
@@ -1147,6 +1167,71 @@ const workbenchControlPaint = byRegion(region => {
     "color.status.danger.content": colors.danger,
   };
 });
+
+export function skinShapeStyle(shape: SkinShape | undefined, surface: "control" | "icon" | "composer" | "panel"): ViewStyle {
+  const control = surface === "control" || surface === "icon";
+  switch (shape) {
+    case "square": return { borderRadius: 0 };
+    case "rounded": return { borderRadius: control ? radii.md : radii.lg };
+    // Keep the corners out of multiline text and the composer's toolbar.
+    case "pill": return { borderRadius: control ? radii.pill : surface === "composer" ? space.xxl : radii.xl };
+    case "cut": {
+      const cut = surface === "icon" ? space.xs : control ? space.chip : space.sm;
+      const end = `calc(100% - ${cut}px)`;
+      return {
+        borderRadius: 0,
+        clipPath: `polygon(0 0, ${end} 0, 100% ${cut}px, 100% 100%, ${cut}px 100%, 0 ${end})`,
+      };
+    }
+    default: return {};
+  }
+}
+
+/** Shared and app-specific controls use the same paint. Cut corners follow
+ * their visible outline without changing measurements or remounting portals. */
+export function skinPaint(role: UiSurfaceRole, state: UiSurfaceState = {}, region: SkinRegion = skinRegion()): UiSurfacePaint {
+  const skin = controlSkin(region);
+  if (!skin) return {};
+  const controls = skin.controls;
+  const control = controls?.[role] ?? (role === "picker" ? controls?.menu : role === "pickerItem" ? controls?.menuItem : undefined);
+  const parent = role === "menuItem" ? controls?.menu : role === "pickerItem" ? controls?.picker ?? controls?.menu
+    : role === "tab" ? controls?.tabBar : undefined;
+  const floating = role === "menu" || role === "picker" || role === "dialog" || role === "tooltip" || role === "toast";
+  // A tab has one selection surface. Resolve pane defaults here so an older
+  // cut mask or a contrasting selection ink cannot survive a slot override.
+  const pane = state.selected && role === "tab" ? paneSkin(region) : undefined;
+  const shape = (state.selected ? control?.selectedShape : undefined) ?? control?.shape
+    ?? (state.selected ? parent?.selectedShape : undefined) ?? pane?.selectedShape ?? parent?.shape ?? skin.shape;
+  const style = skinShapeStyle(shape, floating || role === "tabBar" || role === "toolbar" ? "panel" : "control");
+  if (state.danger || state.disabled) return { style };
+  const colors = regionPalette(region);
+  const hot = !state.selected && (state.hovered || state.pressed);
+  const stateFill = state.selected ? control?.selection ?? parent?.selection ?? pane?.selection
+    : hot ? control?.hover ?? parent?.hover : undefined;
+  const stateInk = state.selected ? control?.selectionText ?? parent?.selectionText ?? pane?.selectionText
+    : hot ? control?.hoverText ?? parent?.hoverText : undefined;
+  const ink = stateInk ?? control?.foreground ?? parent?.foreground;
+  const base = control?.background;
+  const fill = stateFill ?? (base && ink && (hot || state.selected)
+    ? `color-mix(in srgb, ${base} ${state.selected ? 84 : 92}%, ${ink})` : base);
+  if (pane && !fill && (shape || skin.outline)) {
+    style.boxShadow = [{ inset: true, x: space.hair, y: 0, color: colors.chromeAccent }];
+  }
+  const glass = control?.glass ?? (floating && skin.glass);
+  if (glass) style.backdropFilter = `blur(${space.lg}px)`;
+  const background = fill ?? (glass ? colors.glassSurface
+    : control?.fillOpacity !== undefined && !hot && !state.selected ? colors.popoverBg : undefined);
+  if (background) style.backgroundColor = tintedInk(background, (control?.fillOpacity ?? 100) / 100);
+  if (control?.border || (control?.outline ?? (floating && skin.outline))) {
+    style.outlineWidth = 1;
+    style.outlineOffset = -1;
+    style.outlineColor = control?.border ?? colors.accentBorder;
+  }
+  if (control?.glow ?? (floating && skin.glow)) {
+    style.boxShadow = [{ x: 0, y: 0, blur: space.md, color: control?.border ?? colors.accentBorder, inset: shape === "cut" }];
+  }
+  return { style, ink };
+}
 
 /** Resolves the component library tokens against the product's active canvas appearance. */
 export const componentAppearance = byRegion(region => {
@@ -1200,7 +1285,9 @@ export const componentAppearance = byRegion(region => {
   };
   const shape = paneSkin(region)?.shape;
   const radius = shape === "square" || shape === "cut" ? "0px" : shape === "pill" ? designTokens.componentTokens["radius.pill"] : undefined;
-  return { tokens: { ...designTokens.componentTokens, ...tokens,
+  return { surfacePaint: controlSkin(region)
+      ? (role: UiSurfaceRole, state?: UiSurfaceState) => skinPaint(role, state, region) : undefined,
+    tokens: { ...designTokens.componentTokens, ...tokens,
     ...(radius ? { "radius.base": radius } : {}),
     "radius.md": String(designTokens.metrics.radius.md), "radius.lg": String(designTokens.metrics.radius.lg) },
     fontFamily: fontSans(currentLocale(), region), monospace: fontMono(region), scaleText: textSize };

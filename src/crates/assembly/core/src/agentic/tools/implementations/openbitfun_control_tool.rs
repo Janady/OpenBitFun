@@ -1735,7 +1735,9 @@ mod tests {
         let mut input = json!({
             "action":"configure", "capability_id":"setting.application.appearance",
             "option_id":"custom-theme", "value_object": {
-                "name":"Forest", "scheme":"light", "background":"#f3fff0", "accent":"#195437"
+                "name":"Forest", "scheme":"light", "background":"#f3fff0", "accent":"#195437",
+                "skin":{"controls":{"menu":{"background":"#112233","shape":"cut"},
+                    "menuItem":{"hover":"#228844","selection":"#FAE612","selectedShape":"pill"}}}
             }
         });
         let mut context = remote_context();
@@ -1757,12 +1759,27 @@ mod tests {
             panic!("expected inspected themes")
         };
         assert_eq!(data["currentOptionValues"]["theme"], *id);
+        // Refinements reuse the original inputs, never the generated text colors.
+        assert_eq!(
+            data["currentOptionValues"]["custom-theme"]["skin"]["controls"],
+            input["value_object"]["skin"]["controls"]
+        );
         assert_eq!(data["customThemes"][0]["name"], "Forest");
         assert!(data["nextToolCalls"]["validOptionIds"]
             .as_array()
             .unwrap()
             .contains(&json!("custom-theme")));
         let options = data["capability"]["options"].as_array().unwrap();
+        let create = options
+            .iter()
+            .find(|option| option["id"] == "custom-theme")
+            .unwrap();
+        let controls = &create["valueSchema"]["properties"]["skin"]["properties"]["controls"];
+        assert_eq!(controls["additionalProperties"], false);
+        assert_eq!(
+            controls["properties"]["menuItem"]["properties"]["fillOpacity"]["maximum"],
+            100
+        );
         let theme = options
             .iter()
             .find(|option| option["id"] == "theme")

@@ -4,8 +4,8 @@
   "title": "OpenBitFun Playbook",
   "origin": "https://playbook.openbitfun.com",
   "source": "src/shared/interactive-capabilities/catalog.json",
-  "digest": "fade3333113bfc4046817881f9b3bc057c3077e6bf394ce2e39ec7d722c67ebb",
-  "ownerDigest": "168b040153068bb4666cbe55d69140e31763acd08427f4392906e8b87efd1682",
+  "digest": "2eee8be1153126de48ecae8c42d082dac868a2101a85a5da964115d1b2f318fb",
+  "ownerDigest": "4d996e30395154654d5929fd2bee8387d202d008ea45e35d7122bf39c0a9a126",
   "searchAcceptance": [
     {
       "id": "native-office-generation",
@@ -16886,6 +16886,829 @@
                   "cut"
                 ],
                 "type": "string"
+              },
+              "controls": {
+                "additionalProperties": false,
+                "description": "Optional root-only control overrides. Shape follows the local pane or skin. picker and pickerItem default to menu and menuItem. Rows inherit container text unless given a foreground or background. Set fillOpacity in percent. hover and selection are fill colors with automatic text contrast.",
+                "properties": {
+                  "badge": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "background": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "border": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "fillOpacity": {
+                        "maximum": 100,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "foreground": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "glass": {
+                        "type": "boolean"
+                      },
+                      "glow": {
+                        "type": "boolean"
+                      },
+                      "hover": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "outline": {
+                        "type": "boolean"
+                      },
+                      "selectedShape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      },
+                      "selection": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "shape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "dialog": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "background": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "border": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "fillOpacity": {
+                        "maximum": 100,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "foreground": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "glass": {
+                        "type": "boolean"
+                      },
+                      "glow": {
+                        "type": "boolean"
+                      },
+                      "hover": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "outline": {
+                        "type": "boolean"
+                      },
+                      "selectedShape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      },
+                      "selection": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "shape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "field": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "background": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "border": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "fillOpacity": {
+                        "maximum": 100,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "foreground": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "glass": {
+                        "type": "boolean"
+                      },
+                      "glow": {
+                        "type": "boolean"
+                      },
+                      "hover": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "outline": {
+                        "type": "boolean"
+                      },
+                      "selectedShape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      },
+                      "selection": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "shape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "menu": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "background": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "border": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "fillOpacity": {
+                        "maximum": 100,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "foreground": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "glass": {
+                        "type": "boolean"
+                      },
+                      "glow": {
+                        "type": "boolean"
+                      },
+                      "hover": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "outline": {
+                        "type": "boolean"
+                      },
+                      "selectedShape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      },
+                      "selection": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "shape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "menuItem": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "background": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "border": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "fillOpacity": {
+                        "maximum": 100,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "foreground": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "glass": {
+                        "type": "boolean"
+                      },
+                      "glow": {
+                        "type": "boolean"
+                      },
+                      "hover": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "outline": {
+                        "type": "boolean"
+                      },
+                      "selectedShape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      },
+                      "selection": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "shape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "picker": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "background": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "border": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "fillOpacity": {
+                        "maximum": 100,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "foreground": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "glass": {
+                        "type": "boolean"
+                      },
+                      "glow": {
+                        "type": "boolean"
+                      },
+                      "hover": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "outline": {
+                        "type": "boolean"
+                      },
+                      "selectedShape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      },
+                      "selection": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "shape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "pickerItem": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "background": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "border": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "fillOpacity": {
+                        "maximum": 100,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "foreground": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "glass": {
+                        "type": "boolean"
+                      },
+                      "glow": {
+                        "type": "boolean"
+                      },
+                      "hover": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "outline": {
+                        "type": "boolean"
+                      },
+                      "selectedShape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      },
+                      "selection": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "shape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "tab": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "background": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "border": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "fillOpacity": {
+                        "maximum": 100,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "foreground": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "glass": {
+                        "type": "boolean"
+                      },
+                      "glow": {
+                        "type": "boolean"
+                      },
+                      "hover": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "outline": {
+                        "type": "boolean"
+                      },
+                      "selectedShape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      },
+                      "selection": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "shape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "tabBar": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "background": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "border": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "fillOpacity": {
+                        "maximum": 100,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "foreground": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "glass": {
+                        "type": "boolean"
+                      },
+                      "glow": {
+                        "type": "boolean"
+                      },
+                      "hover": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "outline": {
+                        "type": "boolean"
+                      },
+                      "selectedShape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      },
+                      "selection": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "shape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "toast": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "background": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "border": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "fillOpacity": {
+                        "maximum": 100,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "foreground": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "glass": {
+                        "type": "boolean"
+                      },
+                      "glow": {
+                        "type": "boolean"
+                      },
+                      "hover": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "outline": {
+                        "type": "boolean"
+                      },
+                      "selectedShape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      },
+                      "selection": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "shape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "toolbar": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "background": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "border": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "fillOpacity": {
+                        "maximum": 100,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "foreground": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "glass": {
+                        "type": "boolean"
+                      },
+                      "glow": {
+                        "type": "boolean"
+                      },
+                      "hover": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "outline": {
+                        "type": "boolean"
+                      },
+                      "selectedShape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      },
+                      "selection": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "shape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "tooltip": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "background": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "border": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "fillOpacity": {
+                        "maximum": 100,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "foreground": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "glass": {
+                        "type": "boolean"
+                      },
+                      "glow": {
+                        "type": "boolean"
+                      },
+                      "hover": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "outline": {
+                        "type": "boolean"
+                      },
+                      "selectedShape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      },
+                      "selection": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "shape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "type": "object"
               },
               "corners": {
                 "type": "boolean"
@@ -39028,8 +39851,8 @@
       "shortcut": "⌘, / Ctrl+,",
       "titleZh": "外观",
       "titleEn": "Appearance",
-      "summaryZh": "让 Claw 根据描述创建并应用皮肤，定制配色、控件形状、会话与两侧栏的背景、花纹和动效。也可选择跟随系统或 9 套内置主题，调整字号、导航栏固定项、对话宽度和面板布局。",
-      "summaryEn": "Ask Claw to create a skin with custom colors, control shapes, separate chat and sidebar backgrounds, patterns and motion. Choose a built-in theme or follow the system. Adjust font size, sidebar pins, chat width and panel layout.",
+      "summaryZh": "让 Claw 根据描述创建并应用皮肤，为菜单、选择器、标签页等控件单独设置颜色和形状，定制会话与两侧栏的背景、花纹和动效。也可选择跟随系统或 9 套内置主题，调整字号、导航栏固定项、对话宽度和面板布局。",
+      "summaryEn": "Ask Claw to create a skin with custom colors and shapes for menus, pickers and tabs, separate chat and sidebar backgrounds, patterns and motion. Choose a built-in theme or follow the system. Adjust font size, sidebar pins, chat width and panel layout.",
       "keywordsZh": [
         "外观",
         "外观与语言",
@@ -39039,6 +39862,14 @@
         "皮肤",
         "自定义皮肤",
         "三栏皮肤",
+        "控件样式",
+        "菜单样式",
+        "下拉菜单",
+        "选择器样式",
+        "标签页样式",
+        "弹窗样式",
+        "悬停颜色",
+        "选中颜色",
         "左右边栏",
         "左侧栏",
         "右侧栏",
@@ -39080,6 +39911,14 @@
         "generate theme",
         "skin",
         "custom skin",
+        "control styles",
+        "menu style",
+        "dropdown",
+        "picker style",
+        "tab style",
+        "dialog style",
+        "hover color",
+        "selection color",
         "navigation sidebar skin",
         "tool panel skin",
         "wallpaper",
@@ -39152,8 +39991,8 @@
           "id": "custom-theme",
           "titleZh": "让 Claw 助理生成并应用自定义主题与皮肤",
           "titleEn": "Create and apply a custom theme or skin with Claw",
-          "descriptionZh": "描述想要的风格。除了颜色，还可指定切角、描边、发光、毛玻璃、网格、警戒条纹或动态效果。会话可使用上传或公开 HTTPS 的图片和视频作为背景。",
-          "descriptionEn": "Describe the style you want. Choose cut corners, outlines, glow, glass, grids, hazard stripes or motion. Use an uploaded or public HTTPS image or video as the chat background.",
+          "descriptionZh": "可分别设计菜单与菜单项、选择器与选项、标签栏与标签页、对话框、输入框、徽标、悬浮提示、消息提示和工具栏。支持切角、描边、发光、毛玻璃、网格、警戒条纹和动效。可使用上传或公开 HTTPS 的图片和视频作为背景。",
+          "descriptionEn": "Style menus and menu items, pickers and options, tab bars and tabs, dialogs, fields, badges, tooltips, toasts and toolbars separately. Choose cut corners, outlines, glow, glass, grids, hazard stripes or motion. Use an uploaded or public HTTPS image or video as the background.",
           "control": {
             "kind": "direct",
             "operations": [],
@@ -39334,8 +40173,8 @@
           "id": "custom-theme",
           "titleZh": "创建并应用自定义主题",
           "titleEn": "Create and apply a custom theme",
-          "descriptionZh": "一次 configure 保存并选用。value_object 含 name、scheme（light 或 dark）、background、accent，可加 sidebar 和 foreground，颜色用 #RRGGBB。同名更新请保留未修改的字段。可选 skin 支持独立控件形状、描边、发光、玻璃、字体、图标粗细、渐变、花纹、角标、警戒条纹和动效。可为左侧导航 skin.navigation 和右侧工具面板 skin.auxiliary 分别指定 background、foreground、accent、border、selection、selectedShape、纹理和媒体。工具面板移动后保留样式。用 skin.workspaceMedia 设置横跨三栏的全局背景。背景媒体仅用用户指定的来源，上传的图片和视频仅在执行设备保留。示例 `{\"name\":\"黄昏前线\",\"scheme\":\"dark\",\"background\":\"#121315\",\"accent\":\"#F5EB17\",\"sidebar\":\"#1B1C1E\",\"skin\":{\"shape\":\"cut\",\"outline\":true,\"glass\":true,\"pattern\":\"grid\",\"corners\":true,\"stripes\":true,\"motion\":\"scan\",\"navigation\":{\"background\":\"#1B1C1E\",\"selection\":\"#F5EB17\",\"selectedShape\":\"cut\"},\"auxiliary\":{\"background\":\"#20232A\",\"glass\":true,\"stripes\":true,\"pattern\":\"grid\"}}}`。",
-          "descriptionEn": "One configure call saves and selects the skin. Send name, scheme (light or dark), background and accent in value_object. Optional sidebar and foreground use #RRGGBB too. Preserve unchanged fields when updating by name. Optional skin controls shapes, outlines, glow, glass, font, icon weight, gradient, pattern, corners, stripes and motion. Style skin.navigation and skin.auxiliary independently with background, foreground, accent, border, selection, selectedShape, textures and media. The tool panel keeps its skin when moved. Use skin.workspaceMedia for a continuous background across all three regions. Use only requested media sources. Uploaded wallpapers stay on the executing device. Example `{\"name\":\"Signal Yellow\",\"scheme\":\"dark\",\"background\":\"#121315\",\"accent\":\"#F5EB17\",\"sidebar\":\"#1B1C1E\",\"skin\":{\"shape\":\"cut\",\"outline\":true,\"glass\":true,\"pattern\":\"grid\",\"corners\":true,\"stripes\":true,\"motion\":\"scan\",\"navigation\":{\"background\":\"#1B1C1E\",\"selection\":\"#F5EB17\",\"selectedShape\":\"cut\"},\"auxiliary\":{\"background\":\"#20232A\",\"glass\":true,\"stripes\":true,\"pattern\":\"grid\"}}}`.",
+          "descriptionZh": "一次 configure 保存并选用。value_object 含 name、scheme（light 或 dark）、background、accent，可加 sidebar 和 foreground，颜色用 #RRGGBB。同名更新请保留未修改的字段。可选 skin 支持独立控件形状、描边、发光、玻璃、字体、图标粗细、渐变、花纹、角标、警戒条纹和动效。仅当目标设备的结构定义包含 skin.controls 时，可在此为菜单与菜单项、选择器与选项、标签栏与标签页、对话框、输入框、徽标、悬浮提示、消息提示和工具栏单独设置形状、配色、填充透明度和效果。hover 和 selection 指定悬停和选中时的底色，文字颜色自动调整。可为左侧导航 skin.navigation 和右侧工具面板 skin.auxiliary 分别指定 background、foreground、accent、border、selection、selectedShape、纹理和媒体。工具面板移动后保留样式。用 skin.workspaceMedia 设置横跨三栏的全局背景。背景媒体仅用用户指定的来源，上传的图片和视频仅在执行设备保留。示例 `{\"name\":\"黄昏前线\",\"scheme\":\"dark\",\"background\":\"#121315\",\"accent\":\"#F5EB17\",\"sidebar\":\"#1B1C1E\",\"skin\":{\"shape\":\"cut\",\"outline\":true,\"glass\":true,\"pattern\":\"grid\",\"corners\":true,\"stripes\":true,\"motion\":\"scan\",\"controls\":{\"menu\":{\"border\":\"#F5EB17\"},\"menuItem\":{\"selection\":\"#F5EB17\",\"selectedShape\":\"cut\"}},\"navigation\":{\"background\":\"#1B1C1E\",\"selection\":\"#F5EB17\",\"selectedShape\":\"cut\"},\"auxiliary\":{\"background\":\"#20232A\",\"glass\":true,\"stripes\":true,\"pattern\":\"grid\"}}}`。",
+          "descriptionEn": "One configure call saves and selects the skin. Send name, scheme (light or dark), background and accent in value_object. Optional sidebar and foreground use #RRGGBB too. Preserve unchanged fields when updating by name. Optional skin controls shapes, outlines, glow, glass, font, icon weight, gradient, pattern, corners, stripes and motion. When the device exposes skin.controls, override shape, colors, fillOpacity and effects for menu, menuItem, picker, pickerItem, tabBar, tab, dialog, field, badge, tooltip, toast and toolbar. Use hover and selection for state fills with automatic text contrast. Style skin.navigation and skin.auxiliary independently with background, foreground, accent, border, selection, selectedShape, textures and media. The tool panel keeps its skin when moved. Use skin.workspaceMedia for a continuous background across all three regions. Use only requested media sources. Uploaded wallpapers stay on the executing device. Example `{\"name\":\"Signal Yellow\",\"scheme\":\"dark\",\"background\":\"#121315\",\"accent\":\"#F5EB17\",\"sidebar\":\"#1B1C1E\",\"skin\":{\"shape\":\"cut\",\"outline\":true,\"glass\":true,\"pattern\":\"grid\",\"corners\":true,\"stripes\":true,\"motion\":\"scan\",\"controls\":{\"menu\":{\"border\":\"#F5EB17\"},\"menuItem\":{\"selection\":\"#F5EB17\",\"selectedShape\":\"cut\"}},\"navigation\":{\"background\":\"#1B1C1E\",\"selection\":\"#F5EB17\",\"selectedShape\":\"cut\"},\"auxiliary\":{\"background\":\"#20232A\",\"glass\":true,\"stripes\":true,\"pattern\":\"grid\"}}}`.",
           "valueSchema": {
             "type": "object",
             "properties": {
@@ -39578,6 +40417,829 @@
                       "cut"
                     ],
                     "type": "string"
+                  },
+                  "controls": {
+                    "additionalProperties": false,
+                    "description": "Optional root-only control overrides. Shape follows the local pane or skin. picker and pickerItem default to menu and menuItem. Rows inherit container text unless given a foreground or background. Set fillOpacity in percent. hover and selection are fill colors with automatic text contrast.",
+                    "properties": {
+                      "badge": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "background": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "border": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "fillOpacity": {
+                            "maximum": 100,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "foreground": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "glass": {
+                            "type": "boolean"
+                          },
+                          "glow": {
+                            "type": "boolean"
+                          },
+                          "hover": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "outline": {
+                            "type": "boolean"
+                          },
+                          "selectedShape": {
+                            "enum": [
+                              "square",
+                              "rounded",
+                              "pill",
+                              "cut"
+                            ],
+                            "type": "string"
+                          },
+                          "selection": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "shape": {
+                            "enum": [
+                              "square",
+                              "rounded",
+                              "pill",
+                              "cut"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "dialog": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "background": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "border": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "fillOpacity": {
+                            "maximum": 100,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "foreground": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "glass": {
+                            "type": "boolean"
+                          },
+                          "glow": {
+                            "type": "boolean"
+                          },
+                          "hover": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "outline": {
+                            "type": "boolean"
+                          },
+                          "selectedShape": {
+                            "enum": [
+                              "square",
+                              "rounded",
+                              "pill",
+                              "cut"
+                            ],
+                            "type": "string"
+                          },
+                          "selection": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "shape": {
+                            "enum": [
+                              "square",
+                              "rounded",
+                              "pill",
+                              "cut"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "field": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "background": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "border": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "fillOpacity": {
+                            "maximum": 100,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "foreground": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "glass": {
+                            "type": "boolean"
+                          },
+                          "glow": {
+                            "type": "boolean"
+                          },
+                          "hover": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "outline": {
+                            "type": "boolean"
+                          },
+                          "selectedShape": {
+                            "enum": [
+                              "square",
+                              "rounded",
+                              "pill",
+                              "cut"
+                            ],
+                            "type": "string"
+                          },
+                          "selection": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "shape": {
+                            "enum": [
+                              "square",
+                              "rounded",
+                              "pill",
+                              "cut"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "menu": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "background": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "border": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "fillOpacity": {
+                            "maximum": 100,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "foreground": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "glass": {
+                            "type": "boolean"
+                          },
+                          "glow": {
+                            "type": "boolean"
+                          },
+                          "hover": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "outline": {
+                            "type": "boolean"
+                          },
+                          "selectedShape": {
+                            "enum": [
+                              "square",
+                              "rounded",
+                              "pill",
+                              "cut"
+                            ],
+                            "type": "string"
+                          },
+                          "selection": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "shape": {
+                            "enum": [
+                              "square",
+                              "rounded",
+                              "pill",
+                              "cut"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "menuItem": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "background": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "border": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "fillOpacity": {
+                            "maximum": 100,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "foreground": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "glass": {
+                            "type": "boolean"
+                          },
+                          "glow": {
+                            "type": "boolean"
+                          },
+                          "hover": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "outline": {
+                            "type": "boolean"
+                          },
+                          "selectedShape": {
+                            "enum": [
+                              "square",
+                              "rounded",
+                              "pill",
+                              "cut"
+                            ],
+                            "type": "string"
+                          },
+                          "selection": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "shape": {
+                            "enum": [
+                              "square",
+                              "rounded",
+                              "pill",
+                              "cut"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "picker": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "background": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "border": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "fillOpacity": {
+                            "maximum": 100,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "foreground": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "glass": {
+                            "type": "boolean"
+                          },
+                          "glow": {
+                            "type": "boolean"
+                          },
+                          "hover": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "outline": {
+                            "type": "boolean"
+                          },
+                          "selectedShape": {
+                            "enum": [
+                              "square",
+                              "rounded",
+                              "pill",
+                              "cut"
+                            ],
+                            "type": "string"
+                          },
+                          "selection": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "shape": {
+                            "enum": [
+                              "square",
+                              "rounded",
+                              "pill",
+                              "cut"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "pickerItem": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "background": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "border": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "fillOpacity": {
+                            "maximum": 100,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "foreground": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "glass": {
+                            "type": "boolean"
+                          },
+                          "glow": {
+                            "type": "boolean"
+                          },
+                          "hover": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "outline": {
+                            "type": "boolean"
+                          },
+                          "selectedShape": {
+                            "enum": [
+                              "square",
+                              "rounded",
+                              "pill",
+                              "cut"
+                            ],
+                            "type": "string"
+                          },
+                          "selection": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "shape": {
+                            "enum": [
+                              "square",
+                              "rounded",
+                              "pill",
+                              "cut"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "tab": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "background": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "border": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "fillOpacity": {
+                            "maximum": 100,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "foreground": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "glass": {
+                            "type": "boolean"
+                          },
+                          "glow": {
+                            "type": "boolean"
+                          },
+                          "hover": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "outline": {
+                            "type": "boolean"
+                          },
+                          "selectedShape": {
+                            "enum": [
+                              "square",
+                              "rounded",
+                              "pill",
+                              "cut"
+                            ],
+                            "type": "string"
+                          },
+                          "selection": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "shape": {
+                            "enum": [
+                              "square",
+                              "rounded",
+                              "pill",
+                              "cut"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "tabBar": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "background": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "border": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "fillOpacity": {
+                            "maximum": 100,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "foreground": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "glass": {
+                            "type": "boolean"
+                          },
+                          "glow": {
+                            "type": "boolean"
+                          },
+                          "hover": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "outline": {
+                            "type": "boolean"
+                          },
+                          "selectedShape": {
+                            "enum": [
+                              "square",
+                              "rounded",
+                              "pill",
+                              "cut"
+                            ],
+                            "type": "string"
+                          },
+                          "selection": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "shape": {
+                            "enum": [
+                              "square",
+                              "rounded",
+                              "pill",
+                              "cut"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "toast": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "background": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "border": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "fillOpacity": {
+                            "maximum": 100,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "foreground": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "glass": {
+                            "type": "boolean"
+                          },
+                          "glow": {
+                            "type": "boolean"
+                          },
+                          "hover": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "outline": {
+                            "type": "boolean"
+                          },
+                          "selectedShape": {
+                            "enum": [
+                              "square",
+                              "rounded",
+                              "pill",
+                              "cut"
+                            ],
+                            "type": "string"
+                          },
+                          "selection": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "shape": {
+                            "enum": [
+                              "square",
+                              "rounded",
+                              "pill",
+                              "cut"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "toolbar": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "background": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "border": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "fillOpacity": {
+                            "maximum": 100,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "foreground": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "glass": {
+                            "type": "boolean"
+                          },
+                          "glow": {
+                            "type": "boolean"
+                          },
+                          "hover": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "outline": {
+                            "type": "boolean"
+                          },
+                          "selectedShape": {
+                            "enum": [
+                              "square",
+                              "rounded",
+                              "pill",
+                              "cut"
+                            ],
+                            "type": "string"
+                          },
+                          "selection": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "shape": {
+                            "enum": [
+                              "square",
+                              "rounded",
+                              "pill",
+                              "cut"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "tooltip": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "background": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "border": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "fillOpacity": {
+                            "maximum": 100,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "foreground": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "glass": {
+                            "type": "boolean"
+                          },
+                          "glow": {
+                            "type": "boolean"
+                          },
+                          "hover": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "outline": {
+                            "type": "boolean"
+                          },
+                          "selectedShape": {
+                            "enum": [
+                              "square",
+                              "rounded",
+                              "pill",
+                              "cut"
+                            ],
+                            "type": "string"
+                          },
+                          "selection": {
+                            "description": "#RRGGBB",
+                            "maxLength": 7,
+                            "minLength": 7,
+                            "type": "string"
+                          },
+                          "shape": {
+                            "enum": [
+                              "square",
+                              "rounded",
+                              "pill",
+                              "cut"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      }
+                    },
+                    "type": "object"
                   },
                   "corners": {
                     "type": "boolean"
@@ -39976,6 +41638,14 @@
         "皮肤",
         "自定义皮肤",
         "三栏皮肤",
+        "控件样式",
+        "菜单样式",
+        "下拉菜单",
+        "选择器样式",
+        "标签页样式",
+        "弹窗样式",
+        "悬停颜色",
+        "选中颜色",
         "左右边栏",
         "左侧栏",
         "右侧栏",
@@ -40015,6 +41685,14 @@
         "generate theme",
         "skin",
         "custom skin",
+        "control styles",
+        "menu style",
+        "dropdown",
+        "picker style",
+        "tab style",
+        "dialog style",
+        "hover color",
+        "selection color",
         "navigation sidebar skin",
         "tool panel skin",
         "wallpaper",

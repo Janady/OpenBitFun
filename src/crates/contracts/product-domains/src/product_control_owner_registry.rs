@@ -90,6 +90,40 @@ fn theme_media() -> ProductControlValueSchema {
     }
 }
 
+fn skin_controls(shape: &Value, color: &Value) -> Value {
+    let style = json!({
+        "type": "object", "additionalProperties": false,
+        "properties": {
+            "shape": shape, "selectedShape": shape,
+            "background": color, "foreground": color, "border": color,
+            "hover": color, "selection": color,
+            "fillOpacity": {"type": "integer", "minimum": 0, "maximum": 100},
+            "outline": {"type": "boolean"}, "glass": {"type": "boolean"}, "glow": {"type": "boolean"}
+        }
+    });
+    let mut controls = json!({
+        "type": "object", "additionalProperties": false, "properties": {},
+        "description": "Optional root-only control overrides. Shape follows the local pane or skin. picker and pickerItem default to menu and menuItem. Rows inherit container text unless given a foreground or background. Set fillOpacity in percent. hover and selection are fill colors with automatic text contrast."
+    });
+    for slot in [
+        "menu",
+        "menuItem",
+        "picker",
+        "pickerItem",
+        "tabBar",
+        "tab",
+        "dialog",
+        "field",
+        "badge",
+        "tooltip",
+        "toast",
+        "toolbar",
+    ] {
+        controls["properties"][slot] = style.clone();
+    }
+    controls
+}
+
 fn custom_theme() -> ProductControlValueSchema {
     let color = json!({
         "type": "string", "minLength": 7, "maxLength": 7, "description": "#RRGGBB"
@@ -119,6 +153,7 @@ fn custom_theme() -> ProductControlValueSchema {
         pane["properties"][key] = color.clone();
     }
     pane["properties"]["selectedShape"] = shape.clone();
+    skin["properties"]["controls"] = skin_controls(&shape, &color);
     skin["properties"]["workspaceMedia"] = skin_media();
     skin["properties"]["composerShape"] = shape.clone();
     skin["properties"]["bubbleShape"] = shape;
@@ -2595,8 +2630,26 @@ mod tests {
         value["skin"]["auxiliary"] = json!({
             "cardShape":"pill", "outline":true, "media":value["skin"]["media"]
         });
+        value["skin"]["controls"] = json!({
+            "menu":{"shape":"cut","background":"#F0F0F0","foreground":"#111111","fillOpacity":100},
+            "menuItem":{"hover":"#123456","selection":"#32FEBA","selectedShape":"pill"},
+            "picker":{"border":"#001100","glass":true}, "pickerItem":{"outline":false},
+            "tabBar":{"glow":true}, "tab":{"fillOpacity":0},
+            "dialog":{}, "field":{}, "badge":{}, "tooltip":{}, "toast":{}, "toolbar":{}
+        });
         validate(&value).unwrap();
         for invalid in [
+            json!({"controls":{"menu":{"shape":"triangle"}}}),
+            json!({"controls":{"menu":{"hoverText":"#123456"}}}),
+            json!({"controls":{"tab":{"selectionText":"#123456"}}}),
+            json!({"controls":{"tabBar":{"fillOpacity":101}}}),
+            json!({"controls":{"pickerItem":{"fillOpacity":-1}}}),
+            json!({"controls":{"field":{"fillOpacity":0.5}}}),
+            json!({"controls":{"dialog":{"selection":"#ABC"}}}),
+            json!({"controls":{"tab":{"style":"color:red"}}}),
+            json!({"controls":{"unknown":{}}}),
+            json!({"navigation":{"controls":{}}}),
+            json!({"auxiliary":{"controls":{}}}),
             json!({"navigation":{"workspaceMedia":{"kind":"video","src":"https://example.com/loop.mp4"}}}),
             json!({"workspaceMedia":{"src":"https://example.com/loop.mp4"}}),
             json!({"navigation":{"palette":{}}}),

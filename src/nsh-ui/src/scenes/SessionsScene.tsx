@@ -554,7 +554,7 @@ import { searchOpen, searchRevealTurn } from "../globalSearchStore";
 import { RemoteWorkspaceStatusBanner } from "../ui/RemoteWorkspaceStatusBanner";
 import { agentModeIcon, Icon, type IconName } from "../ui/icons";
 import { CHAT_COMPOSER_MAX_LINES, ChatComposer, chatComposerMetrics } from "../ui/ChatComposer";
-import { skinSurfaceStyle } from "../ui/skinStyle";
+import { skinPaint, skinSurfaceStyle } from "../ui/skinStyle";
 import { nativeIOSPhone } from "../ui/phone/phoneTokens";
 import { SessionReferenceChip } from "../ui/SessionReferenceChip";
 import { PromptReferenceText } from "../ui/PromptReferenceText";
@@ -1288,6 +1288,7 @@ function overlayPopoverStyle(maxWidth: number): ViewStyle {
     borderWidth: 0,
     backgroundColor: palette().popoverBg,
     boxShadow: palette().shadowOverlay,
+    ...skinPaint("picker").style,
   };
 }
 
@@ -1329,17 +1330,31 @@ function singleLinePopoverRowStyle(highlighted = false, disabled = false): ViewS
   };
 }
 
-function popoverRowHoverStyle(disabled = false): ViewStyle {
-  return { backgroundColor: disabled ? "transparent" : listRowHoverBg() };
+function popoverRowActiveStyle(paint: ReturnType<typeof skinPaint>): ViewStyle {
+  return { backgroundColor: paint.style?.backgroundColor ?? palette().buttonSecondaryHover };
 }
 
-function popoverRowActiveStyle(): ViewStyle {
-  return { backgroundColor: palette().buttonSecondaryHover };
+// Native hoverStyle cannot recolor child text and glyphs. Keep a single
+// state for the item's fill, ink and any keyboard highlight.
+function usePickerPaint(
+  state: () => NonNullable<Parameters<typeof skinPaint>[1]> = () => ({}),
+  role: "pickerItem" | "badge" | "tab" = "pickerItem",
+) {
+  const hovered = signal(false);
+  const paint = computed(() => {
+    const value = state();
+    return skinPaint(role, { ...value, hovered: value.hovered || hovered() });
+  });
+  return {
+    paint,
+    pointer: { onMouseEnter: () => hovered.set(true), onMouseLeave: () => hovered.set(false) },
+    hover: () => paint().style?.backgroundColor ? undefined : { backgroundColor: listRowHoverBg() },
+  };
 }
 
 /** The current value of a picker: a check on the title line. */
-function PopoverCheck() {
-  return <Icon name="check" size={13} color={palette().accent} />;
+function PopoverCheck(props: { ink?: string } = {}) {
+  return <Icon name="check" size={13} color={props.ink ?? palette().accent} />;
 }
 
 /** Keycap for keyboard cues inside ChatInput popovers (`↵`, `Tab`, `↑↓`, `Esc`). */
@@ -1357,11 +1372,12 @@ function PopoverKeycap(props: { label: string; elevated?: boolean }) {
         alignItems: "center",
         justifyContent: "center",
         flexShrink: 0,
+        ...skinPaint("badge").style,
       }}
     >
       <Text
         style={{
-          color: props.elevated ? palette().textMuted : palette().textSecondary,
+          color: skinPaint("badge").ink ?? (props.elevated ? palette().textMuted : palette().textSecondary),
           fontSize: textSize(11),
           lineHeight: textLineHeight(11, 1.15),
           fontWeight: "400",
@@ -1420,7 +1436,7 @@ function PopoverKeyHintBar(props: { text: string }) {
             </If>
             <Text
               style={{
-                color: palette().textElevatedMuted,
+                color: skinPaint("picker").ink ?? palette().textElevatedMuted,
                 fontSize: textSize(11),
                 lineHeight: textLineHeight(11, 1.3),
                 fontWeight: "400",
@@ -1457,7 +1473,7 @@ function PopoverSectionHeader(props: { label: string; count?: number; first?: bo
         style={{
           flex: 1,
           minWidth: 0,
-          color: palette().textMuted,
+          color: skinPaint("picker").ink ?? palette().textMuted,
           opacity: props.compact ? 0.78 : 1,
           fontSize: textSize(labelSize),
           fontWeight: uiFontWeight("500"),
@@ -1473,7 +1489,7 @@ function PopoverSectionHeader(props: { label: string; count?: number; first?: bo
         <Text
           style={{
             flexShrink: 0,
-            color: palette().textMuted,
+            color: skinPaint("picker").ink ?? palette().textMuted,
             fontSize: textSize(labelSize),
             lineHeight: textLineHeight(labelSize, 1.3),
             fontVariant: ["tabular-nums"],
@@ -6236,6 +6252,7 @@ function SlashCommandRow(props: {
   selected: () => boolean;
   accessibilityLabel: string;
   onPress: () => void;
+  option: ReturnType<typeof usePickerPaint>;
   children: JSX.Element;
 }) {
   const { ref, onLayout } = usePopoverRowReveal(props.selected);
@@ -6247,6 +6264,7 @@ function SlashCommandRow(props: {
       accessibilityLabel={props.accessibilityLabel}
       accessibilityState={{ selected: props.selected() }}
       onPress={props.onPress}
+      {...props.option.pointer}
       style={{
         flexDirection: "row",
         alignItems: "center",
@@ -6259,9 +6277,10 @@ function SlashCommandRow(props: {
         cursor: "pointer",
         userSelect: "none",
         ...paintTransition(MOTION_DURATION.fast),
+        ...props.option.paint().style,
       }}
-      hoverStyle={popoverRowHoverStyle()}
-      activeStyle={popoverRowActiveStyle()}
+      hoverStyle={props.option.hover()}
+      activeStyle={popoverRowActiveStyle(props.option.paint())}
     >
       {props.children}
     </View>
@@ -6298,19 +6317,20 @@ function SlashCommandSurface(props: { placement: Placement; maxHeight?: number; 
                   {(row, index) => {
                     const content = () => slashPickerRowContent(row());
                     const selected = () => section().offset + index() === slash.selectedIndex();
+                    const option = usePickerPaint(() => ({ selected: selected() }));
                     return (
                       <SlashCommandRow accessibilityLabel={prefix + content().id}
-                        selected={selected}
+                        selected={selected} option={option}
                         onPress={() => slash.select(row())}>
                         <Icon
                           name={content().icon}
                           size={14}
-                          color={selected() ? palette().accent : palette().textMuted}
+                          color={option.paint().ink ?? (selected() ? palette().accent : palette().textMuted)}
                         />
                         <Text
                           style={{
                             flexShrink: 0,
-                            color: palette().text,
+                            color: option.paint().ink ?? palette().text,
                             fontSize: textSize(13),
                             lineHeight: textLineHeight(13, 1.3),
                             fontWeight: uiFontWeight("500"),
@@ -6324,7 +6344,7 @@ function SlashCommandSurface(props: { placement: Placement; maxHeight?: number; 
                             style={{
                               flex: 1,
                               minWidth: 0,
-                              color: palette().textMuted,
+                              color: option.paint().ink ?? palette().textMuted,
                               fontSize: textSize(12),
                               lineHeight: textLineHeight(12, 1.3),
                               numberOfLines: 1,
@@ -6608,6 +6628,7 @@ function ComposerPermissionShield(props: {
       : props.pane === 1
         ? !permissionModeTarget()?.btw && permissionModeTarget()?.sessionId === props.sessionId()
         : !permissionModeTarget());
+  const trigger = usePickerPaint(() => ({ selected: pickerActive(), danger: isFullAccess() }), "badge");
   return (
     <If when={permissionModeControl() === true && permissionModeSupported(props.sessionId(), props.deviceId?.())}>
       <View
@@ -6620,8 +6641,8 @@ function ComposerPermissionShield(props: {
           />
         }
         onPress={props.onPress}
-        onMouseEnter={() => props.onHoverChange?.(true)}
-        onMouseLeave={() => props.onHoverChange?.(false)}
+        onMouseEnter={() => { trigger.pointer.onMouseEnter(); props.onHoverChange?.(true); }}
+        onMouseLeave={() => { trigger.pointer.onMouseLeave(); props.onHoverChange?.(false); }}
         style={{
           flexDirection: "row",
           alignItems: "center",
@@ -6639,8 +6660,9 @@ function ComposerPermissionShield(props: {
           cursor: "pointer",
           userSelect: "none",
           ...pressTransition(MOTION_DURATION.fast),
+          ...trigger.paint().style,
         }}
-        hoverStyle={{
+        hoverStyle={trigger.paint().style?.backgroundColor ? undefined : {
           backgroundColor: props.embedded && !touch() ? palette().panelRaised : palette().surfaceSubtle,
         }}
         activeStyle={tactileActiveStyle(0.95)}
@@ -6659,12 +6681,12 @@ function ComposerPermissionShield(props: {
             <Icon
               name={permissionModeIcon(mode())}
               size={COMPOSER_CONTROL_ICON_SIZE}
-              color={permissionModeTint(mode(), palette().textMuted)}
+              color={permissionModeTint(mode(), trigger.paint().ink ?? skinPaint("toolbar").ink ?? palette().textMuted)}
             />
           </View>
         </MorphSlot>
         <If when={props.showLabel}>
-          <Text style={textStyle("caption", { color: palette().textSecondary })}>{permissionModeLabel(mode())}</Text>
+          <Text style={textStyle("caption", { color: trigger.paint().ink ?? skinPaint("toolbar").ink ?? palette().textSecondary })}>{permissionModeLabel(mode())}</Text>
         </If>
       </View>
     </If>
@@ -6718,6 +6740,9 @@ function PermissionModeSurface(props: { placement: Placement; align: "start" | "
           {row => {
             const key = String(row().mode);
             const detail = () => tr(row().detailKey);
+            const option = computed(() => skinPaint("pickerItem", {
+              selected: permissionRowCurrent(row().mode), hovered: hoveredKey() === key,
+            }));
             return (
               <View
                 role="button"
@@ -6737,16 +6762,17 @@ function PermissionModeSurface(props: { placement: Placement; align: "start" | "
                   }
                   void chooseSessionPermissionMode(row().mode, target ?? undefined);
                 }}
-                style={singleLinePopoverRowStyle()}
-                activeStyle={popoverRowActiveStyle()}
+                style={[singleLinePopoverRowStyle(), option().style]}
+                activeStyle={popoverRowActiveStyle(option())}
                 focusVisibleStyle={focusRingStyle(-1)}
               >
                 <ListRowContent
                   icon={row().icon}
+                  titleColor={option().ink}
                   iconColor={
                     row().mode === null
-                      ? palette().textSecondary
-                      : permissionModeTint(row().mode!, palette().textSecondary)
+                      ? option().ink ?? palette().textSecondary
+                      : permissionModeTint(row().mode!, option().ink ?? palette().textSecondary)
                   }
                   title={
                     row().mode === null
@@ -6754,7 +6780,7 @@ function PermissionModeSurface(props: { placement: Placement; align: "start" | "
                       : tr(row().labelKey)
                   }
                   titleWeight={permissionRowCurrent(row().mode) ? selectedRowFontWeight() : "400"}
-                  trailing={permissionRowCurrent(row().mode) ? <PopoverCheck /> : undefined}
+                  trailing={permissionRowCurrent(row().mode) ? <PopoverCheck ink={option().ink} /> : undefined}
                 />
               </View>
             );
@@ -8501,6 +8527,7 @@ function SessionComposer(props: SessionComposerProps) {
                     justifyContent: showAgentTrigger() ? "flex-start" : "center",
                     minWidth: 0,
                     gap: space.xs,
+                    ...skinPaint("toolbar").style,
                   }}
                 >
                   <View
@@ -8540,7 +8567,7 @@ function SessionComposer(props: SessionComposerProps) {
                       <Icon
                         name="plus"
                         size={COMPOSER_CONTROL_ICON_SIZE}
-                        color={localPlusOpen() ? palette().text : palette().textSecondary}
+                        color={skinPaint("toolbar").ink ?? (localPlusOpen() ? palette().text : palette().textSecondary)}
                       />
                     </View>
                   </View>
@@ -8639,6 +8666,7 @@ function SessionComposer(props: SessionComposerProps) {
                           minWidth: 0,
                           maxWidth: "100%",
                           gap: space.xs,
+                          ...skinPaint("toolbar").style,
                         }}
                       >
                         <If when={showModelTrigger()}>
@@ -8677,6 +8705,7 @@ function SessionComposer(props: SessionComposerProps) {
                         justifyContent: showPermissionTrigger() ? "flex-start" : "center",
                         flexShrink: 0,
                         gap: space.xs,
+                        ...skinPaint("toolbar").style,
                       }}
                     >
                       {permissionTrigger(true)}
@@ -9051,14 +9080,16 @@ function AgentPickerTrigger(props: {
   const modeLabel = () => agentLabel(modeType(), choice()?.label);
   const label = props.accessibilityLabel ?? "agent-picker";
   const openHere = () => agentPickerOpen() && (agentPickerTarget()?.pane ?? 0) === props.pane;
+  const trigger = usePickerPaint(() => ({ selected: openHere() }), "badge");
+  const ink = () => trigger.paint().ink ?? skinPaint("toolbar").ink;
   return (
     <View
       ref={bindTrigger}
       role="button"
       accessibilityLabel={label}
       tooltip={isFleetAcpChoice(choice()) ? <TooltipBubble text={choice()?.description || modeLabel()} /> : undefined}
-      onMouseEnter={() => props.onHoverChange?.(true)}
-      onMouseLeave={() => props.onHoverChange?.(false)}
+      onMouseEnter={() => { trigger.pointer.onMouseEnter(); props.onHoverChange?.(true); }}
+      onMouseLeave={() => { trigger.pointer.onMouseLeave(); props.onHoverChange?.(false); }}
       onPress={() => {
         props.onFocusPane?.();
         if (openHere()) {
@@ -9096,19 +9127,21 @@ function AgentPickerTrigger(props: {
         cursor: "pointer",
         userSelect: "none",
         ...pressTransition(MOTION_DURATION.fast),
+        ...skinSurfaceStyle("button", { quiet: true }),
+        ...trigger.paint().style,
       }}
-      hoverStyle={{
+      hoverStyle={trigger.paint().style?.backgroundColor ? undefined : {
         backgroundColor: props.embedded ? palette().panelRaised : palette().surfaceSubtle,
       }}
       activeStyle={tactileActiveStyle(0.96)}
       focusVisibleStyle={focusRingStyle(-1)}
     >
-      <Icon name={agentModeIcon(modeType())} size={COMPOSER_CONTROL_ICON_SIZE} color={openHere() ? palette().accent : palette().textMuted} />
+      <Icon name={agentModeIcon(modeType())} size={COMPOSER_CONTROL_ICON_SIZE} color={ink() ?? (openHere() ? palette().accent : palette().textMuted)} />
       <Text
         style={{
           flexShrink: 1,
           minWidth: 0,
-          color: props.embedded ? palette().text : palette().textSecondary,
+          color: ink() ?? (props.embedded ? palette().text : palette().textSecondary),
           fontSize: textSize(13),
           lineHeight: textLineHeight(13, 1.3),
           fontWeight: "400",
@@ -9449,6 +9482,15 @@ function ModelPickerTrigger(props: {
           deviceId: props.deviceId ? props.deviceId() : activeSessionDevice(),
           workspaceId: props.workspaceId ? props.workspaceId() : activeWorkspaceId(),
         };
+  const openHere = () => {
+    if (!modelPickerOpen()) return false;
+    const target = modelPickerTarget();
+    if (!target) return props.primary;
+    return props.btwMode ? target.kind === "btw"
+      : target.kind === "session" && target.sessionId === (props.sessionId ? props.sessionId() : activeSessionId());
+  };
+  const trigger = usePickerPaint(() => ({ selected: openHere() }), "badge");
+  const ink = () => trigger.paint().ink ?? skinPaint("toolbar").ink;
   const modelNameMaxWidth = () =>
     Math.round((props.compact() ? 140 : 248) * (textSize(13) / 13));
   return (
@@ -9465,8 +9507,8 @@ function ModelPickerTrigger(props: {
         ref={bindTrigger}
         role="button"
         accessibilityLabel={props.modelAccessibilityLabel ?? "bot-capsule-trigger"}
-        onMouseEnter={() => props.onHoverChange?.(true)}
-        onMouseLeave={() => props.onHoverChange?.(false)}
+        onMouseEnter={() => { trigger.pointer.onMouseEnter(); props.onHoverChange?.(true); }}
+        onMouseLeave={() => { trigger.pointer.onMouseLeave(); props.onHoverChange?.(false); }}
         onPress={() => {
           props.onFocusPane?.();
           modelPickerTarget.set(currentTarget());
@@ -9500,33 +9542,27 @@ function ModelPickerTrigger(props: {
           flexDirection: "row",
           alignItems: "center",
           gap: space.chip,
-          backgroundColor: (() => {
-            if (compactLayout() || !modelPickerOpen()) return "transparent";
-            const t = modelPickerTarget();
-            const openHere = !t
-              ? props.primary
-              : props.btwMode
-                ? t.kind === "btw"
-                : t.kind === "session" && t.sessionId === (props.sessionId ? props.sessionId() : activeSessionId());
-            if (!openHere) return "transparent";
-            return props.embedded ? palette().panelRaised : palette().surfaceSubtle;
-          })(),
+          backgroundColor: !compactLayout() && openHere()
+            ? props.embedded ? palette().panelRaised : palette().surfaceSubtle
+            : "transparent",
           cursor: "pointer",
           userSelect: "none",
           ...pressTransition(MOTION_DURATION.fast),
+          ...skinSurfaceStyle("button", { quiet: true }),
+          ...trigger.paint().style,
         }}
-        hoverStyle={compactLayout() ? undefined : { backgroundColor: props.embedded ? palette().panelRaised : palette().surfaceSubtle }}
+        hoverStyle={compactLayout() || trigger.paint().style?.backgroundColor ? undefined : { backgroundColor: props.embedded ? palette().panelRaised : palette().surfaceSubtle }}
         activeStyle={tactileActiveStyle(0.96)}
         focusVisibleStyle={focusRingStyle(-1)}
       >
-        <If when={compactLayout()}>
+        <If when={compactLayout() && !trigger.paint().style?.backgroundColor}>
           <ControlBackground maxHeight={layout.phoneActionHeight} style={{ backgroundColor: palette().surfaceSubtle, borderRadius: radii.md, borderCurve: "continuous" }} />
         </If>
         <Text
           style={{
             flexShrink: 1,
             minWidth: 0,
-            color: palette().text,
+            color: ink() ?? palette().text,
             maxWidth: modelNameMaxWidth(),
             fontSize: textSize(13),
             lineHeight: textLineHeight(13, 1.3),
@@ -9555,7 +9591,7 @@ function ModelPickerTrigger(props: {
               <Text
                 style={{
                   flexShrink: 0,
-                  color: palette().textMuted,
+                  color: ink() ?? palette().textMuted,
                   fontSize: textSize(12),
                   lineHeight: textLineHeight(12, 1.3),
                   fontWeight: "400",
@@ -9648,11 +9684,13 @@ function MentionHitRow(props: {
 }) {
   const { ref, onLayout } = usePopoverRowReveal(() => props.selected() && props.open());
   const meta = () => mentionHitInlineMeta(props.hit());
+  const option = usePickerPaint(() => ({ selected: props.selected() }));
   const stackDevice = () => Boolean(props.hit().acpDeviceName && compactLayout());
   return (
     <View
       ref={ref}
       onLayout={onLayout}
+      {...option.pointer}
       style={{
         flexDirection: "row",
         alignItems: "center",
@@ -9661,8 +9699,9 @@ function MentionHitRow(props: {
         borderCurve: "continuous",
         backgroundColor: props.selected() ? listRowHoverBg() : "transparent",
         ...paintTransition(MOTION_DURATION.fast),
+        ...option.paint().style,
       }}
-      hoverStyle={{ backgroundColor: listRowHoverBg() }}
+      hoverStyle={option.hover()}
     >
       <View
         role="button"
@@ -9690,7 +9729,7 @@ function MentionHitRow(props: {
         <Icon
           name={mentionAcpModelTarget() ? "cpu" : mentionHitIcon(props.hit())}
           size={14}
-          color={mentionHitIconTint(props.hit(), props.selected())}
+          color={option.paint().ink ?? mentionHitIconTint(props.hit(), props.selected())}
         />
         <View style={{
           minWidth: 0, flexShrink: 1, flexDirection: stackDevice() ? "column" : "row",
@@ -9700,7 +9739,7 @@ function MentionHitRow(props: {
             style={{
               flexShrink: 1,
               minWidth: 0,
-              color: palette().text,
+              color: option.paint().ink ?? palette().text,
               fontSize: textSize(13),
               lineHeight: textLineHeight(13, 1.3),
               fontWeight: uiFontWeight("500"),
@@ -9717,7 +9756,7 @@ function MentionHitRow(props: {
             style={{
               flex: 1,
               minWidth: 0,
-              color: tintedInk(palette().textMuted, 0.72),
+              color: option.paint().ink ?? tintedInk(palette().textMuted, 0.72),
               fontSize: textSize(12),
               lineHeight: textLineHeight(12, 1.3),
               numberOfLines: 1,
@@ -9986,11 +10025,12 @@ function MentionPopoverSurface(props: { placement: Placement; maxHeight?: number
         />
       </If>
       <If when={inline() && !drilledIn() && !acpTarget()}>
-        <Scroll wheelLineHeight={desktopWheelLineHeight()} testID="mention-tab-strip" horizontal smoothWheel scrollbar={false} style={{ width: "100%", minWidth: 0, flexShrink: 0 }}
+        <Scroll wheelLineHeight={desktopWheelLineHeight()} testID="mention-tab-strip" horizontal smoothWheel scrollbar={false} style={{ width: "100%", minWidth: 0, flexShrink: 0, ...skinPaint("tabBar").style }}
           contentStyle={{ flexDirection: "row", alignItems: "center", gap: space.hair, paddingHorizontal: space.xs, paddingVertical: space.hair }}>
           <Each of={mentionInlineTabs} key={tab => tab.value}>
             {tab => {
               const active = () => mentionSource() === tab().value;
+              const option = usePickerPaint(() => ({ selected: active() }), "tab");
               const { ref, onLayout } = usePopoverRowReveal(() => active() && open(), "horizontal");
               return (
                 <View
@@ -9999,6 +10039,7 @@ function MentionPopoverSurface(props: { placement: Placement; maxHeight?: number
                   role="button"
                   focusable={false}
                   testID={tab().testID}
+                  {...option.pointer}
                   accessibilityLabel={tr(tab().label)}
                   accessibilityState={{ selected: active() }}
                   onPress={() => {
@@ -10018,16 +10059,17 @@ function MentionPopoverSurface(props: { placement: Placement; maxHeight?: number
                     cursor: "pointer",
                     userSelect: "none",
                     ...paintTransition(MOTION_DURATION.fast),
+                    ...option.paint().style,
                   }}
-                  hoverStyle={compactLayout() ? undefined : { backgroundColor: active() ? palette().surfaceTertiary : palette().surfaceSubtle }}
+                  hoverStyle={compactLayout() || option.paint().style?.backgroundColor ? undefined : { backgroundColor: active() ? palette().surfaceTertiary : palette().surfaceSubtle }}
                   activeStyle={tactileActiveStyle(0.96)}
                 >
-                  <If when={compactLayout() && active()}>
+                  <If when={compactLayout() && active() && !option.paint().style?.backgroundColor}>
                     <ControlBackground maxHeight={layout.phoneTabHeight} style={{ backgroundColor: palette().surfaceTertiary, borderRadius: radii.md, borderCurve: "continuous" }} />
                   </If>
                   <Text
                     style={{
-                      color: active() ? palette().text : palette().textMuted,
+                      color: option.paint().ink ?? (active() ? palette().text : palette().textMuted),
                       fontSize: textSize(12),
                       lineHeight: textLineHeight(12, 1.3),
                       fontWeight: active() ? selectedRowFontWeight() : "400",
@@ -10048,23 +10090,26 @@ function MentionPopoverSurface(props: { placement: Placement; maxHeight?: number
             <Each of={mentionSourceRows} key={row => row.id}>
               {(row, idx) => {
                 const selected = () => idx() === mentionSelectedIndex();
+                const option = usePickerPaint(() => ({ selected: selected() }));
                 const { ref, onLayout } = usePopoverRowReveal(() => selected() && open());
                 return (
                   <View role="button" focusable={false} testID={`mention-source-${row().id}`}
-                    ref={ref} onLayout={onLayout}
+                    ref={ref} onLayout={onLayout} {...option.pointer}
                     accessibilityLabel={tr(row().label)} onPress={() => selectMentionSourceRow(row().id)}
                     accessibilityState={{ selected: selected() }}
                     style={{
                       ...singleLinePopoverRowStyle(selected()),
+                      ...option.paint().style,
                       gap: space.sm,
                     }}
-                    hoverStyle={popoverRowHoverStyle()}
-                    activeStyle={popoverRowActiveStyle()}
+                    hoverStyle={option.hover()}
+                    activeStyle={popoverRowActiveStyle(option.paint())}
                   >
                     <View style={{ flex: 1, minWidth: 0 }}>
-                      <ListRowContent title={tr(row().label)} icon={row().icon} iconColor={palette().textSecondary} titleWeight="400" />
+                      <ListRowContent title={tr(row().label)} titleColor={option.paint().ink} icon={row().icon}
+                        iconColor={option.paint().ink ?? palette().textSecondary} titleWeight="400" />
                     </View>
-                    <If when={row().id !== "images"}><Icon name="chevron-right" size={12} color={palette().textMuted} /></If>
+                    <If when={row().id !== "images"}><Icon name="chevron-right" size={12} color={option.paint().ink ?? palette().textMuted} /></If>
                   </View>
                 );
               }}
@@ -10361,7 +10406,7 @@ function QuickActionsSurface(props: { placement: Placement }) {
     >
       <Text
         style={{
-          color: palette().textMuted,
+          color: skinPaint("picker").ink ?? palette().textMuted,
           fontSize: textSize(12),
           lineHeight: textLineHeight(12, 1.3),
           fontWeight: uiFontWeight("500"),
@@ -10385,7 +10430,7 @@ function QuickActionsSurface(props: { placement: Placement }) {
       </View>
       <Text
         style={{
-          color: palette().textElevatedMuted,
+          color: skinPaint("picker").ink ?? palette().textElevatedMuted,
           fontSize: textSize(12),
           lineHeight: textLineHeight(12, 1.35),
         }}
@@ -10429,6 +10474,7 @@ function AgentRow(props: {
   const rowDisabled = () =>
     props.locked() || (!props.onHandoff && !current() && !needsSetup() && props.choice.switchable === false);
   const rowDimmed = () => rowDisabled() && !current();
+  const option = usePickerPaint(() => ({ selected: current(), disabled: rowDimmed() }));
   return (
     <View
       role="button"
@@ -10437,7 +10483,8 @@ function AgentRow(props: {
       accessibilityDescription={detail() || undefined}
       accessibilityState={{ selected: current(), disabled: rowDisabled() }}
       tooltip={detail() ? <TooltipBubble shape="soft" text={detail()} placement={props.tooltipPlacement ?? "right"} /> : undefined}
-      onMouseEnter={props.onHover}
+      onMouseEnter={() => { option.pointer.onMouseEnter(); props.onHover?.(); }}
+      onMouseLeave={option.pointer.onMouseLeave}
       onLayout={props.onRowLayout ? event => props.onRowLayout?.(event.bounds.origin.y, event.bounds.size.height) : undefined}
       onPress={() => {
         if (rowDisabled()) return;
@@ -10456,15 +10503,17 @@ function AgentRow(props: {
       }}
       style={{
         ...singleLinePopoverRowStyle(false, rowDimmed()),
+        ...option.paint().style,
         cursor: rowDisabled() ? (current() ? "default" : "not-allowed") : "pointer",
       }}
-      hoverStyle={props.slidingHighlight || rowDisabled() ? undefined : popoverRowHoverStyle()}
-      activeStyle={rowDisabled() ? {} : popoverRowActiveStyle()}
+      hoverStyle={props.slidingHighlight || rowDisabled() ? undefined : option.hover()}
+      activeStyle={rowDisabled() ? {} : popoverRowActiveStyle(option.paint())}
       focusVisibleStyle={focusRingStyle(-1)}
     >
       <ListRowContent
-        leading={<Icon name={agentModeIcon(props.choice.id)} size={POPOVER_ICON_SIZE} color={palette().textMuted} />}
+        leading={<Icon name={agentModeIcon(props.choice.id)} size={POPOVER_ICON_SIZE} color={option.paint().ink ?? palette().textMuted} />}
         title={label()}
+        titleColor={option.paint().ink}
         titleWeight={current() ? selectedRowFontWeight() : "400"}
         trailing={
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 0 }}>
@@ -10477,7 +10526,7 @@ function AgentRow(props: {
             </If>
             <If when={current()}>
               <View accessibilityLabel={`✓ ${label()}`} style={{ flexShrink: 0 }}>
-                <PopoverCheck />
+                <PopoverCheck ink={option.paint().ink} />
               </View>
             </If>
           </View>
@@ -10499,33 +10548,36 @@ function AgentSubmenuTriggerRow(props: {
   onMouseLeave: () => void;
   onPress: () => void;
 }) {
+  const option = usePickerPaint(() => ({ selected: props.selected, hovered: props.expanded }));
   return (
     <View
       ref={props.onRef}
       role="button"
       accessibilityLabel={`agent-submenu-${props.kind}`}
       accessibilityState={{ expanded: props.expanded, selected: props.selected }}
-      onMouseEnter={props.onMouseEnter}
-      onMouseLeave={props.onMouseLeave}
+      onMouseEnter={() => { option.pointer.onMouseEnter(); props.onMouseEnter(); }}
+      onMouseLeave={() => { option.pointer.onMouseLeave(); props.onMouseLeave(); }}
       onLayout={event => props.onRowLayout(event.bounds.origin.y, event.bounds.size.height)}
       onPress={props.onPress}
-      style={singleLinePopoverRowStyle()}
-      activeStyle={popoverRowActiveStyle()}
+      style={[singleLinePopoverRowStyle(), option.paint().style]}
+      activeStyle={popoverRowActiveStyle(option.paint())}
       focusVisibleStyle={focusRingStyle(-1)}
     >
       <ListRowContent
         icon={props.icon}
+        iconColor={option.paint().ink}
+        titleColor={option.paint().ink}
         title={props.label}
         titleWeight={props.selected ? selectedRowFontWeight() : "400"}
         trailing={
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 0 }}>
             <If when={props.selected}>
-              <PopoverCheck />
+              <PopoverCheck ink={option.paint().ink} />
             </If>
             <Icon
               name="chevron-right"
               size={12}
-              color={props.expanded || props.selected ? palette().textSecondary : palette().textMuted}
+              color={option.paint().ink ?? (props.expanded || props.selected ? palette().textSecondary : palette().textMuted)}
             />
           </View>
         }
@@ -10546,6 +10598,7 @@ function AgentSubmenuContent(props: {
   tooltipPlacement?: () => Placement;
 }) {
   const hoveredKey = signal<string | null>(null);
+  const manage = usePickerPaint();
   const rowRects = createRowMetrics();
   effect(() => {
     props.kind();
@@ -10632,7 +10685,7 @@ function AgentSubmenuContent(props: {
         >
           <Text
             style={{
-              color: palette().textMuted,
+              color: skinPaint("picker").ink ?? palette().textMuted,
               fontSize: textSize(12),
               lineHeight: textLineHeight(12, 1.4),
             }}
@@ -10652,7 +10705,7 @@ function AgentSubmenuContent(props: {
         />
         <If when={remote()}>
           <If when={sshAcp()} else={
-            <Text style={textStyle("caption", { color: palette().textMuted })}>
+            <Text style={textStyle("caption", { color: skinPaint("picker").ink ?? palette().textMuted })}>
               {tr("sessions.sshAcpDisconnected")}
             </Text>
           }>
@@ -10663,17 +10716,20 @@ function AgentSubmenuContent(props: {
           <View
             role="button"
             accessibilityLabel="agent-picker-manage-acp"
+            {...manage.pointer}
             onPress={() => {
               closePickers();
               openDeviceSettings("external-agents", props.settingsDeviceId());
             }}
-            style={singleLinePopoverRowStyle()}
-            hoverStyle={popoverRowHoverStyle()}
-            activeStyle={popoverRowActiveStyle()}
+            style={[singleLinePopoverRowStyle(), manage.paint().style]}
+            hoverStyle={manage.hover()}
+            activeStyle={popoverRowActiveStyle(manage.paint())}
             focusVisibleStyle={focusRingStyle(-1)}
           >
             <ListRowContent
               icon="settings"
+              iconColor={manage.paint().ink}
+              titleColor={manage.paint().ink}
               title={tr("sessions.agentManageExternal")}
               titleWeight="400"
             />
@@ -10801,6 +10857,7 @@ function AcpHandoffPicker(props: { target: AgentPickerTarget; placement: Placeme
 
 function AgentPickerSurface(props: { placement: Placement }) {
   const hoveredKey = signal<string | null>(null);
+  const back = usePickerPaint();
   const rowRects = createRowMetrics();
   const hoveredSubmenu = signal<AgentSubmenuKind | null>(null);
   const pinnedSubmenu = signal<AgentSubmenuKind | null>(null);
@@ -11047,14 +11104,17 @@ function AgentPickerSurface(props: { placement: Placement }) {
             <View
               role="button"
               accessibilityLabel="agent-submenu-back"
+              {...back.pointer}
               onPress={() => mobileSubmenu.set(null)}
-              style={singleLinePopoverRowStyle()}
-              hoverStyle={popoverRowHoverStyle()}
-              activeStyle={popoverRowActiveStyle()}
+              style={[singleLinePopoverRowStyle(), back.paint().style]}
+              hoverStyle={back.hover()}
+              activeStyle={popoverRowActiveStyle(back.paint())}
               focusVisibleStyle={focusRingStyle(-1)}
             >
               <ListRowContent
                 icon="chevron-left"
+                iconColor={back.paint().ink}
+                titleColor={back.paint().ink}
                 title={mobileSubmenuTitle(activeMobile())}
                 titleWeight="500"
               />
@@ -11405,11 +11465,11 @@ function AcpOptionsSurface(props: {
       ]}
     >
       <View style={{ paddingHorizontal: POPOVER_ROW_PADDING_X, paddingTop: space.xs }}>
-        <Text style={{ ...textStyle("label", { color: palette().text }), fontWeight: uiFontWeight("500") }}>
+        <Text style={{ ...textStyle("label", { color: skinPaint("picker").ink ?? palette().text }), fontWeight: uiFontWeight("500") }}>
           {tr("sessions.acpOptionsTitle", { name: name() })}
         </Text>
         <If when={isFleetAcpChoice(choice())}>
-          <Text style={textStyle("caption", { color: palette().textSecondary })}>
+          <Text style={textStyle("caption", { color: skinPaint("picker").ink ?? palette().textSecondary })}>
             {tr("sessions.fleetAcpWorkspaceHint")}
           </Text>
         </If>
@@ -11426,7 +11486,7 @@ function AcpOptionsSurface(props: {
                 when={(options()?.availableModels.length ?? 0) > 0}
                 else={
                   <View style={{ paddingHorizontal: POPOVER_ROW_PADDING_X, paddingVertical: space.xs }}>
-                    <Text style={textStyle("caption", { color: palette().textMuted })}>
+                    <Text style={textStyle("caption", { color: skinPaint("picker").ink ?? palette().textMuted })}>
                       {tr("sessions.acpNoSelectableModels", { name: name() })}
                     </Text>
                   </View>
@@ -11435,10 +11495,12 @@ function AcpOptionsSurface(props: {
                 <Each of={options()?.availableModels ?? []} key={m => m.id}>
                   {model => {
                     const selected = () => options()?.currentModelId === model().id;
+                    const option = usePickerPaint(() => ({ selected: selected(), disabled: loading() }));
                     return (
                       <View
                         role="button"
                         accessibilityLabel={`acp-model-option-${model().id}`}
+                        {...option.pointer}
                         accessibilityState={{ selected: selected() }}
                         onPress={() => {
                           if (!loading()) {
@@ -11451,17 +11513,19 @@ function AcpOptionsSurface(props: {
                             );
                           }
                         }}
-                        style={popoverRowStyle()}
-                        hoverStyle={popoverRowHoverStyle()}
-                        activeStyle={popoverRowActiveStyle()}
+                        style={[popoverRowStyle(), option.paint().style]}
+                        hoverStyle={option.hover()}
+                        activeStyle={popoverRowActiveStyle(option.paint())}
                         focusVisibleStyle={focusRingStyle(-1)}
                       >
                         <ListRowContent
                           icon="cpu"
+                          iconColor={option.paint().ink}
+                          titleColor={option.paint().ink}
                           title={model().name || model().id}
                           titleWeight={selected() ? selectedRowFontWeight() : "400"}
                           subtitle={model().description || model().providerName || ""}
-                          trailing={selected() ? <PopoverCheck /> : undefined}
+                          trailing={selected() ? <PopoverCheck ink={option.paint().ink} /> : undefined}
                         />
                       </View>
                     );
@@ -11474,41 +11538,48 @@ function AcpOptionsSurface(props: {
                   {opt => (
                     <View style={{ gap: space.hair }}>
                       <If when={opt().type === "boolean"}>
-                        <View
-                          role="button"
-                          accessibilityLabel={`acp-config-bool-${opt().id}`}
-                          onPress={() => {
-                            const item = opt();
-                            if (item.type !== "boolean" || loading()) return;
-                            void updateAcpSessionConfig(
-                              props.sessionId,
-                              props.agentType,
-                              item.id,
-                              { type: "boolean", value: !item.currentValue },
-                              props.workspaceId,
-                              props.deviceId,
-                            );
-                          }}
-                          style={popoverRowStyle()}
-                          hoverStyle={popoverRowHoverStyle()}
-                          activeStyle={popoverRowActiveStyle()}
-                          focusVisibleStyle={focusRingStyle(-1)}
-                        >
-                          <ListRowContent
-                            title={opt().name}
-                            subtitle={opt().description || ""}
-                            trailing={
-                              <Badge
-                                label={opt().type === "boolean" && opt().currentValue ? tr("common.enabled") : tr("common.disabled")}
-                                size="xs"
-                              />
-                            }
-                          />
-                        </View>
+                        {() => {
+                          const option = usePickerPaint(() => ({
+                            selected: opt().currentValue === true, disabled: loading(),
+                          }));
+                          return <View
+                            role="button"
+                            accessibilityLabel={`acp-config-bool-${opt().id}`}
+                            {...option.pointer}
+                            onPress={() => {
+                              const item = opt();
+                              if (item.type !== "boolean" || loading()) return;
+                              void updateAcpSessionConfig(
+                                props.sessionId,
+                                props.agentType,
+                                item.id,
+                                { type: "boolean", value: !item.currentValue },
+                                props.workspaceId,
+                                props.deviceId,
+                              );
+                            }}
+                            style={[popoverRowStyle(), option.paint().style]}
+                            hoverStyle={option.hover()}
+                            activeStyle={popoverRowActiveStyle(option.paint())}
+                            focusVisibleStyle={focusRingStyle(-1)}
+                          >
+                            <ListRowContent
+                              title={opt().name}
+                              titleColor={option.paint().ink}
+                              subtitle={opt().description || ""}
+                              trailing={
+                                <Badge
+                                  label={opt().type === "boolean" && opt().currentValue ? tr("common.enabled") : tr("common.disabled")}
+                                  size="xs"
+                                />
+                              }
+                            />
+                          </View>;
+                        }}
                       </If>
                       <If when={opt().type === "select"}>
                         <View style={{ paddingHorizontal: POPOVER_ROW_PADDING_X, paddingTop: space.xs, gap: space.xs }}>
-                          <Text style={textStyle("caption", { color: palette().textMuted })}>{opt().name}</Text>
+                          <Text style={textStyle("caption", { color: skinPaint("picker").ink ?? palette().textMuted })}>{opt().name}</Text>
                           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
                             <Each
                               of={(() => {
@@ -11574,7 +11645,7 @@ function AcpOptionsSurface(props: {
         }
       >
         <View style={{ paddingHorizontal: POPOVER_ROW_PADDING_X, paddingBottom: space.xs, gap: space.sm }}>
-          <Text style={textStyle("caption", { color: palette().textMuted })}>
+          <Text style={textStyle("caption", { color: skinPaint("picker").ink ?? palette().textMuted })}>
             {tr("sessions.acpNotConnected", { name: name() })}
           </Text>
           <If when={Boolean(props.sessionId)}>
@@ -11732,6 +11803,9 @@ function ModelPickerSurface(props: {
     return props.availableWidth > 0 ? Math.min(target, Math.floor(props.availableWidth)) : target;
   };
 
+  const manage = usePickerPaint();
+  const allProviders = usePickerPaint(() => ({ selected: !activeProvider() }));
+  const filter = usePickerPaint(() => ({ selected: props.filterOpen, disabled: savingModel() }), "badge");
   return (
     <View
       testID="model-picker"
@@ -11749,6 +11823,7 @@ function ModelPickerSurface(props: {
           transformOrigin: popoverOrigin(props.placement, "start"),
         },
         motion.style,
+        skinPaint("picker").style,
       ]}
     >
       {/* Seamless Command-Palette Search Header */}
@@ -11772,6 +11847,7 @@ function ModelPickerSurface(props: {
           inputRef={node => { input = node; }}
           placeholder={showDeviceHeaders() ? tr("models.searchPlaceholder") : `${tr("sessions.modelSearch")}…`}
           clearLabel={tr("common.clear")}
+          testID="model-picker-search-field"
           accessibilityLabel="model-picker-search"
           accessibilityActiveDescendant={rowRefs.get(highlighted() ?? "") ?? null}
           onFocus={() => inputFocused.set(true)}
@@ -11808,6 +11884,7 @@ function ModelPickerSurface(props: {
                 role="button"
                 accessibilityLabel="model-picker-provider-filter"
                 accessibilityState={{ expanded: props.filterOpen, disabled: savingModel() }}
+                {...filter.pointer}
                 disabled={savingModel()}
                 tooltip={resolveTooltip(`${tr("sessions.modelFilterProvider")} · ${selected().label}`)}
                 onPress={() => props.onFilterOpen(!props.filterOpen)}
@@ -11824,12 +11901,13 @@ function ModelPickerSurface(props: {
                   cursor: savingModel() ? "not-allowed" : "pointer",
                   userSelect: "none",
                   ...paintTransition(MOTION_DURATION.fast),
+                  ...filter.paint().style,
                 }}
                 focusVisibleStyle={focusRingStyle(-1)}
               >
                 <Text
                   style={{
-                    color: palette().accent,
+                    color: filter.paint().ink ?? palette().accent,
                     fontSize: textSize(11),
                     lineHeight: textLineHeight(11, 1.3),
                     fontWeight: uiFontWeight("500"),
@@ -11860,12 +11938,14 @@ function ModelPickerSurface(props: {
             backgroundColor: palette().canvasSubtle,
             borderBottomWidth: 1,
             borderColor: palette().borderSubtle,
+            ...skinPaint("toolbar").style,
           }}
         >
           <View
             role="button"
             accessibilityLabel="model-provider-all"
             accessibilityState={{ selected: !activeProvider() }}
+            {...allProviders.pointer}
             onPress={() => selectProvider(null)}
             style={{
               minHeight: 24,
@@ -11878,13 +11958,14 @@ function ModelPickerSurface(props: {
               justifyContent: "center",
               cursor: "pointer",
               userSelect: "none",
+              ...allProviders.paint().style,
             }}
-            hoverStyle={!activeProvider() ? undefined : { backgroundColor: listRowHoverBg() }}
+            hoverStyle={!activeProvider() ? undefined : allProviders.hover()}
             focusVisibleStyle={focusRingStyle(-1)}
           >
             <Text
               style={{
-                color: !activeProvider() ? palette().text : palette().textMuted,
+                color: allProviders.paint().ink ?? (!activeProvider() ? palette().text : palette().textMuted),
                 fontSize: textSize(12),
                 lineHeight: textLineHeight(12, 1.3),
                 fontWeight: !activeProvider() ? selectedRowFontWeight() : "400",
@@ -11896,11 +11977,13 @@ function ModelPickerSurface(props: {
           <Each of={providers()} key={item => item.id}>
             {item => {
               const selected = () => activeProvider()?.id === item().id;
+              const option = usePickerPaint(() => ({ selected: selected() }));
               return (
                 <View
                   role="button"
                   accessibilityLabel={`model-provider-${item().id}`}
                   accessibilityState={{ selected: selected() }}
+                  {...option.pointer}
                   onPress={() => selectProvider(item().id)}
                   style={{
                     minHeight: 24,
@@ -11914,8 +11997,9 @@ function ModelPickerSurface(props: {
                     justifyContent: "center",
                     cursor: "pointer",
                     userSelect: "none",
+                    ...option.paint().style,
                   }}
-                  hoverStyle={selected() ? undefined : { backgroundColor: listRowHoverBg() }}
+                  hoverStyle={selected() ? undefined : option.hover()}
                   focusVisibleStyle={focusRingStyle(-1)}
                 >
                   <OverflowText
@@ -11923,7 +12007,7 @@ function ModelPickerSurface(props: {
                     overflowStyle="ellipsis"
                     style={{ maxWidth: "100%" }}
                     textStyle={{
-                      color: selected() ? palette().text : palette().textMuted,
+                      color: option.paint().ink ?? (selected() ? palette().text : palette().textMuted),
                       fontSize: textSize(12),
                       lineHeight: textLineHeight(12, 1.3),
                       fontWeight: selected() ? selectedRowFontWeight() : "400",
@@ -11954,7 +12038,7 @@ function ModelPickerSurface(props: {
           />
         }
       >
-        <Text style={{ ...textStyle("caption", { color: palette().textMuted }), padding: space.md }}>
+        <Text style={{ ...textStyle("caption", { color: skinPaint("picker").ink ?? palette().textMuted }), padding: space.md }}>
           {tr(catalogStatus() === "loading" ? "common.loading" : "sessions.modelCatalogUnavailable")}
         </Text>
       </If>
@@ -11970,6 +12054,7 @@ function ModelPickerSurface(props: {
         <View
           role="button"
           accessibilityLabel="model-picker-manage"
+          {...manage.pointer}
           onPress={() => {
             const device = targetDevice();
             props.onDismiss();
@@ -11986,14 +12071,15 @@ function ModelPickerSurface(props: {
             cursor: "pointer",
             userSelect: "none",
             ...paintTransition(MOTION_DURATION.fast),
+            ...manage.paint().style,
           }}
-          hoverStyle={popoverRowHoverStyle()}
-          activeStyle={popoverRowActiveStyle()}
+          hoverStyle={manage.hover()}
+          activeStyle={popoverRowActiveStyle(manage.paint())}
           focusVisibleStyle={focusRingStyle(-1)}
         >
           <Text
             style={{
-              color: palette().textSecondary,
+              color: manage.paint().ink ?? palette().textSecondary,
               fontSize: textSize(12),
               lineHeight: textLineHeight(12, 1.35),
               fontWeight: "400",
@@ -12001,7 +12087,7 @@ function ModelPickerSurface(props: {
           >
             {tr("models.manageModels")}
           </Text>
-          <Icon name="arrow-up-right" size={12} color={palette().textMuted} />
+          <Icon name="arrow-up-right" size={12} color={manage.paint().ink ?? palette().textMuted} />
         </View>
       </View>
 
@@ -12016,6 +12102,7 @@ function ModelPickerSurface(props: {
               backgroundColor: palette().canvasSubtle,
               padding: space.md,
               gap: space.md,
+              ...skinPaint("picker").style,
             }}
           >
             <ModelConfigPanelContent modelId={modelId()} compact={true} deviceId={targetDevice()} groups={catalog()} />
@@ -12068,7 +12155,7 @@ function ModelSearchEmptyState() {
     >
       <Text
         style={{
-          color: palette().textMuted,
+          color: skinPaint("picker").ink ?? palette().textMuted,
           fontSize: textSize(12),
           lineHeight: textLineHeight(12, 1.4),
         }}
@@ -12140,15 +12227,17 @@ function ModelPickerList(props: {
                 <If when={props.showDeviceHeaders && group().device ? group().device : null}>
                   {device => {
                     const displayName = () => formatModelPickerDeviceName(device().name);
+                    const option = usePickerPaint(() => ({ disabled: !group().collapsible }));
                     return (
                       <View
                         testID={`model-device-toggle-${device().deviceId}`}
                         role={group().collapsible ? "button" : undefined}
+                        {...option.pointer}
                         accessibilityLabel={group().collapsible ? device().name : undefined}
                         accessibilityState={group().collapsible ? { expanded: group().expanded } : undefined}
                         tooltip={resolveTooltip(displayName() !== device().name ? device().name : undefined)}
                         onPress={group().collapsible ? () => props.onToggleDevice(device().deviceId) : undefined}
-                        hoverStyle={popoverRowHoverStyle(!group().collapsible)}
+                        hoverStyle={group().collapsible ? option.hover() : undefined}
                         focusVisibleStyle={focusRingStyle(-1)}
                         style={{
                           flexDirection: "row",
@@ -12159,6 +12248,7 @@ function ModelPickerList(props: {
                           borderRadius: radii.sm,
                           cursor: group().collapsible ? "pointer" : "default",
                           userSelect: "none",
+                          ...option.paint().style,
                         }}
                       >
                         <If when={!device().isThisDevice}>
@@ -12177,7 +12267,7 @@ function ModelPickerList(props: {
                           style={{
                             flexShrink: 1,
                             minWidth: 0,
-                            color: palette().textMuted,
+                            color: option.paint().ink ?? palette().textMuted,
                             fontSize: textSize(11),
                             lineHeight: textLineHeight(11, 1.3),
                             fontWeight: uiFontWeight("500"),
@@ -12195,7 +12285,7 @@ function ModelPickerList(props: {
                             style={{
                               flexShrink: 0,
                               marginLeft: "auto",
-                              color: palette().textMuted,
+                              color: option.paint().ink ?? palette().textMuted,
                               fontSize: textSize(11),
                               lineHeight: textLineHeight(11, 1.3),
                             }}
@@ -12208,7 +12298,7 @@ function ModelPickerList(props: {
                             <If when={!group().expanded && group().rows.length > 0}>
                               <Text
                                 style={{
-                                  color: palette().textMuted,
+                                  color: option.paint().ink ?? palette().textMuted,
                                   fontSize: textSize(11),
                                   lineHeight: textLineHeight(11, 1.3),
                                   fontVariant: ["tabular-nums"],
@@ -12265,6 +12355,9 @@ function ModelPickerRow(props: {
   const active = () => ref === pickerTargetModelId();
   const disabled = () => props.disabled || !props.choice.selectable;
   const inspected = () => activeModelConfigId() === ref;
+  const option = usePickerPaint(() => ({
+    selected: active(), hovered: props.highlighted || inspected(), disabled: disabled(),
+  }));
   const activeConfigBadge = () => {
     if (!active()) return "";
     const rId = pickerTargetReasoningId();
@@ -12279,9 +12372,11 @@ function ModelPickerRow(props: {
       disabled={disabled()}
       accessibilityState={{ disabled: disabled(), selected: active() }}
       onMouseEnter={() => {
+        option.pointer.onMouseEnter();
         if (!disabled()) hoverModelForConfig(ref);
       }}
       onMouseLeave={() => {
+        option.pointer.onMouseLeave();
         if (!disabled()) scheduleModelConfigHoverLeave();
       }}
       onPress={() => {
@@ -12311,9 +12406,10 @@ function ModelPickerRow(props: {
         cursor: disabled() ? "not-allowed" : "pointer",
         userSelect: "none",
         ...paintTransition(MOTION_DURATION.fast),
+        ...option.paint().style,
       }}
-      hoverStyle={popoverRowHoverStyle(disabled())}
-      activeStyle={disabled() ? {} : popoverRowActiveStyle()}
+      hoverStyle={disabled() ? undefined : option.hover()}
+      activeStyle={disabled() ? {} : popoverRowActiveStyle(option.paint())}
       focusVisibleStyle={focusRingStyle(-1)}
     >
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm, minWidth: 0 }}>
@@ -12322,7 +12418,7 @@ function ModelPickerRow(props: {
             style={{
               flexShrink: 1,
               minWidth: 0,
-              color: palette().text,
+              color: option.paint().ink ?? palette().text,
               fontSize: textSize(13),
               lineHeight: listRowTitleLineHeight(),
               fontWeight: uiFontWeight(active() ? "600" : "400"),
@@ -12336,7 +12432,7 @@ function ModelPickerRow(props: {
             <Text
               style={{
                 flexShrink: 0,
-                color: palette().textMuted,
+                color: skinPaint("badge").ink ?? option.paint().ink ?? palette().textMuted,
                 fontSize: textSize(11),
                 lineHeight: textLineHeight(11, 1.25),
                 fontWeight: uiFontWeight("500"),
@@ -12345,6 +12441,7 @@ function ModelPickerRow(props: {
                 borderRadius: radii.xs,
                 borderCurve: "continuous",
                 backgroundColor: palette().surfaceSubtle,
+                ...skinPaint("badge").style,
               }}
             >
               {tr("models.primary")}
@@ -12352,14 +12449,14 @@ function ModelPickerRow(props: {
           </If>
         </View>
         <If when={active()}>
-          <PopoverCheck />
+          <PopoverCheck ink={option.paint().ink} />
         </If>
         <If when={!active() && inspected() && !compactLayout() && props.choice.selectable}>
           <View style={{ opacity: 0.65, flexShrink: 0 }}>
             <Icon
               name={props.submenuPlacement === "left" ? "chevron-left" : "chevron-right"}
               size={11}
-              color={palette().textMuted}
+              color={option.paint().ink ?? palette().textMuted}
             />
           </View>
         </If>
@@ -12371,7 +12468,7 @@ function ModelPickerRow(props: {
             style={{
               flexShrink: 1,
               minWidth: 0,
-              color: tintedInk(palette().textMuted, 0.8),
+              color: option.paint().ink ?? tintedInk(palette().textMuted, 0.8),
               fontSize: textSize(12),
               lineHeight: textLineHeight(12, 1.3),
               numberOfLines: 1,
@@ -12385,7 +12482,8 @@ function ModelPickerRow(props: {
               <Text
                 style={{
                   flexShrink: 0,
-                  color: palette().textMuted,
+                  ...skinPaint("badge").style,
+                  color: skinPaint("badge").ink ?? option.paint().ink ?? palette().textMuted,
                   fontSize: textSize(11),
                   lineHeight: textLineHeight(11, 1.3),
                   fontVariant: ["tabular-nums"],
@@ -12424,7 +12522,9 @@ function ModelParamRail(props: {
     optionSignature();
     frames.set({});
   });
-  const activeFrame = () => (!wrap() && props.value ? frames()[props.value] : undefined);
+  // A custom selection fill replaces the native sliding thumb.
+  const activeFrame = () => (!wrap() && props.value && !skinPaint("pickerItem", { selected: true }).style?.backgroundColor
+    ? frames()[props.value] : undefined);
   const segHeight = () => Math.max(props.compact ? 30 : 26, lineBoxHeight(textLineHeight(12, 1.3)));
 
   return (
@@ -12441,6 +12541,7 @@ function ModelParamRail(props: {
         borderCurve: "continuous",
         backgroundColor: palette().segmentedTrackBg,
         opacity: props.disabled ? 0.55 : 1,
+        ...skinPaint("toolbar").style,
       }}
     >
       <If when={activeFrame()}>
@@ -12466,11 +12567,13 @@ function ModelParamRail(props: {
       <Each of={props.options} key={opt => opt.value}>
         {opt => {
           const selected = () => props.value === opt().value;
+          const option = usePickerPaint(() => ({ selected: selected(), disabled: props.disabled }));
           return (
             <View
               role="button"
               disabled={props.disabled}
               accessibilityLabel={opt().accessibilityLabel}
+              {...option.pointer}
               accessibilityState={{ selected: selected(), pressed: selected(), disabled: props.disabled }}
               onPress={() => {
                 if (props.disabled) return;
@@ -12500,12 +12603,13 @@ function ModelParamRail(props: {
                 cursor: props.disabled ? "not-allowed" : "pointer",
                 userSelect: "none",
                 ...paintTransition(MOTION_DURATION.fast),
+                ...option.paint().style,
               }}
               focusVisibleStyle={focusRingStyle(-1)}
             >
               <Text
                 style={{
-                  color: selected() ? palette().text : palette().textMuted,
+                  color: option.paint().ink ?? (selected() ? palette().text : palette().textMuted),
                   fontSize: textSize(12),
                   lineHeight: textLineHeight(12, 1.3),
                   fontWeight: selected() ? selectedRowFontWeight() : "400",
@@ -12632,6 +12736,9 @@ function ModelConfigPanelContent(props: {
     accessibilityLabel: `context-option-${preset.tokens}`,
   }));
 
+  const contextToggle = usePickerPaint(() => ({
+    selected: modelCustomContextOpen() || customActive(), disabled: saving(),
+  }), "badge");
   const applyCustomContext = () => {
     const parsed = parseContextLengthInput(modelCustomContextText());
     if (parsed === null) {
@@ -12661,7 +12768,7 @@ function ModelConfigPanelContent(props: {
           style={{
             flex: 1,
             minWidth: 0,
-            color: palette().text,
+            color: skinPaint("picker").ink ?? palette().text,
             fontSize: textSize(13),
             lineHeight: textLineHeight(13, 1.3),
             fontWeight: uiFontWeight("600"),
@@ -12677,7 +12784,7 @@ function ModelConfigPanelContent(props: {
             <Text
               style={{
                 flexShrink: 0,
-                color: palette().textMuted,
+                color: skinPaint("picker").ink ?? palette().textMuted,
                 fontSize: textSize(11),
                 lineHeight: textLineHeight(11, 1.3),
               }}
@@ -12686,7 +12793,7 @@ function ModelConfigPanelContent(props: {
             </Text>
           }
         >
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 0 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 0, ...skinPaint("badge").style }}>
             <View
               style={{
                 width: 5,
@@ -12697,7 +12804,7 @@ function ModelConfigPanelContent(props: {
             />
             <Text
               style={{
-                color: palette().accent,
+                color: skinPaint("badge").ink ?? palette().accent,
                 fontSize: textSize(11),
                 lineHeight: textLineHeight(11, 1.3),
                 fontWeight: uiFontWeight("500"),
@@ -12714,7 +12821,7 @@ function ModelConfigPanelContent(props: {
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
           <Text
             style={{
-              color: palette().textMuted,
+              color: skinPaint("picker").ink ?? palette().textMuted,
               fontSize: textSize(12),
               lineHeight: textLineHeight(12, 1.3),
               fontWeight: uiFontWeight("500"),
@@ -12751,7 +12858,7 @@ function ModelConfigPanelContent(props: {
           >
             <Text
               style={{
-                color: palette().textMuted,
+                color: skinPaint("picker").ink ?? palette().textMuted,
                 fontSize: textSize(12),
                 lineHeight: textLineHeight(12, 1.3),
               }}
@@ -12774,7 +12881,7 @@ function ModelConfigPanelContent(props: {
           >
             <Text
               style={{
-                color: palette().textMuted,
+                color: skinPaint("picker").ink ?? palette().textMuted,
                 fontSize: textSize(12),
                 lineHeight: textLineHeight(12, 1.3),
               }}
@@ -12817,7 +12924,7 @@ function ModelConfigPanelContent(props: {
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
           <Text
             style={{
-              color: palette().textMuted,
+              color: skinPaint("picker").ink ?? palette().textMuted,
               fontSize: textSize(12),
               lineHeight: textLineHeight(12, 1.3),
               fontWeight: uiFontWeight("500"),
@@ -12850,6 +12957,7 @@ function ModelConfigPanelContent(props: {
               role="button"
               disabled={saving()}
               accessibilityLabel="context-option-custom"
+              {...contextToggle.pointer}
               accessibilityState={{ selected: modelCustomContextOpen() || customActive(), disabled: saving() }}
               onPress={() => {
                 if (saving()) return;
@@ -12871,13 +12979,14 @@ function ModelConfigPanelContent(props: {
                 cursor: saving() ? "not-allowed" : "pointer",
                 userSelect: "none",
                 ...paintTransition(MOTION_DURATION.fast),
+                ...contextToggle.paint().style,
               }}
-              hoverStyle={saving() ? undefined : { backgroundColor: listRowHoverBg() }}
+              hoverStyle={saving() ? undefined : contextToggle.hover()}
               focusVisibleStyle={focusRingStyle(-1)}
             >
               <Text
                 style={{
-                  color: modelCustomContextOpen() || customActive() ? palette().accent : palette().textMuted,
+                  color: contextToggle.paint().ink ?? (modelCustomContextOpen() || customActive() ? palette().accent : palette().textMuted),
                   fontSize: textSize(11),
                   lineHeight: textLineHeight(11, 1.3),
                   fontWeight: uiFontWeight("500"),
@@ -12910,6 +13019,7 @@ function ModelConfigPanelContent(props: {
         >
           <View style={{ gap: space.xs }}>
             <View
+              testID="context-custom-field"
               style={{
                 height: Math.max(props.compact ? 36 : 32, lineBoxHeight(textLineHeight(12, 1.3)) + space.hair),
                 paddingLeft: space.md,
@@ -12922,6 +13032,7 @@ function ModelConfigPanelContent(props: {
                 flexDirection: "row",
                 alignItems: "center",
                 gap: space.xs,
+                ...skinPaint("field").style,
               }}
             >
               <Input
@@ -12939,7 +13050,7 @@ function ModelConfigPanelContent(props: {
                   flex: 1,
                   minWidth: 0,
                   height: "100%",
-                  color: palette().text,
+                  color: skinPaint("field").ink ?? skinPaint("picker").ink ?? palette().text,
                   placeholderColor: palette().textMuted,
                   caretColor: palette().accent,
                   fontFamily: inputFontSans(),

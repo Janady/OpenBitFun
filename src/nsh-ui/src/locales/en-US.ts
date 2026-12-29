@@ -1623,7 +1623,7 @@ export const enUSMessages = {
   "settings.appearance.skinMediaHint": "This skin uses media from {{host}}. Allowing it on this device sends a network request to that site.",
   "settings.appearance.showNavigationMedia": "Show navigation background from {{host}}",
   "settings.appearance.showAuxiliaryMedia": "Show tool panel background from {{host}}",
-  "settings.appearance.skinHint": "Ask Claw to style the conversation, navigation sidebar and tool panel separately with custom shapes, backgrounds, patterns and motion.",
+  "settings.appearance.skinHint": "Ask Claw to style the chat and both side panels with backgrounds, patterns and motion. You can also customize shapes and colors for menus, the model picker and tabs.",
   "settings.appearance.chooseThemeHint": "Choose a theme or ask Claw to create one.",
   "settings.appearance.customThemes": "Custom themes",
   "settings.appearance.mediaTitle": "Background for “{{name}}”",

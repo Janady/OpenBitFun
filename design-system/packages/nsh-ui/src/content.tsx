@@ -1,6 +1,6 @@
 import { cleanup, computed, createAnimatedValue, effect, Image, lifecycle, reduceMotion, Scroll, signal, Text, View,
   type AnimatedNode, type ImageProps, type JSX, type ScrollProps, type ScrollRef, type StyleProp, type TextStyle, type ViewProps, type ViewStyle } from "nsh";
-import { ink, sizeToken, space, TextLabel, token, useAppearance, uiFontWeight } from "./appearance";
+import { ink, sizeToken, space, surfacePaint, TextLabel, token, useAppearance, uiFontWeight } from "./appearance";
 import { desktopWheelLineHeight, MOTION_EASE_OUT_BEZIER } from "./motion";
 import { cardFrameStyle } from "./surfaces";
 import { resolveTooltipElement } from "./tooltipBubble";
@@ -158,8 +158,9 @@ export function NumberBadge(props: { value: number | string; label?: string; sty
   return <View accessibilityLabel={props.label} style={[{ alignSelf: "center", flexShrink: 0, minWidth: 18,
     minHeight: 18, paddingHorizontal: 5, alignItems: "center", justifyContent: "center",
     borderRadius: sizeToken("radius.xs"), borderCurve: "continuous",
-    backgroundColor: token("color.surface.tertiary") }, props.style]}>
-    <TextLabel size={11} lineHeight={14} weight="500" tone="secondary" style={{ fontVariant: ["tabular-nums"] }}>{props.value}</TextLabel>
+    backgroundColor: token("color.surface.tertiary") }, props.style, surfacePaint("badge").style]}>
+    <TextLabel size={11} lineHeight={14} weight="500" style={{ fontVariant: ["tabular-nums"],
+      color: surfacePaint("badge").ink ?? token("color.content.secondary") }}>{props.value}</TextLabel>
   </View>;
 }
 

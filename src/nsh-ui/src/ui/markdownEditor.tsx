@@ -70,6 +70,7 @@ import {
   fontSans,
   layout,
   palette,
+  skinPaint,
   radii,
   resolvedAppearanceId,
   resolvedScheme,
@@ -1416,6 +1417,7 @@ function BubbleFormatButton(props: {
         alignItems: "center",
         justifyContent: "center",
         backgroundColor: props.active ? palette().accentSoft : "transparent",
+        ...skinPaint("badge", { selected: props.active }).style,
         cursor: "pointer",
         userSelect: "none",
         ...pressTransition(MOTION_DURATION.fast),
@@ -1425,7 +1427,7 @@ function BubbleFormatButton(props: {
       focusVisibleStyle={focusRingStyle()}
     >
       <Glyph paths={formatGlyphs[props.mark]} size={space.lg}
-        width={props.mark === "bold" ? 3 : 2} color={props.active ? palette().accent : palette().text} />
+        width={props.mark === "bold" ? 3 : 2} color={skinPaint("badge", { selected: props.active }).ink ?? skinPaint("toolbar").ink ?? (props.active ? palette().accent : palette().text)} />
     </View>
   );
 }
@@ -2005,6 +2007,7 @@ function VisualEditorBody(props: { owner: MarkdownDocumentEditorProps }) {
                 borderColor: palette().borderSubtle,
                 backgroundColor: palette().surfaceElevated,
                 boxShadow: palette().shadowOverlay,
+                ...skinPaint("toolbar").style,
               }}
             >
               <If when={bubbleContent().selection}>

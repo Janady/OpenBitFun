@@ -1,6 +1,6 @@
 import { View, type JSX, type StyleProp, type ViewStyle } from "nsh";
 import { designTokens } from "../generated/designTokens";
-import { compactLayout, layout, palette } from "../theme";
+import { compactLayout, layout, palette, skinPaint } from "../theme";
 
 const metrics = designTokens.metrics.toolbar;
 
@@ -21,7 +21,7 @@ export function Toolbar(props: {
       minHeight: compactLayout() ? Math.max(height(), layout.touchTarget) : height(),
       gap: metrics.groupGapMd, ...padding(), borderBottomWidth: 1,
       borderColor: palette().borderSubtle, backgroundColor: palette().panelRaised,
-    }, props.style]}>
+    }, props.style, skinPaint("toolbar").style]}>
       <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: metrics.groupGapMd }}>
         {props.leading}
       </View>

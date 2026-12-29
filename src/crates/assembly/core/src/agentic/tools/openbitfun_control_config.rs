@@ -761,20 +761,27 @@ pub async fn configure_config_backed_option(
         ProductCapabilityOptionHandler::ThemeMedia => &["/media"],
         _ => &[],
     };
-    for src in media_paths
-        .iter()
-        .filter_map(|path| value.pointer(path)?.get("src")?.as_str())
-    {
-        if src.starts_with("skin-image:") {
-            config_service
-                .require_skin_image(src)
-                .await
-                .map_err(|error| error.to_string())?;
+    let mut unavailable = Vec::new();
+    for &path in media_paths {
+        let Some(src) = value.pointer(path).and_then(|media| media["src"].as_str()) else {
+            continue;
+        };
+        let required = if src.starts_with("skin-image:") {
+            config_service.require_skin_image(src).await
         } else if src.starts_with("skin-video:") {
-            config_service
-                .require_skin_video(src)
-                .await
-                .map_err(|error| error.to_string())?;
+            config_service.require_skin_video(src).await
+        } else {
+            continue;
+        };
+        if let Err(error) = required {
+            // Account sync carries the seed but leaves private files on their
+            // source device. Only a full theme edit can retain such a reference.
+            if !matches!(option.handler, ProductCapabilityOptionHandler::CustomTheme)
+                || !matches!(error, OpenBitFunError::Io(_))
+            {
+                return Err(error.to_string());
+            }
+            unavailable.push((path, error));
         }
     }
     let changed_path = match &option.handler {
@@ -835,6 +842,20 @@ pub async fn configure_config_backed_option(
         ProductCapabilityOptionHandler::CustomTheme => {
             config_service
                 .update_config("appearance", |appearance: &mut AppearanceConfig| {
+                    if !unavailable.is_empty() {
+                        // Match save_custom_theme's first valid same-name seed
+                        // under the same lock. Never borrow a reference from
+                        // another theme or another region, even a hidden one.
+                        let name = value["name"].as_str().unwrap_or_default().trim();
+                        let previous = appearance.generated_themes.iter().find(|seed| {
+                            CustomTheme::generate(seed).is_ok_and(|theme| theme.label == name)
+                        });
+                        for (path, error) in unavailable {
+                            if previous.and_then(|seed| seed.pointer(path)) != value.pointer(path) {
+                                return Err(error);
+                            }
+                        }
+                    }
                     appearance
                         .save_custom_theme(value)
                         .map_err(OpenBitFunError::validation)
@@ -1014,6 +1035,97 @@ mod tests {
                 .unwrap(),
             json!([])
         );
+    }
+
+    #[tokio::test]
+    async fn custom_theme_refinement_preserves_only_the_same_synced_media_in_place() {
+        let (service, _dir) = test_service("synced-theme-controls").await;
+        let registry =
+            openbitfun_product_domains::product_control::ProductControlRegistry::global();
+        let create = registry
+            .option("setting.application.appearance", "custom-theme")
+            .unwrap();
+        let edit = registry
+            .option("setting.application.appearance", "theme-media")
+            .unwrap();
+        let video = format!("skin-video:{}", "a".repeat(64));
+        let image = json!({"kind":"image","src":format!("skin-image:{}", "b".repeat(64))});
+        let mut synced = theme_input();
+        synced["skin"] = json!({
+            "workspaceMedia":{"kind":"video","src":video},
+            "navigation":{"media":image}
+        });
+        // The remote seed arrives via settings sync without any host files.
+        assert!(configure_config_backed_option(&service, create, &synced)
+            .await
+            .is_err());
+        service
+            .update_config("appearance", |appearance: &mut AppearanceConfig| {
+                appearance
+                    .save_custom_theme(&synced)
+                    .map_err(OpenBitFunError::validation)
+            })
+            .await
+            .unwrap();
+        let mut refined = read_config_backed_option(&service, create)
+            .await
+            .unwrap()
+            .unwrap();
+        let previous_id = refined.as_object_mut().unwrap().remove("id").unwrap();
+        refined["skin"]["controls"] = json!({"menu":{"shape":"cut"}});
+        let mut result = configure_config_backed_option(&service, create, &refined)
+            .await
+            .unwrap()
+            .unwrap()
+            .effective_value;
+        let id = result.as_object_mut().unwrap().remove("id").unwrap();
+        assert_ne!(id, previous_id);
+        assert_eq!(result, refined);
+        assert!(matches!(
+            service.selected_skin_media_path(&video).await,
+            Err(OpenBitFunError::Io(_))
+        ));
+
+        // A missing reference cannot cross names, move between slots or change
+        // kind/digest. Direct background assignments still require a local file.
+        for (path, replacement) in [
+            ("/name", json!("Other")),
+            (
+                "/skin/navigation/media/src",
+                json!(format!("skin-image:{}", "c".repeat(64))),
+            ),
+            ("/skin/navigation/media/kind", json!("video")),
+            (
+                "/skin/navigation/media",
+                synced["skin"]["workspaceMedia"].clone(),
+            ),
+            ("/skin/workspaceMedia", image.clone()),
+        ] {
+            let mut invalid = refined.clone();
+            *invalid.pointer_mut(path).unwrap() = replacement;
+            assert!(
+                configure_config_backed_option(&service, create, &invalid)
+                    .await
+                    .is_err(),
+                "{invalid}"
+            );
+        }
+        let mut moved = refined.clone();
+        moved["skin"]["auxiliary"] = moved["skin"]
+            .as_object_mut()
+            .unwrap()
+            .remove("navigation")
+            .unwrap();
+        assert!(configure_config_backed_option(&service, create, &moved)
+            .await
+            .is_err());
+        let direct = json!({"id":id,"region":"navigation","media":image});
+        assert!(configure_config_backed_option(&service, edit, &direct)
+            .await
+            .is_err());
+        let saved: AppearanceConfig = service.get_config(Some("appearance")).await.unwrap();
+        assert_eq!(saved.generated_themes, [refined]);
+        assert_eq!(json!(saved.selection), id);
     }
 
     fn writable_samples(schema: &ProductControlValueSchema, current: Option<&Value>) -> Vec<Value> {

@@ -223,7 +223,7 @@ import {
   uiFontWeight,
 } from "./src/theme";
 import { hasWorkspaceMedia, SessionSkin, SkinMediaPrompt, WorkspaceSkin } from "./src/ui/SessionSkin";
-import { navigationAppearance, paneSelectionText, skinSurfaceStyle, toolCanvas, toolRowStyle } from "./src/ui/skinStyle";
+import { navigationAppearance, paneSelectionText, skinPaint, skinSurfaceStyle, toolCanvas, toolRowStyle } from "./src/ui/skinStyle";
 import { applyAppearance, loadAppearance, syncAppearanceFromHost } from "./src/themeStore";
 import { loadFontPreference, loadLocalFontPreference } from "./src/fontPreferenceStore";
 import { loadContentWidth, syncContentWidthFromHost } from "./src/contentWidthStore";
@@ -2370,7 +2370,7 @@ function AuxPaneContent(props: { captionInset?: () => number }) {
             borderRadius: radii.md,
             borderCurve: "continuous",
             backgroundColor: palette().panelHover,
-            ...toolRowStyle(true),
+            ...skinPaint("tab", { selected: true }).style,
           })} />,
         }}
         style={{ height: "100%" }}
@@ -2383,7 +2383,7 @@ function AuxPaneContent(props: { captionInset?: () => number }) {
             <Icon
               name={tab.icon}
               size={13}
-              color={paneSelectionText(active) ?? (active ? palette().text : hovered ? palette().textSecondary : palette().textMuted)}
+              color={skinPaint("tab", { selected: active, hovered }).ink ?? paneSelectionText(active) ?? (active ? palette().text : hovered ? palette().textSecondary : palette().textMuted)}
             />
           ),
         }))}

@@ -1,7 +1,25 @@
 import { computed, fontScale, Image, pixelRatio, platform, Text, context, type ImageProps, type JSX, type StyleProp, type TextStyle, type ViewStyle } from "nsh";
 import { iconSource, type LibraryIconName } from "./iconArtwork";
 
+export type UiSurfaceRole = "menu" | "menuItem" | "picker" | "pickerItem" | "tabBar" | "tab"
+  | "dialog" | "field" | "badge" | "tooltip" | "toast" | "toolbar";
+
+export interface UiSurfaceState {
+  selected?: boolean;
+  hovered?: boolean;
+  pressed?: boolean;
+  danger?: boolean;
+  disabled?: boolean;
+}
+
+export interface UiSurfacePaint {
+  style?: ViewStyle;
+  ink?: string;
+}
+
 export interface UiAppearance {
+  /** Optional host paint for an existing control. Layout and interaction stay in the component. */
+  surfacePaint?: (role: UiSurfaceRole, state?: UiSurfaceState) => UiSurfacePaint;
   tokens: Readonly<Record<string, string | number>>;
   fontFamily: string;
   monospace: string;
@@ -31,6 +49,12 @@ export function useAppearance(): UiAppearance {
   const appearance = UiTheme();
   if (!appearance) throw new Error("A UI appearance is required");
   return appearance;
+}
+
+const defaultSurface: UiSurfacePaint = {};
+
+export function surfacePaint(role: UiSurfaceRole, state?: UiSurfaceState, appearance = UiTheme()): UiSurfacePaint {
+  return appearance?.surfacePaint?.(role, state) ?? defaultSurface;
 }
 
 export function token(name: string, appearance = useAppearance()): string {

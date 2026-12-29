@@ -54,6 +54,7 @@ import {
   compactLayout,
   fontMono,
   palette,
+  skinPaint,
   radii,
   space,
   selectedRowFontWeight,
@@ -321,7 +322,7 @@ function SelectablePrompt(props: { text: string }) {
         // Keep keyboard focus on the selection when the user copies an excerpt.
         if (text) body?.focus();
       }}>
-      <Text style={{ ...textStyle("label", { color: palette().text }), userSelect: "text" }}>
+      <Text style={{ ...textStyle("label", { color: skinPaint("tooltip").ink ?? palette().text }), userSelect: "text" }}>
         {props.text}
       </Text>
     </View>
@@ -660,9 +661,10 @@ function SubagentCardItem(props: {
         <View testID={`subagent-prompt-${props.cardId}`} style={{
           padding: space.md, gap: space.sm, borderWidth: 1, borderRadius: radii.md,
           borderColor: palette().border, backgroundColor: palette().popoverBg, boxShadow: palette().shadowTooltip,
+          ...skinPaint("tooltip").style,
         }}>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-            <Text style={{ ...textStyle("micro", { color: palette().textMuted }), fontWeight: uiFontWeight("600") }}>
+            <Text style={{ ...textStyle("micro", { color: skinPaint("tooltip").ink ?? palette().textMuted }), fontWeight: uiFontWeight("600") }}>
               {tr("subagent.promptHeading")}
             </Text>
             <SmallCopyButton copyKey={`${props.cardId}-prompt`} text={model().hoverPrompt} />

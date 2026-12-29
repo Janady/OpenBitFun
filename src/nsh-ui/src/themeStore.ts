@@ -78,7 +78,21 @@ export async function waitForAppearanceWrite(): Promise<void> {
 // The host owns schema validation and the numeric ranges for all skin fields.
 function renderableSkin(skin: Skin | undefined): boolean {
   if (skin === undefined) return true;
-  return renderableSurface(skin) && renderableMedia(skin.workspaceMedia) && [skin.navigation, skin.auxiliary].every(pane =>
+  if (!renderableSurface(skin) || !renderableMedia(skin.workspaceMedia)) return false;
+  if (skin.controls !== undefined) {
+    const controls = skin.controls;
+    if (!controls || typeof controls !== "object" || Array.isArray(controls)) return false;
+    for (const slot of Object.values(controls)) {
+      if (!slot || typeof slot !== "object" || Array.isArray(slot)) return false;
+      if (slot.fillOpacity !== undefined && !Number.isFinite(slot.fillOpacity)) return false;
+      // Only accept the host's hex paint values before interpolating alpha.
+      for (const value of [slot.background, slot.foreground, slot.hover, slot.hoverText,
+        slot.selection, slot.selectionText, slot.border]) {
+        if (value !== undefined && (typeof value !== "string" || !/^#[\da-f]{6}$/i.test(value))) return false;
+      }
+    }
+  }
+  return [skin.navigation, skin.auxiliary].every(pane =>
     pane === undefined || (renderableSurface(pane) && typeof pane.isLight === "boolean"
       && !!pane.palette && typeof pane.palette === "object" && !Array.isArray(pane.palette)));
 }

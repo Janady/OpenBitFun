@@ -10,7 +10,7 @@ import {
   activeScene, activeSession, activeSessionDevice, activeSessionId, activeWorkspaceId, closeSessionView,
   deviceContext, libraryTab, navigateScene, selectSession, sessionSummaryOnDevice, sessions, type SceneId,
 } from "../state";
-import { componentAppearance, palette, space } from "../theme";
+import { componentAppearance, palette, skinPaint, space } from "../theme";
 import { workbenchTabs as tabs, type WorkbenchTarget } from "../workbenchTabStore";
 import { Icon, type IconName } from "./icons";
 import { motionReduced, desktopWheelLineHeight } from "./motion";
@@ -390,6 +390,7 @@ export function WorkbenchTabs(props: { onNewSession?: () => void } = {}) {
         alignItems: "center",
         alignSelf: "stretch",
         gap: space.xs,
+        ...skinPaint("tabBar").style,
       }}
     >
       {scrollButton("left")}
@@ -418,8 +419,8 @@ export function WorkbenchTabs(props: { onNewSession?: () => void } = {}) {
                 id: target.id,
                 label: titleOf(target),
                 labelTestID: target.scene === "sessions" && active ? "session-title" : undefined,
-                leading: <Icon name={iconOf(target)} size={tabIconSize()} color={active ? palette().text : palette().textMuted} />,
-                trailing: target.pinned ? <Icon name="pin" size={tabIconSize()} color={palette().textSecondary} /> : undefined,
+                renderLeading: ink => <Icon name={iconOf(target)} size={tabIconSize()} color={ink ?? (active ? palette().text : palette().textMuted)} />,
+                renderTrailing: target.pinned ? ink => <Icon name="pin" size={tabIconSize()} color={ink ?? palette().textSecondary} /> : undefined,
                 closeLabel: tr("workbench.closeTab", { title: titleOf(target) }),
               };
             })}
@@ -439,6 +440,7 @@ export function WorkbenchTabs(props: { onNewSession?: () => void } = {}) {
           icon="plus"
           boxSize={tabHeight()}
           iconSize={space.lg}
+          iconColor={skinPaint("tabBar").ink}
           testID="workbench-new-tab"
           accessibilityLabel={tr("nav.newSession")}
           tooltip={tr("nav.newSession")}

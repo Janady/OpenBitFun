@@ -4,7 +4,7 @@ import { TabGroup as LibraryTabGroup } from "../../../../design-system/packages/
 import { compactLayout, componentAppearance, designControlColors, layout, palette, radii, skinRegion, space } from "../theme";
 import { designTokens } from "../generated/designTokens";
 import { SelectionCapsule, type CapsuleFrame } from "./motion";
-import { paneSelectionFill, paneSelectionText, toolRowStyle } from "./skinStyle";
+import { paneSelectionFill, paneSelectionText, skinPaint } from "./skinStyle";
 
 export function TabGroup<T extends string>(props: {
   items: ReadonlyArray<{ value: T; label: string; accessibilityLabel?: string; badge?: string | number; disabled?: boolean; testID?: string; icon?: JSX.Element }>;
@@ -49,7 +49,7 @@ export function TabGroup<T extends string>(props: {
           borderRadius: quiet() ? radii.md : designTokens.metrics.tabGroup.radius,
           borderCurve: "continuous",
           backgroundColor: designControlColors()?.rowSelection ?? palette().panelHover,
-          ...(quiet() ? toolRowStyle(true) : undefined),
+          ...skinPaint("tab", { selected: true }).style,
         })} />,
       }}
       minimumItemHeight={compactLayout() ? layout.touchTarget : undefined} />

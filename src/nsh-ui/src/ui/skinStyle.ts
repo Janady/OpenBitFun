@@ -1,9 +1,11 @@
 import type { ViewStyle } from "nsh";
 import type { UiAppearance } from "../../../../design-system/packages/nsh-ui/src/appearance";
 import {
-  activePaneSkin, activeSkin, palette, radii, skinRegion, space, WorkspaceMediaContext,
-  type Palette, type PaneSkin, type Skin, type SkinShape,
+  activePaneSkin, activeSkin, palette, skinRegion, skinShapeStyle, space, WorkspaceMediaContext,
+  type Palette, type PaneSkin, type Skin,
 } from "../theme";
+
+export { skinPaint } from "../theme";
 
 type Surface = "button" | "icon" | "composer" | "card" | "bubble" | "navigation" | "pane";
 
@@ -53,25 +55,6 @@ export function toolRowStyle(selected: boolean): ViewStyle | undefined {
     ? skinSurfaceStyle("navigation", { selected }) : undefined;
 }
 
-function shapeStyle(shape: SkinShape | undefined, surface: Surface): ViewStyle {
-  const control = surface === "button" || surface === "icon" || surface === "navigation";
-  switch (shape) {
-    case "square": return { borderRadius: 0 };
-    case "rounded": return { borderRadius: control ? radii.md : radii.lg };
-    // Keep the corners out of multiline text and the composer's toolbar.
-    case "pill": return { borderRadius: control ? radii.pill : surface === "composer" ? space.xxl : radii.xl };
-    case "cut": {
-      const cut = surface === "icon" ? space.xs : control ? space.chip : space.sm;
-      const end = `calc(100% - ${cut}px)`;
-      return {
-        borderRadius: 0,
-        clipPath: `polygon(0 0, ${end} 0, 100% ${cut}px, 100% 100%, ${cut}px 100%, 0 ${end})`,
-      };
-    }
-    default: return {};
-  }
-}
-
 /** Apply paint inside the existing frame. Never change padding or the layout of hit targets. */
 export function skinSurfaceStyle(surface: Surface, options: SurfaceOptions = {}): ViewStyle | undefined {
   const skin = "skin" in options ? options.skin : surface === "pane" ? activePaneSkin() : activeSkin();
@@ -84,7 +67,8 @@ export function skinSurfaceStyle(surface: Surface, options: SurfaceOptions = {})
     : surface === "card" ? skin.cardShape
     : surface === "bubble" ? skin.bubbleShape
     : skin.buttonShape) ?? skin.shape;
-  const style = shapeStyle(shape, surface);
+  const style = skinShapeStyle(shape, surface === "button" || surface === "navigation" ? "control"
+    : surface === "icon" || surface === "composer" ? surface : "panel");
   if (surface === "navigation") {
     if (options.selected && pane?.selection) {
       style.backgroundColor = pane.selection;

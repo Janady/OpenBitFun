@@ -1622,7 +1622,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "settings.appearance.skinMediaHint": "此佈景的背景由 {{host}} 提供。允許這台裝置載入該位址後，對方會收到網路請求。",
   "settings.appearance.showNavigationMedia": "顯示來自 {{host}} 的導覽列背景",
   "settings.appearance.showAuxiliaryMedia": "顯示來自 {{host}} 的工具面板背景",
-  "settings.appearance.skinHint": "讓 Claw 分別設計對話、導覽列和工具面板的形狀、背景、圖案和動態效果。",
+  "settings.appearance.skinHint": "讓 Claw 設計對話和兩側面板的背景、圖案和動態效果，也能單獨調整選單、模型選擇器和分頁列的形狀與配色。",
   "settings.appearance.chooseThemeHint": "選擇現有主題，或讓 Claw 助理產生新主題。",
   "settings.appearance.customThemes": "自訂主題",
   "settings.appearance.mediaTitle": "設定「{{name}}」的背景",

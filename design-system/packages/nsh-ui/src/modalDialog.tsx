@@ -3,7 +3,7 @@ import {
   type JSX, type StyleProp, type ViewProps, type ViewStyle,
 } from "nsh";
 import { Dialog } from "nsh/base";
-import { sizeToken, space, textRecipe, token, useAppearance } from "./appearance";
+import { sizeToken, space, surfacePaint, textRecipe, token, useAppearance } from "./appearance";
 import {
   DialogBody, DialogClose, DialogDescription, DialogFooter, DialogHeader, DialogHeaderActions, DialogHeaderLeading,
   DialogHeading, DialogTitle,
@@ -52,7 +52,7 @@ export function ModalHeader(props: ModalHeaderProps) {
       <If when={props.right != null}><DialogHeaderActions>{props.right}</DialogHeaderActions></If>
       <If when={props.onClose}>
         <DialogClose label="modal-close" onPress={() => props.onClose?.()} size={sizeToken("control.height.sm")} iconSize={15}
-          iconColor={token("color.content.muted")} hitSlop={props.closeHitSlop}
+          iconColor={surfacePaint("dialog").ink ?? token("color.content.muted")} hitSlop={props.closeHitSlop}
           style={{ marginTop: hasSubtitle() ? -2 : 0, marginRight: -space(1), flexShrink: 0 }} />
       </If>
   </DialogHeader>;
@@ -110,7 +110,7 @@ export function ModalFooter(props: ModalFooterProps) {
         paddingBottom: props.compact ? space(3) + safeArea().bottom : dialogSize("footerPaddingBlockEnd"),
         borderTopWidth: 1,
         borderColor: token("color.border.subtle"),
-        backgroundColor: token("color.surface.raised"),
+        backgroundColor: surfacePaint("dialog").style?.backgroundColor ? "transparent" : token("color.surface.raised"),
       }}
     >
       {props.children}
@@ -245,7 +245,7 @@ function ModalCard(props: ModalDialogProps & {
             alignSelf: "center",
             paddingHorizontal: space(4),
             paddingTop: space(2),
-            color: token("color.content.muted"),
+            color: surfacePaint("dialog").ink ?? token("color.content.muted"),
             fontSize: (useAppearance().scaleText?.(12) ?? 12),
             lineHeight: Math.round((useAppearance().scaleText?.(12) ?? 12) * 1.4),
             textAlign: "center",

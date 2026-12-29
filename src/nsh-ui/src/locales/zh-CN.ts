@@ -1622,7 +1622,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "settings.appearance.skinMediaHint": "此皮肤的背景由 {{host}} 提供。允许这台设备加载该地址后，对方会收到网络请求。",
   "settings.appearance.showNavigationMedia": "显示来自 {{host}} 的导航栏背景",
   "settings.appearance.showAuxiliaryMedia": "显示来自 {{host}} 的工具面板背景",
-  "settings.appearance.skinHint": "让 Claw 分别设计会话、导航栏和工具面板的形状、背景、花纹和动效。",
+  "settings.appearance.skinHint": "让 Claw 设计会话和两侧面板的背景、花纹和动效，还能单独调整菜单、模型选择器和标签栏的形状与配色。",
   "settings.appearance.chooseThemeHint": "选择已有主题，或让 Claw 助理生成新主题。",
   "settings.appearance.customThemes": "自定义主题",
   "settings.appearance.mediaTitle": "设置“{{name}}”的背景",

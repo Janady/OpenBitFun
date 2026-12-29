@@ -18,6 +18,7 @@ pub struct CustomTheme {
     pub can_set_media: bool,
     pub can_set_workspace_media: bool,
     pub can_import_local_media: bool,
+    pub can_style_controls: bool,
     pub palette: BTreeMap<&'static str, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skin: Option<Skin>,
@@ -115,6 +116,80 @@ pub struct Skin {
     pub navigation: Option<Pane>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auxiliary: Option<Pane>,
+    // Sort by slot, so input key order cannot change the saved identity.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub controls: Option<BTreeMap<ControlSlot, ControlStyle>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ControlSlot {
+    Menu,
+    MenuItem,
+    Picker,
+    PickerItem,
+    TabBar,
+    Tab,
+    Dialog,
+    Field,
+    Badge,
+    Tooltip,
+    Toast,
+    Toolbar,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ControlStyle {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shape: Option<Shape>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected_shape: Option<Shape>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    background: Option<SkinColor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    foreground: Option<SkinColor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    border: Option<SkinColor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hover: Option<SkinColor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selection: Option<SkinColor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outline: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub glass: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub glow: Option<bool>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub selection_text: Option<String>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub hover_text: Option<String>,
+}
+
+impl ControlStyle {
+    fn composite(&self, backdrop: Rgb, color: SkinColor) -> Rgb {
+        backdrop.mix(color.0, self.fill_opacity.unwrap_or(100).into())
+    }
+
+    fn project(&mut self, backdrop: Rgb) {
+        // Contrast depends on the visible fill, including the parent showing
+        // through translucent rows, rather than the opaque seed color.
+        if let Some(color) = self.background {
+            let bg = self.composite(backdrop, color);
+            let ink = bg.ink();
+            let text = self.foreground.map_or(ink, |color| color.0);
+            self.foreground = Some(SkinColor(text.readable(bg, ink)));
+        }
+        self.selection_text = self
+            .selection
+            .map(|color| self.composite(backdrop, color).ink().hex());
+        self.hover_text = self
+            .hover
+            .map(|color| self.composite(backdrop, color).ink().hex());
+    }
 }
 
 /// A pane never contains another pane, a composer or message bubbles.
@@ -122,15 +197,15 @@ pub struct Skin {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Pane {
     #[serde(skip_serializing_if = "Option::is_none")]
-    background: Option<PaneColor>,
+    background: Option<SkinColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    foreground: Option<PaneColor>,
+    foreground: Option<SkinColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    accent: Option<PaneColor>,
+    accent: Option<SkinColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    border: Option<PaneColor>,
+    border: Option<SkinColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    selection: Option<PaneColor>,
+    selection: Option<SkinColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shape: Option<Shape>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -258,6 +333,14 @@ impl Skin {
         {
             pane.backdrop.validate(&mut pane.effects, &mut pane.media)?;
         }
+        if let Some(controls) = &self.controls {
+            if controls
+                .values()
+                .any(|style| style.fill_opacity.is_some_and(|opacity| opacity > 100))
+            {
+                return Err("Control fillOpacity must be between 0 and 100".into());
+            }
+        }
         Ok(self)
     }
 }
@@ -346,21 +429,21 @@ fn media_url(src: &str) -> Option<String> {
     Some(url.into())
 }
 
-/// Pane inputs hash their normalized hex form, only the original theme seed
+/// Skin inputs hash their normalized hex form, only the original theme seed
 /// represents RGB as bytes in its stable pre-skin identity.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(try_from = "String", into = "String")]
-struct PaneColor(Rgb);
+struct SkinColor(Rgb);
 
-impl TryFrom<String> for PaneColor {
+impl TryFrom<String> for SkinColor {
     type Error = String;
     fn try_from(color: String) -> Result<Self, Self::Error> {
-        Rgb::parse("pane color", &color).map(Self)
+        Rgb::parse("skin color", &color).map(Self)
     }
 }
 
-impl From<PaneColor> for String {
-    fn from(color: PaneColor) -> Self {
+impl From<SkinColor> for String {
+    fn from(color: SkinColor) -> Self {
         color.0.hex()
     }
 }
@@ -459,6 +542,19 @@ impl CustomTheme {
         // Serde can also decode structs from positional sequences. Reject them
         // on disk just as the tool's closed object schema does on the wire.
         if let Some(skin) = value.get("skin") {
+            if let Some(controls) = skin.get("controls") {
+                let slots = controls
+                    .as_object()
+                    .ok_or("Skin controls must be an object")?;
+                for style in slots.values() {
+                    let fields = style.as_object().ok_or("Control style must be an object")?;
+                    if fields.values().any(Value::is_null) {
+                        return Err(
+                            "Omit unspecified control style fields instead of using null".into(),
+                        );
+                    }
+                }
+            }
             for layer in [Some(skin), skin.get("navigation"), skin.get("auxiliary")]
                 .into_iter()
                 .flatten()
@@ -530,6 +626,26 @@ impl CustomTheme {
             if let Some(pane) = &mut skin.auxiliary {
                 pane.project(canvas, color)?;
             }
+            if let Some(controls) = &mut skin.controls {
+                let surface = |slot| {
+                    controls.get(&slot).map(|style| {
+                        style
+                            .background
+                            .map_or(bg, |color| style.composite(bg, color))
+                    })
+                };
+                let menu = surface(ControlSlot::Menu).unwrap_or(bg);
+                let picker = surface(ControlSlot::Picker).unwrap_or(menu);
+                let tabs = surface(ControlSlot::TabBar).unwrap_or(bg);
+                for (slot, style) in controls {
+                    style.project(match slot {
+                        ControlSlot::MenuItem => menu,
+                        ControlSlot::PickerItem => picker,
+                        ControlSlot::Tab => tabs,
+                        _ => bg,
+                    });
+                }
+            }
         }
         let palette = canvas.palette(chrome);
         Ok(Self {
@@ -540,6 +656,7 @@ impl CustomTheme {
             can_set_media: true,
             can_set_workspace_media: true,
             can_import_local_media: true,
+            can_style_controls: true,
             palette,
             skin,
         })
@@ -704,6 +821,7 @@ mod tests {
         assert_eq!(wire["isLight"], false);
         assert_eq!(wire["canDelete"], true);
         assert_eq!(wire["canSetWorkspaceMedia"], true);
+        assert_eq!(wire["canStyleControls"], true);
         assert_eq!(wire["palette"]["canvas"], "#0b1e32");
         assert_eq!(wire["palette"]["chromeBg"], "#102a43");
         assert_eq!(wire["palette"]["text"], "#e6f4ff");
@@ -744,6 +862,108 @@ mod tests {
         assert_ne!(CustomTheme::generate(&input).unwrap().id, theme.id);
         input["skin"]["media"] = json!({"kind":"image", "src":"https://media.example.com/bg.jpg"});
         assert!(CustomTheme::generate(&input).is_ok());
+    }
+
+    #[test]
+    fn control_overrides_keep_a_stable_seed_and_project_readable_state_colors() {
+        let mut seed = json!({
+            "name":"Tide","scheme":"dark","background":"#101315","accent":"#ffdf33",
+            "skin":{"shape":"cut","navigation":{"pattern":"grid"},"controls":{
+                "badge":{"fillOpacity":0},
+                "tabBar":{"background":"#0B0C0D"},
+                "menuItem":{"selectedShape":"cut","hover":"#121314","selection":"#F5EB17"},
+                "menu":{"shape":"rounded","background":"#FFFFFF","foreground":"#EEEEEE",
+                    "border":"#AABBCC","fillOpacity":100,"outline":false,"glass":true,"glow":false}
+            }}
+        });
+        let mut preferences = crate::AppearanceConfig::default();
+        preferences.save_custom_theme(&seed).unwrap();
+        let restored: crate::AppearanceConfig = serde_json::from_value(json!(preferences)).unwrap();
+        let theme = restored.custom_themes().next().unwrap();
+        assert_eq!(restored.generated_themes[0], seed);
+        assert_eq!(theme.id, restored.selection);
+        assert_eq!(theme.id, "custom-4f572b5c9310ba8589299ab9");
+        let wire = json!(theme);
+        assert_eq!(wire["canStyleControls"], true);
+        let controls = &wire["skin"]["controls"];
+        let menu = &controls["menu"];
+        assert_eq!(menu["border"], "#aabbcc");
+        assert_eq!(menu["outline"], false);
+        assert_eq!(menu["fillOpacity"], 100);
+        let text = Rgb::parse("text", menu["foreground"].as_str().unwrap()).unwrap();
+        assert!(text.contrast(WHITE) >= 4.5);
+        assert_eq!(controls["menuItem"]["hoverText"], "#ffffff");
+        assert_eq!(controls["menuItem"]["selectionText"], "#000000");
+        assert!(controls["menuItem"].get("foreground").is_none());
+        assert_eq!(controls["tabBar"]["foreground"], "#ffffff");
+        assert_eq!(controls["badge"], json!({"fillOpacity":0}));
+        assert!(controls.get("picker").is_none());
+        assert!(wire["skin"]["navigation"].get("controls").is_none());
+        seed["skin"]["controls"]["menu"]["border"] = json!("#aabbcc");
+        assert_eq!(CustomTheme::generate(&seed).unwrap(), theme);
+        seed["skin"]["controls"]["menu"]["shape"] = json!("pill");
+        assert_ne!(CustomTheme::generate(&seed).unwrap().id, theme.id);
+    }
+
+    #[test]
+    fn translucent_rows_use_the_visible_parent_for_contrast() {
+        let seed = json!({
+            "name":"Glass", "scheme":"dark", "background":"#101315", "accent":"#ffdf33",
+            "skin":{"controls":{
+                "menu":{"background":"#ffffff"},
+                "menuItem":{"hover":"#000000","fillOpacity":5},
+                "picker":{"background":"#ffffff","fillOpacity":10},
+                "pickerItem":{"selection":"#ffffff","fillOpacity":10},
+                "tabBar":{"background":"#ffffff"},
+                "tab":{"background":"#000000","fillOpacity":0}
+            }}
+        });
+        let wire = serde_json::to_value(CustomTheme::generate(&seed).unwrap()).unwrap();
+        let controls = &wire["skin"]["controls"];
+        assert_eq!(controls["menuItem"]["hoverText"], "#000000");
+        assert_eq!(controls["pickerItem"]["selectionText"], "#ffffff");
+        assert_eq!(controls["tab"]["foreground"], "#000000");
+    }
+
+    #[test]
+    fn controls_are_root_only_and_reject_unknown_or_derived_styles() {
+        let mut seed = json!({
+            "name":"Ink","scheme":"dark","background":"#101315","accent":"#ffdf33",
+            "skin":{"controls":{
+                "menu":{}, "menuItem":{}, "picker":{}, "pickerItem":{}, "tabBar":{}, "tab":{},
+                "dialog":{}, "field":{}, "badge":{}, "tooltip":{}, "toast":{}, "toolbar":{}
+            }}
+        });
+        let wire = json!(CustomTheme::generate(&seed).unwrap());
+        assert_eq!(wire["skin"]["controls"], seed["skin"]["controls"]);
+        for invalid in [
+            json!(null),
+            json!([]),
+            json!({"menu":[]}),
+            json!({"picker":null}),
+            json!({"menu_item":{}}),
+            json!({"panel":{}}),
+            json!({"field":{"shape":null}}),
+            json!({"tab":{"selectedShape":"star"}}),
+            json!({"dialog":{"controls":{}}}),
+            json!({"badge":{"glow":"true"}}),
+            json!({"menu":{"css":"color:red"}}),
+            json!({"tab":{"foreground":"#ABC"}}),
+            json!({"field":{"hover":"#gggggg"}}),
+            json!({"menu":{"selection":"url()"}}),
+            json!({"menuItem":{"selectionText":"#FFFFFF"}}),
+            json!({"tab":{"hoverText":"#FFFFFF"}}),
+            json!({"tabBar":{"fillOpacity":101}}),
+            json!({"picker":{"fillOpacity":-1}}),
+            json!({"tooltip":{"fillOpacity":1.5}}),
+        ] {
+            seed["skin"]["controls"] = invalid;
+            assert!(CustomTheme::generate(&seed).is_err(), "{seed}");
+        }
+        for pane in ["navigation", "auxiliary"] {
+            seed["skin"] = json!({pane:{"controls":{"menu":{}}}});
+            assert!(CustomTheme::generate(&seed).is_err(), "{seed}");
+        }
     }
 
     #[test]
