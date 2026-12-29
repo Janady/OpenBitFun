@@ -506,9 +506,14 @@ import {
   type TaskModelChoice,
 } from "../taskModelStore";
 import {
-  APPEARANCE_PRESETS,
+  activePaneSkin,
+  activeSkin,
+  panePalette,
+  type PaneSkin,
+  appearancePresets,
   appearanceId,
   appearanceMode,
+  customThemes,
   compactLayout,
   componentChromeAppearance,
   componentAppearance,
@@ -534,7 +539,11 @@ import {
   selectedRowFontWeight,
   uiFontWeight,
   type AppearanceId,
+  type AppearancePreset,
 } from "../theme";
+import { allowSkinMedia, externalSkinHost, skinMediaAllowed } from "../ui/SessionSkin";
+import { SkinBackdrop } from "../ui/SkinBackdrop";
+import { navigationAppearance, paneSelectionText, skinSurfaceStyle } from "../ui/skinStyle";
 import { UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearance";
 import { Button as SharedButton, FIELD_SAVE_MIN_WIDTH } from "../../../../design-system/packages/nsh-ui/src/controls";
 import { AppearancePreviewCard, PageHeader } from "../../../../design-system/packages/nsh-ui/src/content";
@@ -1380,6 +1389,11 @@ const APPEARANCE_PRESET_KEYS: Record<AppearanceId, MessageKey> = {
   "openbitfun-cyber": "settings.appearance.presetCyber",
   "openbitfun-tokyo-night": "settings.appearance.presetTokyoNight",
 };
+
+function appearancePresetLabel(preset: AppearancePreset): string {
+  const key = APPEARANCE_PRESET_KEYS[preset.id];
+  return key ? tr(key) : preset.label;
+}
 
 const FONT_LEVEL_KEYS: Record<FontLevel, MessageKey> = {
   compact: "settings.appearance.fontCompact",
@@ -6298,6 +6312,27 @@ function ModelSection() {
   );
 }
 
+/** Static only. Painting a swatch must never fetch or play a wallpaper. */
+function PanePreview(props: { region: "navigation" | "auxiliary"; skin: PaneSkin; small?: boolean }) {
+  const colors = computed(() => panePalette(props.skin));
+  const sidebar = () => props.region === "navigation";
+  return <View testID={"skin-preview-" + props.region} style={{
+    position: props.small ? "relative" : "absolute", overflow: "hidden",
+    top: 0, bottom: 0, left: sidebar() ? 0 : undefined, right: sidebar() ? undefined : 0,
+    width: props.small ? "20%" : "19%", justifyContent: "center", gap: props.small ? space.xs : space.sm,
+    paddingHorizontal: props.small ? space.hair : space.sm,
+    ...skinSurfaceStyle("pane", { skin: props.skin, palette: colors() }),
+  }}>
+    <SkinBackdrop skin={props.skin} colors={colors()} preview region={props.region} />
+    <View style={{ height: props.small ? space.hair : space.xs, width: "64%", backgroundColor: colors().textMuted }} />
+    <View style={{ height: props.small ? space.sm : space.lg, justifyContent: "center",
+      backgroundColor: colors().panelHover, ...skinSurfaceStyle("navigation", { selected: true, skin: props.skin, palette: colors() }) }}>
+      <View style={{ marginLeft: "15%", width: "58%", height: space.hair, backgroundColor: props.skin.selectionText ?? colors().text }} />
+    </View>
+    <View style={{ height: space.hair, width: "78%", backgroundColor: colors().textMuted, opacity: 0.6 }} />
+  </View>;
+}
+
 function AppearanceSwatchGallery() {
   const outerR = radii.md;
   const pad = space.sm;
@@ -6316,7 +6351,7 @@ function AppearanceSwatchGallery() {
           gap: settingsCompact() ? space.sm : space.md,
         }}
       >
-        <Each of={APPEARANCE_PRESETS} key={preset => preset.id}>
+        <Each of={appearancePresets()} key={preset => preset.id}>
           {preset => {
             const active = () => resolvedAppearanceId() === preset().id;
             const sw = () => preset().palette;
@@ -6361,53 +6396,56 @@ function AppearanceSwatchGallery() {
                     gap: space.hair,
                   }}
                 >
-                  {/* Sidebar Rail */}
-                  <View
-                    style={{
-                      width: "27%",
-                      paddingHorizontal: space.xs,
-                      paddingVertical: space.xs,
-                      justifyContent: "space-between",
-                    }}
-                  >
-                    <View style={{ gap: space.xs }}>
+                  <If when={preset().skin?.navigation} else={
+                    <View
+                      style={{
+                        width: "27%",
+                        paddingHorizontal: space.xs,
+                        paddingVertical: space.xs,
+                        justifyContent: "space-between",
+                      }}
+                    >
+                      <View style={{ gap: space.xs }}>
+                        <View
+                          style={{
+                            height: 3,
+                            width: "82%",
+                            borderRadius: radii.pill,
+                            backgroundColor: sw().chromeAccent,
+                          }}
+                        />
+                        <View
+                          style={{
+                            height: 2,
+                            width: "66%",
+                            borderRadius: radii.pill,
+                            backgroundColor: sw().chromeTextMuted,
+                            opacity: 0.55,
+                          }}
+                        />
+                        <View
+                          style={{
+                            height: 2,
+                            width: "54%",
+                            borderRadius: radii.pill,
+                            backgroundColor: sw().chromeTextMuted,
+                            opacity: 0.36,
+                          }}
+                        />
+                      </View>
                       <View
                         style={{
                           height: 3,
-                          width: "82%",
-                          borderRadius: radii.pill,
-                          backgroundColor: sw().chromeAccent,
-                        }}
-                      />
-                      <View
-                        style={{
-                          height: 2,
-                          width: "66%",
+                          width: "46%",
                           borderRadius: radii.pill,
                           backgroundColor: sw().chromeTextMuted,
-                          opacity: 0.55,
-                        }}
-                      />
-                      <View
-                        style={{
-                          height: 2,
-                          width: "54%",
-                          borderRadius: radii.pill,
-                          backgroundColor: sw().chromeTextMuted,
-                          opacity: 0.36,
+                          opacity: 0.42,
                         }}
                       />
                     </View>
-                    <View
-                      style={{
-                        height: 3,
-                        width: "46%",
-                        borderRadius: radii.pill,
-                        backgroundColor: sw().chromeTextMuted,
-                        opacity: 0.42,
-                      }}
-                    />
-                  </View>
+                  }>
+                    {pane => <PanePreview region="navigation" skin={pane()} small />}
+                  </If>
 
                   {/* Inset Scene Canvas */}
                   <View
@@ -6416,10 +6454,14 @@ function AppearanceSwatchGallery() {
                       borderRadius: canvasR,
                       borderCurve: "continuous",
                       backgroundColor: sw().canvas,
+                      overflow: "hidden",
                       padding: space.sm,
                       justifyContent: "space-between",
                     }}
                   >
+                    <If when={preset().skin}>
+                      {skin => <SkinBackdrop skin={skin()} colors={sw()} preview />}
+                    </If>
                     <View style={{ gap: space.xs }}>
                       <View
                         style={{
@@ -6457,6 +6499,7 @@ function AppearanceSwatchGallery() {
                           backgroundColor: sw().panelRaised,
                           borderWidth: 1,
                           borderColor: sw().border,
+                          ...skinSurfaceStyle("composer", { skin: preset().skin, palette: sw() }),
                         }}
                       />
                       <View
@@ -6466,11 +6509,15 @@ function AppearanceSwatchGallery() {
                           borderRadius: radii.xs,
                           borderCurve: "continuous",
                           backgroundColor: sw().actionPrimaryBg,
+                          ...skinSurfaceStyle("button", { skin: preset().skin, palette: sw(), primary: true }),
                         }}
                       />
                     </View>
                   </View>
 
+                  <If when={preset().skin?.auxiliary}>
+                    {pane => <PanePreview region="auxiliary" skin={pane()} small />}
+                  </If>
                   {/* Check mark on the active preset */}
                   <If when={active()}>
                     <View
@@ -6503,7 +6550,7 @@ function AppearanceSwatchGallery() {
                       textOverflow: "ellipsis",
                     }}
                   >
-                    {tr(APPEARANCE_PRESET_KEYS[preset().id])}
+                    {appearancePresetLabel(preset())}
                   </Text>
                   <If when={!settingsCompact()}>
                     <Text style={{ ...textStyle("caption", { color: palette().textSecondary }), flexShrink: 0 }}>
@@ -6554,18 +6601,43 @@ function AppearanceSection() {
       }>
         <SettingsGroup id="appearance-theme" title={tr("settings.page.appearance")}>
           <UiTheme.Provider value={componentAppearance()}>
-            <AppearancePreviewCard image={rendererAssets()?.defaultAppearancePreview} title={tr("settings.appearance.defaultPackage")}
-              description={tr("settings.appearance.chooseBuiltinTheme")} compact={ConfigFormCompactContext()()}
+            <If when={activeSkin()}>
+              {skin => <View testID="skin-preview" style={{ height: 124, overflow: "hidden", position: "relative",
+                alignItems: "center", justifyContent: "center", gap: space.md, borderRadius: radii.lg }}>
+                <SkinBackdrop skin={skin()} preview />
+                <If when={skin().navigation}>{pane => <PanePreview region="navigation" skin={pane()} />}</If>
+                <If when={skin().auxiliary}>{pane => <PanePreview region="auxiliary" skin={pane()} />}</If>
+                <Text style={{ ...textStyle("sectionTitle", { color: palette().text }), numberOfLines: 1,
+                  maxWidth: skin().navigation || skin().auxiliary ? "56%" : "75%" }}>
+                  {appearancePresets().find(item => item.id === appearanceId())?.label}
+                </Text>
+                <View style={{ width: "54%", maxWidth: 320, padding: space.sm, flexDirection: "row",
+                  alignItems: "center", justifyContent: "space-between", borderRadius: radii.md,
+                  backgroundColor: palette().panelRaised, ...skinSurfaceStyle("composer") }}>
+                  <View style={{ width: "44%", height: space.xs, marginLeft: space.sm, borderRadius: radii.pill,
+                    backgroundColor: palette().textMuted, opacity: 0.45 }} />
+                  <View style={{ width: space.xl, height: space.xl, alignItems: "center", justifyContent: "center",
+                    borderRadius: radii.md, backgroundColor: palette().actionPrimaryBg,
+                    ...skinSurfaceStyle("button", { primary: true }) }}>
+                    <Icon name="arrow-up" size={14} color={palette().actionPrimaryFg} />
+                  </View>
+                </View>
+              </View>}
+            </If>
+            <AppearancePreviewCard image={activeSkin() ? undefined : rendererAssets()?.defaultAppearancePreview} title={tr("settings.appearance.themeSection")}
+              description={activeSkin() ? tr("settings.appearance.skinHint")
+                : customThemes() ? tr("settings.appearance.chooseThemeHint") : tr("settings.appearance.chooseBuiltinTheme")}
+              compact={ConfigFormCompactContext()()}
               action={
                 <View style={{ width: SETTINGS_FIELD_WIDTH, maxWidth: "100%", flexShrink: 0 }}>
                   <SelectDropdown size="sm" align="end" fullWidth
                     value={currentAppearanceSelection()} testID="appearance-builtin-theme-select"
-                    accessibilityLabel={tr("settings.appearance.builtinTheme")}
+                    accessibilityLabel={tr("settings.appearance.chooseTheme")}
                     options={[
                       { value: "system", label: tr("settings.appearance.systemTheme"), accessibilityLabel: "appearance-theme-system" },
-                      ...APPEARANCE_PRESETS.map(preset => ({
+                      ...appearancePresets().map(preset => ({
                         value: preset.id,
-                        label: tr(APPEARANCE_PRESET_KEYS[preset.id]),
+                        label: appearancePresetLabel(preset),
                         accessibilityLabel: `appearance-theme-${preset.id}`,
                       })),
                     ]}
@@ -6578,6 +6650,17 @@ function AppearanceSection() {
           </UiTheme.Provider>
         </SettingsGroup>
       </If>
+      <Each of={["session", "navigation", "auxiliary"] as const} key={region => region}>
+        {region => <If when={externalSkinHost(region())}>
+          {host => <ConfigRow label={tr(region() === "navigation" ? "settings.appearance.showNavigationMedia"
+            : region() === "auxiliary" ? "settings.appearance.showAuxiliaryMedia" : "settings.appearance.showSkinMedia",
+            { host: host() })} description={tr("settings.appearance.skinMediaHint", { host: host() })} divider={false}>
+            <ToggleSwitch value={skinMediaAllowed(region())}
+              accessibilityLabel={region() === "session" ? "skin-external-media" : "skin-external-media-" + region()}
+              onChange={allowed => allowSkinMedia(allowed, region())} />
+          </ConfigRow>}
+        </If>}
+      </Each>
       <FontPreferencesSection />
       <If when={!settingsCompact()}>
         <SidebarNavigationSection />
@@ -9663,9 +9746,9 @@ function SettingsNavText(props: { text: string; query?: string; primary: boolean
   });
   return (
     <Text style={{ ...textStyle(props.primary ? "label" : "caption",
-      { color: props.docked
+      { color: paneSelectionText(props.selected) ?? (props.docked
         ? (props.primary ? palette().chromeText : palette().chromeTextMuted)
-        : (props.primary ? palette().text : palette().textMuted) }),
+        : (props.primary ? palette().text : palette().textMuted)) }),
       ...(props.selected && props.primary ? { fontWeight: uiFontWeight(settingsNavigationMetrics.selectedWeight) } : {}),
       numberOfLines: 1, textOverflow: "ellipsis" }}>
       <If when={match()} else={props.text}>

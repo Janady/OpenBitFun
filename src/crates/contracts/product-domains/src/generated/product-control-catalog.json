@@ -4,8 +4,8 @@
   "title": "OpenBitFun Playbook",
   "origin": "https://playbook.openbitfun.com",
   "source": "src/shared/interactive-capabilities/catalog.json",
-  "digest": "a46f30b85a953c6d71b4df372c4c68c46942a53bd270791bb907f209ed59c8b5",
-  "ownerDigest": "2c547764c5110158e5ab39f8363e8c241eead6eea4988f9db9a84ee0c1a617fc",
+  "digest": "a52a5ca15a40e2d5ed4e0a96a47d301c8431c8e22f1c69cb8f172af46fc0fa90",
+  "ownerDigest": "86b328eefe17eadd50761a8d3d1e08e1f2d9b725636d3412bb68bcc2bc32966a",
   "searchAcceptance": [
     {
       "id": "native-office-generation",
@@ -71,6 +71,18 @@
       "expectedItem": {
         "capabilityId": "setting.application.appearance",
         "itemId": "built-in-appearance"
+      }
+    },
+    {
+      "id": "appearance-custom-theme",
+      "query": "自定义主题 custom theme",
+      "expectedFirstCapabilityId": "setting.application.appearance",
+      "expectedCapabilityIds": [
+        "setting.application.appearance"
+      ],
+      "expectedItem": {
+        "capabilityId": "setting.application.appearance",
+        "itemId": "custom-theme"
       }
     },
     {
@@ -178,9 +190,9 @@
     "features": 24,
     "settings": 24,
     "userFacing": 48,
-    "documentedItems": 359,
+    "documentedItems": 360,
     "controlCoverage": {
-      "direct": 138,
+      "direct": 139,
       "delegated": 69,
       "interactive": 152,
       "unsupported": 0
@@ -16500,6 +16512,7 @@
       "capabilityId": "setting.application.appearance",
       "itemIds": [
         "built-in-appearance",
+        "custom-theme",
         "ui-font-size",
         "sidebar-navigation",
         "chat-content-width",
@@ -16594,6 +16607,569 @@
       },
       "valueSource": {
         "kind": "appearanceCatalog"
+      },
+      "presentationTarget": {
+        "kind": "settings",
+        "pageId": "application.appearance"
+      }
+    },
+    {
+      "id": "setting.application.appearance:option:custom-theme",
+      "capabilityId": "setting.application.appearance",
+      "itemIds": [
+        "custom-theme"
+      ],
+      "kind": "option",
+      "risk": "write",
+      "executionHost": "productHost",
+      "availability": {
+        "desktop": {
+          "available": true
+        },
+        "cli": {
+          "available": true
+        },
+        "peer": {
+          "available": true,
+          "requiredCapabilities": [
+            "product_control_v1"
+          ]
+        },
+        "remoteControl": {
+          "available": true
+        },
+        "detachedDispatch": {
+          "available": true
+        }
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accent": {
+            "description": "#RRGGBB",
+            "maxLength": 7,
+            "minLength": 7,
+            "type": "string"
+          },
+          "background": {
+            "description": "#RRGGBB",
+            "maxLength": 7,
+            "minLength": 7,
+            "type": "string"
+          },
+          "foreground": {
+            "description": "#RRGGBB",
+            "maxLength": 7,
+            "minLength": 7,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 48,
+            "minLength": 1,
+            "type": "string"
+          },
+          "scheme": {
+            "enum": [
+              "light",
+              "dark"
+            ],
+            "type": "string"
+          },
+          "sidebar": {
+            "description": "#RRGGBB",
+            "maxLength": 7,
+            "minLength": 7,
+            "type": "string"
+          },
+          "skin": {
+            "additionalProperties": false,
+            "properties": {
+              "auxiliary": {
+                "additionalProperties": false,
+                "properties": {
+                  "accent": {
+                    "description": "#RRGGBB",
+                    "maxLength": 7,
+                    "minLength": 7,
+                    "type": "string"
+                  },
+                  "background": {
+                    "description": "#RRGGBB",
+                    "maxLength": 7,
+                    "minLength": 7,
+                    "type": "string"
+                  },
+                  "border": {
+                    "description": "#RRGGBB",
+                    "maxLength": 7,
+                    "minLength": 7,
+                    "type": "string"
+                  },
+                  "buttonShape": {
+                    "enum": [
+                      "square",
+                      "rounded",
+                      "pill",
+                      "cut"
+                    ],
+                    "type": "string"
+                  },
+                  "cardShape": {
+                    "enum": [
+                      "square",
+                      "rounded",
+                      "pill",
+                      "cut"
+                    ],
+                    "type": "string"
+                  },
+                  "corners": {
+                    "type": "boolean"
+                  },
+                  "font": {
+                    "enum": [
+                      "sans",
+                      "mono",
+                      "serif"
+                    ],
+                    "type": "string"
+                  },
+                  "foreground": {
+                    "description": "#RRGGBB",
+                    "maxLength": 7,
+                    "minLength": 7,
+                    "type": "string"
+                  },
+                  "glass": {
+                    "type": "boolean"
+                  },
+                  "glow": {
+                    "type": "boolean"
+                  },
+                  "gradient": {
+                    "description": "#RRGGBB",
+                    "maxLength": 7,
+                    "minLength": 7,
+                    "type": "string"
+                  },
+                  "iconStyle": {
+                    "enum": [
+                      "thin",
+                      "bold"
+                    ],
+                    "type": "string"
+                  },
+                  "media": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "enum": [
+                          "image",
+                          "video"
+                        ],
+                        "type": "string"
+                      },
+                      "src": {
+                        "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. For images only, a local OpenBitFunControl call can also use an exact uploaded image reference or view_image source_image_reference (openbitfun://current-session/attachments/images/... or a runtime upload). PNG, JPEG or WebP, up to 4 MiB and 12 MP. Saved images stay on the executing device. Reuse the returned skin-image: ID to refine a skin. Never invent paths or IDs.",
+                        "maxLength": 2048,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "src"
+                    ],
+                    "type": "object"
+                  },
+                  "mediaOpacity": {
+                    "description": "Percent. Defaults to 25.",
+                    "maximum": 60,
+                    "minimum": 5,
+                    "type": "integer"
+                  },
+                  "motion": {
+                    "enum": [
+                      "scan",
+                      "pulse",
+                      "particles"
+                    ],
+                    "type": "string"
+                  },
+                  "outline": {
+                    "type": "boolean"
+                  },
+                  "pattern": {
+                    "enum": [
+                      "grid",
+                      "dots",
+                      "diagonal",
+                      "scanlines"
+                    ],
+                    "type": "string"
+                  },
+                  "patternOpacity": {
+                    "description": "Percent. Defaults to 8.",
+                    "maximum": 30,
+                    "minimum": 2,
+                    "type": "integer"
+                  },
+                  "selectedShape": {
+                    "enum": [
+                      "square",
+                      "rounded",
+                      "pill",
+                      "cut"
+                    ],
+                    "type": "string"
+                  },
+                  "selection": {
+                    "description": "#RRGGBB",
+                    "maxLength": 7,
+                    "minLength": 7,
+                    "type": "string"
+                  },
+                  "shape": {
+                    "enum": [
+                      "square",
+                      "rounded",
+                      "pill",
+                      "cut"
+                    ],
+                    "type": "string"
+                  },
+                  "spacing": {
+                    "description": "Pattern spacing in points. Defaults to 36.",
+                    "maximum": 96,
+                    "minimum": 12,
+                    "type": "integer"
+                  },
+                  "stripes": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "bubbleShape": {
+                "enum": [
+                  "square",
+                  "rounded",
+                  "pill",
+                  "cut"
+                ],
+                "type": "string"
+              },
+              "buttonShape": {
+                "enum": [
+                  "square",
+                  "rounded",
+                  "pill",
+                  "cut"
+                ],
+                "type": "string"
+              },
+              "cardShape": {
+                "enum": [
+                  "square",
+                  "rounded",
+                  "pill",
+                  "cut"
+                ],
+                "type": "string"
+              },
+              "composerShape": {
+                "enum": [
+                  "square",
+                  "rounded",
+                  "pill",
+                  "cut"
+                ],
+                "type": "string"
+              },
+              "corners": {
+                "type": "boolean"
+              },
+              "font": {
+                "enum": [
+                  "sans",
+                  "mono",
+                  "serif"
+                ],
+                "type": "string"
+              },
+              "glass": {
+                "type": "boolean"
+              },
+              "glow": {
+                "type": "boolean"
+              },
+              "gradient": {
+                "description": "#RRGGBB",
+                "maxLength": 7,
+                "minLength": 7,
+                "type": "string"
+              },
+              "iconStyle": {
+                "enum": [
+                  "thin",
+                  "bold"
+                ],
+                "type": "string"
+              },
+              "media": {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "image",
+                      "video"
+                    ],
+                    "type": "string"
+                  },
+                  "src": {
+                    "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. For images only, a local OpenBitFunControl call can also use an exact uploaded image reference or view_image source_image_reference (openbitfun://current-session/attachments/images/... or a runtime upload). PNG, JPEG or WebP, up to 4 MiB and 12 MP. Saved images stay on the executing device. Reuse the returned skin-image: ID to refine a skin. Never invent paths or IDs.",
+                    "maxLength": 2048,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "src"
+                ],
+                "type": "object"
+              },
+              "mediaOpacity": {
+                "description": "Percent. Defaults to 25.",
+                "maximum": 60,
+                "minimum": 5,
+                "type": "integer"
+              },
+              "motion": {
+                "enum": [
+                  "scan",
+                  "pulse",
+                  "particles"
+                ],
+                "type": "string"
+              },
+              "navigation": {
+                "additionalProperties": false,
+                "properties": {
+                  "accent": {
+                    "description": "#RRGGBB",
+                    "maxLength": 7,
+                    "minLength": 7,
+                    "type": "string"
+                  },
+                  "background": {
+                    "description": "#RRGGBB",
+                    "maxLength": 7,
+                    "minLength": 7,
+                    "type": "string"
+                  },
+                  "border": {
+                    "description": "#RRGGBB",
+                    "maxLength": 7,
+                    "minLength": 7,
+                    "type": "string"
+                  },
+                  "buttonShape": {
+                    "enum": [
+                      "square",
+                      "rounded",
+                      "pill",
+                      "cut"
+                    ],
+                    "type": "string"
+                  },
+                  "cardShape": {
+                    "enum": [
+                      "square",
+                      "rounded",
+                      "pill",
+                      "cut"
+                    ],
+                    "type": "string"
+                  },
+                  "corners": {
+                    "type": "boolean"
+                  },
+                  "font": {
+                    "enum": [
+                      "sans",
+                      "mono",
+                      "serif"
+                    ],
+                    "type": "string"
+                  },
+                  "foreground": {
+                    "description": "#RRGGBB",
+                    "maxLength": 7,
+                    "minLength": 7,
+                    "type": "string"
+                  },
+                  "glass": {
+                    "type": "boolean"
+                  },
+                  "glow": {
+                    "type": "boolean"
+                  },
+                  "gradient": {
+                    "description": "#RRGGBB",
+                    "maxLength": 7,
+                    "minLength": 7,
+                    "type": "string"
+                  },
+                  "iconStyle": {
+                    "enum": [
+                      "thin",
+                      "bold"
+                    ],
+                    "type": "string"
+                  },
+                  "media": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "enum": [
+                          "image",
+                          "video"
+                        ],
+                        "type": "string"
+                      },
+                      "src": {
+                        "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. For images only, a local OpenBitFunControl call can also use an exact uploaded image reference or view_image source_image_reference (openbitfun://current-session/attachments/images/... or a runtime upload). PNG, JPEG or WebP, up to 4 MiB and 12 MP. Saved images stay on the executing device. Reuse the returned skin-image: ID to refine a skin. Never invent paths or IDs.",
+                        "maxLength": 2048,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "src"
+                    ],
+                    "type": "object"
+                  },
+                  "mediaOpacity": {
+                    "description": "Percent. Defaults to 25.",
+                    "maximum": 60,
+                    "minimum": 5,
+                    "type": "integer"
+                  },
+                  "motion": {
+                    "enum": [
+                      "scan",
+                      "pulse",
+                      "particles"
+                    ],
+                    "type": "string"
+                  },
+                  "outline": {
+                    "type": "boolean"
+                  },
+                  "pattern": {
+                    "enum": [
+                      "grid",
+                      "dots",
+                      "diagonal",
+                      "scanlines"
+                    ],
+                    "type": "string"
+                  },
+                  "patternOpacity": {
+                    "description": "Percent. Defaults to 8.",
+                    "maximum": 30,
+                    "minimum": 2,
+                    "type": "integer"
+                  },
+                  "selectedShape": {
+                    "enum": [
+                      "square",
+                      "rounded",
+                      "pill",
+                      "cut"
+                    ],
+                    "type": "string"
+                  },
+                  "selection": {
+                    "description": "#RRGGBB",
+                    "maxLength": 7,
+                    "minLength": 7,
+                    "type": "string"
+                  },
+                  "shape": {
+                    "enum": [
+                      "square",
+                      "rounded",
+                      "pill",
+                      "cut"
+                    ],
+                    "type": "string"
+                  },
+                  "spacing": {
+                    "description": "Pattern spacing in points. Defaults to 36.",
+                    "maximum": 96,
+                    "minimum": 12,
+                    "type": "integer"
+                  },
+                  "stripes": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "outline": {
+                "type": "boolean"
+              },
+              "pattern": {
+                "enum": [
+                  "grid",
+                  "dots",
+                  "diagonal",
+                  "scanlines"
+                ],
+                "type": "string"
+              },
+              "patternOpacity": {
+                "description": "Percent. Defaults to 8.",
+                "maximum": 30,
+                "minimum": 2,
+                "type": "integer"
+              },
+              "shape": {
+                "enum": [
+                  "square",
+                  "rounded",
+                  "pill",
+                  "cut"
+                ],
+                "type": "string"
+              },
+              "spacing": {
+                "description": "Pattern spacing in points. Defaults to 36.",
+                "maximum": 96,
+                "minimum": 12,
+                "type": "integer"
+              },
+              "stripes": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "name",
+          "scheme",
+          "background",
+          "accent"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "valueSource": {
+        "kind": "static"
       },
       "presentationTarget": {
         "kind": "settings",
@@ -37392,12 +37968,33 @@
       "categoryId": "application",
       "titleZh": "外观",
       "titleEn": "Appearance",
-      "summaryZh": "自由切换跟随系统与 9 套内置主题，并定制全局界面字号、左侧导航栏固定项、对话内容宽度与会话侧边面板布局。",
-      "summaryEn": "Switch between Follow System and all 9 built-in themes, and customize UI font size, pinned left sidebar entries, conversation content width, and Side by side / Overlay session panels.",
+      "summaryZh": "让 Claw 根据描述创建并应用皮肤，定制配色、控件形状、会话与两侧栏的背景、花纹和动效。也可选择跟随系统或 9 套内置主题，调整字号、导航栏固定项、对话宽度和面板布局。",
+      "summaryEn": "Ask Claw to create a skin with custom colors, control shapes, separate chat and sidebar backgrounds, patterns and motion. Choose a built-in theme or follow the system. Adjust font size, sidebar pins, chat width and panel layout.",
       "keywordsZh": [
         "外观",
         "外观与语言",
         "主题",
+        "自定义主题",
+        "生成主题",
+        "皮肤",
+        "自定义皮肤",
+        "三栏皮肤",
+        "左右边栏",
+        "左侧栏",
+        "右侧栏",
+        "侧边栏",
+        "辅助面板",
+        "背景花纹",
+        "背景图案",
+        "左侧导航栏皮肤",
+        "右侧工具栏皮肤",
+        "壁纸",
+        "视频背景",
+        "背景图片",
+        "切角",
+        "网格",
+        "动效",
+        "配色",
         "深色模式",
         "浅色模式",
         "导航栏排序",
@@ -37410,6 +38007,19 @@
         "appearance",
         "appearance & language",
         "theme",
+        "custom theme",
+        "generate theme",
+        "skin",
+        "custom skin",
+        "navigation sidebar skin",
+        "tool panel skin",
+        "wallpaper",
+        "video background",
+        "background image",
+        "cut corners",
+        "grid",
+        "motion",
+        "color palette",
         "dark mode",
         "light mode",
         "sidebar navigation",
@@ -37421,12 +38031,14 @@
       ],
       "highlightsZh": [
         "跟随系统 + 9 套精选内置主题（浅色、黑白撞色、石板灰、暗色、午夜、墨韵、墨夜、赛博、东京夜）",
+        "让 Claw 搭配配色、按钮与输入框形状、字体、图标粗细、背景媒体、装饰和动效",
         "全局界面字号档位与 12–20 px 自定义像素微调",
         "左侧导航栏自定义：固定、取消固定或排序「首页、定时任务、资源库、助理、智能体、技能、空间」",
         "对话内容区宽度滑块与会话侧边面板（并排 / 覆盖）布局模式"
       ],
       "highlightsEn": [
         "Follow System plus 9 built-in themes (Light, Monochrome, Slate, Dark, Midnight, Ink Charm, Ink Night, Cyber, Tokyo Night)",
+        "Design colors, button and composer shapes, fonts, icon weight, media, decoration and motion with Claw",
         "Global UI font-size presets plus 12–20 px custom pixel sizing",
         "Left sidebar customization: pin, unpin, and reorder Home, Routines, Library, Assistants, Agents, Skills, and Spaces",
         "Preferred conversation content width and Side by side / Overlay session panel layout"
@@ -37442,6 +38054,20 @@
             "options": [
               {
                 "id": "theme"
+              }
+            ]
+          }
+        },
+        {
+          "id": "custom-theme",
+          "titleZh": "让 Claw 助理生成并应用自定义主题与皮肤",
+          "titleEn": "Create and apply a custom theme or skin with Claw",
+          "control": {
+            "kind": "direct",
+            "operations": [],
+            "options": [
+              {
+                "id": "custom-theme"
               }
             ]
           }
@@ -37501,20 +38127,26 @@
       ],
       "stepsZh": [
         "打开设置（⌘, / Ctrl+,），进入「偏好设置 → 外观」",
-        "在顶部主题选择器中点选「跟随系统」或任意 9 套内置主题",
+        "在顶部选择「跟随系统」、内置主题或已保存的自定义主题",
         "向下滚动调节全局界面字号、左侧导航栏固定入口、对话内容宽度与会话侧边面板（并排 / 覆盖）模式"
       ],
       "stepsEn": [
         "Open Settings (⌘, / Ctrl+,) and go to Preferences → Appearance",
-        "Pick Follow System or any of the 9 built-in themes at the top",
+        "Choose Follow System, a built-in theme, or a saved custom theme",
         "Scroll down to tune UI font size, left sidebar pinned entries, conversation width, and Side by side / Overlay side-panel layout"
       ],
       "agentExamplesZh": [
+        "把左侧导航改成深灰底，选中会话用亮黄色切角，右侧工具面板加磨砂玻璃和警戒条纹",
+        "设计并应用黑黄工业风皮肤，按钮和输入框切角，背景加细网格、警戒条纹和缓慢扫描光",
+        "生成并应用一个深海主题，背景用深蓝，重点用薄荷绿，文字要清晰",
         "帮我切换成东京夜主题",
         "把外观主题改成跟随系统",
         "把界面语言切成英文"
       ],
       "agentExamplesEn": [
+        "Use a graphite sidebar with a yellow cut-corner selection and a frosted tool panel with hazard stripes",
+        "Create and apply an industrial skin with yellow accents, cut corners on buttons and the composer, a fine grid, hazard stripes, and a slow scan",
+        "Create and apply a deep ocean theme with a navy background, mint accents, and easy-to-read text",
         "Switch to the Tokyo Night theme",
         "Set the theme to follow system appearance",
         "Change the interface language to English"
@@ -37529,8 +38161,8 @@
           "id": "theme",
           "titleZh": "主题",
           "titleEn": "Theme",
-          "descriptionZh": "选择跟随系统（system）或 9 套内置主题：暗色、浅色、黑白撞色、午夜、墨韵、墨夜、赛博、石板灰、东京夜。",
-          "descriptionEn": "Choose Follow System (`system`) or any of the 9 built-in themes: Dark, Light, Black & White, Midnight, Ink Charm, Ink Night, Cyber, Slate, or Tokyo Night.",
+          "descriptionZh": "使用 `system` 跟随系统，或指定内置主题 ID 或 `customThemes` 中已保存的主题 ID。",
+          "descriptionEn": "Choose Follow System (`system`), a built-in ID, or a saved ID from `customThemes`.",
           "valueSchema": {
             "type": "string",
             "enum": [
@@ -37548,6 +38180,538 @@
           },
           "handler": {
             "kind": "appearanceSelection"
+          }
+        },
+        {
+          "id": "custom-theme",
+          "titleZh": "创建并应用自定义主题",
+          "titleEn": "Create and apply a custom theme",
+          "descriptionZh": "一次 configure 保存并选用。value_object 含 name、scheme（light 或 dark）、background、accent，可加 sidebar 和 foreground，颜色用 #RRGGBB。同名更新请保留未修改的字段。可选 skin 支持独立控件形状、描边、发光、玻璃、字体、图标粗细、渐变、花纹、角标、警戒条纹和动效。可为左侧导航 skin.navigation 和右侧工具面板 skin.auxiliary 分别指定 background、foreground、accent、border、selection、selectedShape、纹理和媒体。工具面板移动后保留样式。背景媒体仅用用户指定的来源，上传图片仅在执行设备保留。示例 `{\"name\":\"黄昏前线\",\"scheme\":\"dark\",\"background\":\"#121315\",\"accent\":\"#F5EB17\",\"sidebar\":\"#1B1C1E\",\"skin\":{\"shape\":\"cut\",\"outline\":true,\"glass\":true,\"pattern\":\"grid\",\"corners\":true,\"stripes\":true,\"motion\":\"scan\",\"navigation\":{\"background\":\"#1B1C1E\",\"selection\":\"#F5EB17\",\"selectedShape\":\"cut\"},\"auxiliary\":{\"background\":\"#20232A\",\"glass\":true,\"stripes\":true,\"pattern\":\"grid\"}}}`。",
+          "descriptionEn": "One configure call saves and selects the skin. Send name, scheme (light or dark), background and accent in value_object. Optional sidebar and foreground use #RRGGBB too. Preserve unchanged fields when updating by name. Optional skin controls shapes, outlines, glow, glass, font, icon weight, gradient, pattern, corners, stripes and motion. Style skin.navigation and skin.auxiliary independently with background, foreground, accent, border, selection, selectedShape, textures and media. The tool panel keeps its skin when moved. Use only requested media sources. Uploaded wallpapers stay on the executing device. Example `{\"name\":\"Signal Yellow\",\"scheme\":\"dark\",\"background\":\"#121315\",\"accent\":\"#F5EB17\",\"sidebar\":\"#1B1C1E\",\"skin\":{\"shape\":\"cut\",\"outline\":true,\"glass\":true,\"pattern\":\"grid\",\"corners\":true,\"stripes\":true,\"motion\":\"scan\",\"navigation\":{\"background\":\"#1B1C1E\",\"selection\":\"#F5EB17\",\"selectedShape\":\"cut\"},\"auxiliary\":{\"background\":\"#20232A\",\"glass\":true,\"stripes\":true,\"pattern\":\"grid\"}}}`.",
+          "valueSchema": {
+            "type": "object",
+            "properties": {
+              "accent": {
+                "description": "#RRGGBB",
+                "maxLength": 7,
+                "minLength": 7,
+                "type": "string"
+              },
+              "background": {
+                "description": "#RRGGBB",
+                "maxLength": 7,
+                "minLength": 7,
+                "type": "string"
+              },
+              "foreground": {
+                "description": "#RRGGBB",
+                "maxLength": 7,
+                "minLength": 7,
+                "type": "string"
+              },
+              "name": {
+                "maxLength": 48,
+                "minLength": 1,
+                "type": "string"
+              },
+              "scheme": {
+                "enum": [
+                  "light",
+                  "dark"
+                ],
+                "type": "string"
+              },
+              "sidebar": {
+                "description": "#RRGGBB",
+                "maxLength": 7,
+                "minLength": 7,
+                "type": "string"
+              },
+              "skin": {
+                "additionalProperties": false,
+                "properties": {
+                  "auxiliary": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "accent": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "background": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "border": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "buttonShape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      },
+                      "cardShape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      },
+                      "corners": {
+                        "type": "boolean"
+                      },
+                      "font": {
+                        "enum": [
+                          "sans",
+                          "mono",
+                          "serif"
+                        ],
+                        "type": "string"
+                      },
+                      "foreground": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "glass": {
+                        "type": "boolean"
+                      },
+                      "glow": {
+                        "type": "boolean"
+                      },
+                      "gradient": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "iconStyle": {
+                        "enum": [
+                          "thin",
+                          "bold"
+                        ],
+                        "type": "string"
+                      },
+                      "media": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "enum": [
+                              "image",
+                              "video"
+                            ],
+                            "type": "string"
+                          },
+                          "src": {
+                            "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. For images only, a local OpenBitFunControl call can also use an exact uploaded image reference or view_image source_image_reference (openbitfun://current-session/attachments/images/... or a runtime upload). PNG, JPEG or WebP, up to 4 MiB and 12 MP. Saved images stay on the executing device. Reuse the returned skin-image: ID to refine a skin. Never invent paths or IDs.",
+                            "maxLength": 2048,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "src"
+                        ],
+                        "type": "object"
+                      },
+                      "mediaOpacity": {
+                        "description": "Percent. Defaults to 25.",
+                        "maximum": 60,
+                        "minimum": 5,
+                        "type": "integer"
+                      },
+                      "motion": {
+                        "enum": [
+                          "scan",
+                          "pulse",
+                          "particles"
+                        ],
+                        "type": "string"
+                      },
+                      "outline": {
+                        "type": "boolean"
+                      },
+                      "pattern": {
+                        "enum": [
+                          "grid",
+                          "dots",
+                          "diagonal",
+                          "scanlines"
+                        ],
+                        "type": "string"
+                      },
+                      "patternOpacity": {
+                        "description": "Percent. Defaults to 8.",
+                        "maximum": 30,
+                        "minimum": 2,
+                        "type": "integer"
+                      },
+                      "selectedShape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      },
+                      "selection": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "shape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      },
+                      "spacing": {
+                        "description": "Pattern spacing in points. Defaults to 36.",
+                        "maximum": 96,
+                        "minimum": 12,
+                        "type": "integer"
+                      },
+                      "stripes": {
+                        "type": "boolean"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "bubbleShape": {
+                    "enum": [
+                      "square",
+                      "rounded",
+                      "pill",
+                      "cut"
+                    ],
+                    "type": "string"
+                  },
+                  "buttonShape": {
+                    "enum": [
+                      "square",
+                      "rounded",
+                      "pill",
+                      "cut"
+                    ],
+                    "type": "string"
+                  },
+                  "cardShape": {
+                    "enum": [
+                      "square",
+                      "rounded",
+                      "pill",
+                      "cut"
+                    ],
+                    "type": "string"
+                  },
+                  "composerShape": {
+                    "enum": [
+                      "square",
+                      "rounded",
+                      "pill",
+                      "cut"
+                    ],
+                    "type": "string"
+                  },
+                  "corners": {
+                    "type": "boolean"
+                  },
+                  "font": {
+                    "enum": [
+                      "sans",
+                      "mono",
+                      "serif"
+                    ],
+                    "type": "string"
+                  },
+                  "glass": {
+                    "type": "boolean"
+                  },
+                  "glow": {
+                    "type": "boolean"
+                  },
+                  "gradient": {
+                    "description": "#RRGGBB",
+                    "maxLength": 7,
+                    "minLength": 7,
+                    "type": "string"
+                  },
+                  "iconStyle": {
+                    "enum": [
+                      "thin",
+                      "bold"
+                    ],
+                    "type": "string"
+                  },
+                  "media": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "enum": [
+                          "image",
+                          "video"
+                        ],
+                        "type": "string"
+                      },
+                      "src": {
+                        "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. For images only, a local OpenBitFunControl call can also use an exact uploaded image reference or view_image source_image_reference (openbitfun://current-session/attachments/images/... or a runtime upload). PNG, JPEG or WebP, up to 4 MiB and 12 MP. Saved images stay on the executing device. Reuse the returned skin-image: ID to refine a skin. Never invent paths or IDs.",
+                        "maxLength": 2048,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "src"
+                    ],
+                    "type": "object"
+                  },
+                  "mediaOpacity": {
+                    "description": "Percent. Defaults to 25.",
+                    "maximum": 60,
+                    "minimum": 5,
+                    "type": "integer"
+                  },
+                  "motion": {
+                    "enum": [
+                      "scan",
+                      "pulse",
+                      "particles"
+                    ],
+                    "type": "string"
+                  },
+                  "navigation": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "accent": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "background": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "border": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "buttonShape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      },
+                      "cardShape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      },
+                      "corners": {
+                        "type": "boolean"
+                      },
+                      "font": {
+                        "enum": [
+                          "sans",
+                          "mono",
+                          "serif"
+                        ],
+                        "type": "string"
+                      },
+                      "foreground": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "glass": {
+                        "type": "boolean"
+                      },
+                      "glow": {
+                        "type": "boolean"
+                      },
+                      "gradient": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "iconStyle": {
+                        "enum": [
+                          "thin",
+                          "bold"
+                        ],
+                        "type": "string"
+                      },
+                      "media": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "enum": [
+                              "image",
+                              "video"
+                            ],
+                            "type": "string"
+                          },
+                          "src": {
+                            "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. For images only, a local OpenBitFunControl call can also use an exact uploaded image reference or view_image source_image_reference (openbitfun://current-session/attachments/images/... or a runtime upload). PNG, JPEG or WebP, up to 4 MiB and 12 MP. Saved images stay on the executing device. Reuse the returned skin-image: ID to refine a skin. Never invent paths or IDs.",
+                            "maxLength": 2048,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "src"
+                        ],
+                        "type": "object"
+                      },
+                      "mediaOpacity": {
+                        "description": "Percent. Defaults to 25.",
+                        "maximum": 60,
+                        "minimum": 5,
+                        "type": "integer"
+                      },
+                      "motion": {
+                        "enum": [
+                          "scan",
+                          "pulse",
+                          "particles"
+                        ],
+                        "type": "string"
+                      },
+                      "outline": {
+                        "type": "boolean"
+                      },
+                      "pattern": {
+                        "enum": [
+                          "grid",
+                          "dots",
+                          "diagonal",
+                          "scanlines"
+                        ],
+                        "type": "string"
+                      },
+                      "patternOpacity": {
+                        "description": "Percent. Defaults to 8.",
+                        "maximum": 30,
+                        "minimum": 2,
+                        "type": "integer"
+                      },
+                      "selectedShape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      },
+                      "selection": {
+                        "description": "#RRGGBB",
+                        "maxLength": 7,
+                        "minLength": 7,
+                        "type": "string"
+                      },
+                      "shape": {
+                        "enum": [
+                          "square",
+                          "rounded",
+                          "pill",
+                          "cut"
+                        ],
+                        "type": "string"
+                      },
+                      "spacing": {
+                        "description": "Pattern spacing in points. Defaults to 36.",
+                        "maximum": 96,
+                        "minimum": 12,
+                        "type": "integer"
+                      },
+                      "stripes": {
+                        "type": "boolean"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "outline": {
+                    "type": "boolean"
+                  },
+                  "pattern": {
+                    "enum": [
+                      "grid",
+                      "dots",
+                      "diagonal",
+                      "scanlines"
+                    ],
+                    "type": "string"
+                  },
+                  "patternOpacity": {
+                    "description": "Percent. Defaults to 8.",
+                    "maximum": 30,
+                    "minimum": 2,
+                    "type": "integer"
+                  },
+                  "shape": {
+                    "enum": [
+                      "square",
+                      "rounded",
+                      "pill",
+                      "cut"
+                    ],
+                    "type": "string"
+                  },
+                  "spacing": {
+                    "description": "Pattern spacing in points. Defaults to 36.",
+                    "maximum": 96,
+                    "minimum": 12,
+                    "type": "integer"
+                  },
+                  "stripes": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "name",
+              "scheme",
+              "background",
+              "accent"
+            ],
+            "additionalProperties": false
+          },
+          "handler": {
+            "kind": "customTheme"
           }
         },
         {
@@ -37577,6 +38741,27 @@
         "Application settings",
         "外观与语言",
         "主题",
+        "自定义主题",
+        "生成主题",
+        "皮肤",
+        "自定义皮肤",
+        "三栏皮肤",
+        "左右边栏",
+        "左侧栏",
+        "右侧栏",
+        "侧边栏",
+        "辅助面板",
+        "背景花纹",
+        "背景图案",
+        "左侧导航栏皮肤",
+        "右侧工具栏皮肤",
+        "壁纸",
+        "视频背景",
+        "背景图片",
+        "切角",
+        "网格",
+        "动效",
+        "配色",
         "深色模式",
         "浅色模式",
         "导航栏排序",
@@ -37587,6 +38772,19 @@
         "appearance",
         "appearance & language",
         "theme",
+        "custom theme",
+        "generate theme",
+        "skin",
+        "custom skin",
+        "navigation sidebar skin",
+        "tool panel skin",
+        "wallpaper",
+        "video background",
+        "background image",
+        "cut corners",
+        "grid",
+        "motion",
+        "color palette",
         "dark mode",
         "light mode",
         "sidebar navigation",
@@ -37596,15 +38794,19 @@
         "language",
         "font",
         "跟随系统 + 9 套精选内置主题（浅色、黑白撞色、石板灰、暗色、午夜、墨韵、墨夜、赛博、东京夜）",
+        "让 Claw 搭配配色、按钮与输入框形状、字体、图标粗细、背景媒体、装饰和动效",
         "全局界面字号档位与 12–20 px 自定义像素微调",
         "左侧导航栏自定义：固定、取消固定或排序「首页、定时任务、资源库、助理、智能体、技能、空间」",
         "对话内容区宽度滑块与会话侧边面板（并排 / 覆盖）布局模式",
         "Follow System plus 9 built-in themes (Light, Monochrome, Slate, Dark, Midnight, Ink Charm, Ink Night, Cyber, Tokyo Night)",
+        "Design colors, button and composer shapes, fonts, icon weight, media, decoration and motion with Claw",
         "Global UI font-size presets plus 12–20 px custom pixel sizing",
         "Left sidebar customization: pin, unpin, and reorder Home, Routines, Library, Assistants, Agents, Skills, and Spaces",
         "Preferred conversation content width and Side by side / Overlay session panel layout",
         "选择跟随系统或暗色、浅色、黑白撞色、午夜、墨韵、墨夜、赛博、石板灰、东京夜等内置主题",
         "Choose Follow System or Dark, Light, Black & White, Midnight, Ink Charm, Ink Night, Cyber, Slate, or Tokyo Night built-in theme appearance",
+        "让 Claw 助理生成并应用自定义主题与皮肤",
+        "Create and apply a custom theme or skin with Claw",
         "调整全局界面字号档位，或按 12–20 px 自定义像素大小并实时预览",
         "Adjust global UI font-size presets or set a custom 12–20 px size with live preview",
         "固定、取消固定或调整左侧导航栏场景入口顺序",
@@ -37613,9 +38815,15 @@
         "Adjust or reset the preferred pixel width of the conversation stream",
         "通过智能体直接切换简体中文、English 或繁體中文界面语言",
         "Switch the interface language among Simplified Chinese, English, and Traditional Chinese",
+        "把左侧导航改成深灰底，选中会话用亮黄色切角，右侧工具面板加磨砂玻璃和警戒条纹",
+        "设计并应用黑黄工业风皮肤，按钮和输入框切角，背景加细网格、警戒条纹和缓慢扫描光",
+        "生成并应用一个深海主题，背景用深蓝，重点用薄荷绿，文字要清晰",
         "帮我切换成东京夜主题",
         "把外观主题改成跟随系统",
         "把界面语言切成英文",
+        "Use a graphite sidebar with a yellow cut-corner selection and a frosted tool panel with hazard stripes",
+        "Create and apply an industrial skin with yellow accents, cut corners on buttons and the composer, a fine grid, hazard stripes, and a slow scan",
+        "Create and apply a deep ocean theme with a navy background, mint accents, and easy-to-read text",
         "Switch to the Tokyo Night theme",
         "Set the theme to follow system appearance",
         "Change the interface language to English"

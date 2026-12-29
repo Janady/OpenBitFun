@@ -509,6 +509,21 @@ pub struct ProductCapabilityOption {
     pub handler: ProductCapabilityOptionHandler,
 }
 
+impl ProductCapabilityOption {
+    pub fn validate_value(&self, value: &Value) -> Result<(), String> {
+        // Saved theme IDs are specific to the executing host. Its config
+        // transaction checks membership, including for forwarded requests.
+        if matches!(
+            self.handler,
+            ProductCapabilityOptionHandler::AppearanceSelection
+        ) && value.as_str().is_some_and(|id| id.starts_with("custom-"))
+        {
+            return Ok(());
+        }
+        validate_option_value(&self.value_schema, value)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProductControlValueSchema {
@@ -526,6 +541,12 @@ pub struct ProductControlValueSchema {
     pub min_length: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_length: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub properties: Option<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub additional_properties: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -554,6 +575,7 @@ pub enum ProductCapabilityOptionHandler {
         fields: Vec<String>,
     },
     AppearanceSelection,
+    CustomTheme,
     Language,
     FlowChatPermissionModeControl,
     Provider {
@@ -951,6 +973,9 @@ pub fn validate_option_value(
     };
     if !type_matches {
         return Err(format!("value must match type {:?}", schema.value_type).to_lowercase());
+    }
+    if schema.value_type == ProductControlValueType::Object {
+        return validate_json_schema_value(&json!(schema), value, "value");
     }
     if let Some(candidates) = &schema.r#enum {
         if !candidates.contains(value) {

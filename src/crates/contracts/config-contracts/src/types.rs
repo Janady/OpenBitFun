@@ -141,6 +141,11 @@ impl GlobalConfig {
         use serde_json::to_value;
 
         let mut value = to_value(self)?;
+        // An explicitly restored empty catalog must propagate through settings
+        // sync even though the on-disk default omits it.
+        if self.appearance.generated_themes.is_empty() {
+            value["appearance"]["generated_themes"] = serde_json::json!([]);
+        }
         let flow_chat = &mut value["app"]["flow_chat"];
         flow_chat["show_permission_mode_control"] =
             self.app.flow_chat.show_permission_mode_control.into();
@@ -940,12 +945,16 @@ pub struct NotificationConfig {
     pub enable_startup_tips: bool,
 }
 
-/// Web UI appearance configuration. Rust stores only the selected package id.
+/// Shared appearance preferences. Generated themes store only their source colors.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppearanceConfig {
     /// Selected appearance/theme ID or `system`.
     pub selection: String,
+    /// Preserve unreadable or newer entries across unrelated settings writes.
+    /// Only validated themes are projected to clients.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub generated_themes: Vec<serde_json::Value>,
     /// How wide the conversation column grows, in px (`None`: the UI's
     /// default). Absent from documents that never set it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -961,9 +970,34 @@ impl Default for AppearanceConfig {
     fn default() -> Self {
         Self {
             selection: "system".to_string(),
+            generated_themes: Vec::new(),
             content_width: None,
             sidebar_pinned_items: None,
         }
+    }
+}
+
+impl AppearanceConfig {
+    pub fn custom_themes(&self) -> impl Iterator<Item = crate::custom_theme::CustomTheme> + '_ {
+        self.generated_themes
+            .iter()
+            .filter_map(|seed| crate::custom_theme::CustomTheme::generate(seed).ok())
+    }
+
+    pub fn save_custom_theme(&mut self, seed: &serde_json::Value) -> Result<(), String> {
+        let theme = crate::custom_theme::CustomTheme::generate(seed)?;
+        // A refinement replaces only the named theme. Invalid/future records
+        // are never candidates for replacement.
+        if let Some(existing) = self.generated_themes.iter_mut().find(|entry| {
+            crate::custom_theme::CustomTheme::generate(entry)
+                .is_ok_and(|saved| saved.label == theme.label)
+        }) {
+            *existing = seed.clone();
+        } else {
+            self.generated_themes.push(seed.clone());
+        }
+        self.selection = theme.id;
+        Ok(())
     }
 }
 

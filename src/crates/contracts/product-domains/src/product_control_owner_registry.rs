@@ -49,6 +49,9 @@ fn schema(value_type: ProductControlValueType) -> ProductControlValueSchema {
         maximum: None,
         min_length: None,
         max_length: None,
+        properties: None,
+        required: Vec::new(),
+        additional_properties: None,
     }
 }
 
@@ -58,6 +61,63 @@ fn boolean() -> ProductControlValueSchema {
 
 fn string() -> ProductControlValueSchema {
     schema(ProductControlValueType::String)
+}
+
+fn custom_theme() -> ProductControlValueSchema {
+    let color = json!({
+        "type": "string", "minLength": 7, "maxLength": 7, "description": "#RRGGBB"
+    });
+    let shape = json!({ "type": "string", "enum": ["square", "rounded", "pill", "cut"] });
+    let mut skin = json!({
+        "type": "object", "additionalProperties": false,
+        "properties": {
+            "shape": shape, "buttonShape": shape, "cardShape": shape,
+            "outline": {"type": "boolean"}, "glow": {"type": "boolean"}, "glass": {"type": "boolean"},
+            "font": {"type": "string", "enum": ["sans", "mono", "serif"]},
+            "iconStyle": {"type": "string", "enum": ["thin", "bold"]},
+            "gradient": color,
+            "pattern": {"type": "string", "enum": ["grid", "dots", "diagonal", "scanlines"]},
+            "patternOpacity": {"type": "integer", "minimum": 2, "maximum": 30, "description": "Percent. Defaults to 8."},
+            "spacing": {"type": "integer", "minimum": 12, "maximum": 96, "description": "Pattern spacing in points. Defaults to 36."},
+            "corners": {"type": "boolean"}, "stripes": {"type": "boolean"},
+            "motion": {"type": "string", "enum": ["scan", "pulse", "particles"]},
+            "media": {
+                "type": "object", "required": ["kind", "src"], "additionalProperties": false,
+                "properties": {
+                    "kind": {"type": "string", "enum": ["image", "video"]},
+                    "src": {
+                        "type": "string", "maxLength": 2048,
+                        "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. For images only, a local OpenBitFunControl call can also use an exact uploaded image reference or view_image source_image_reference (openbitfun://current-session/attachments/images/... or a runtime upload). PNG, JPEG or WebP, up to 4 MiB and 12 MP. Saved images stay on the executing device. Reuse the returned skin-image: ID to refine a skin. Never invent paths or IDs."
+                    }
+                }
+            },
+            "mediaOpacity": {"type": "integer", "minimum": 5, "maximum": 60, "description": "Percent. Defaults to 25."}
+        }
+    });
+    // A pane has its own colors and selected rows. It cannot contain another
+    // pane or style the conversation's composer or message bubbles.
+    let mut pane = skin.clone();
+    for key in ["background", "foreground", "accent", "border", "selection"] {
+        pane["properties"][key] = color.clone();
+    }
+    pane["properties"]["selectedShape"] = shape.clone();
+    skin["properties"]["composerShape"] = shape.clone();
+    skin["properties"]["bubbleShape"] = shape;
+    skin["properties"]["navigation"] = pane.clone();
+    skin["properties"]["auxiliary"] = pane;
+    ProductControlValueSchema {
+        properties: Some(json!({
+            "name": { "type": "string", "minLength": 1, "maxLength": 48 },
+            "scheme": { "type": "string", "enum": ["light", "dark"] },
+            "background": color, "accent": color, "sidebar": color, "foreground": color,
+            "skin": skin,
+        })),
+        required: ["name", "scheme", "background", "accent"]
+            .map(String::from)
+            .into(),
+        additional_properties: Some(false),
+        ..schema(ProductControlValueType::Object)
+    }
 }
 
 fn string_enum(values: &[&str]) -> ProductControlValueSchema {
@@ -1927,6 +1987,12 @@ pub fn owner_definitions() -> Vec<ProductControlOwnerDefinition> {
         ),
         option(
             "setting.application.appearance",
+            "custom-theme",
+            custom_theme(),
+            ProductCapabilityOptionHandler::CustomTheme,
+        ),
+        option(
+            "setting.application.appearance",
             "language",
             string(),
             Language,
@@ -2418,6 +2484,50 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+
+    #[test]
+    fn skin_fields_are_optional_and_closed_at_every_level() {
+        let schema = custom_theme();
+        let mut value =
+            json!({"name":"Storm", "scheme":"dark", "background":"#112233", "accent":"#eeff44"});
+        let validate =
+            |value: &Value| crate::product_control::validate_option_value(&schema, value);
+        validate(&value).unwrap();
+        value["skin"] = json!({
+            "shape":"cut", "buttonShape":"square", "motion":"particles", "pattern":"diagonal",
+            "spacing":48, "media":{"kind":"image", "src":"https://cdn.example.com/storm.jpg"}
+        });
+        validate(&value).unwrap();
+        value["skin"]["media"]["src"] = json!(format!(
+            "openbitfun://current-session/attachments/images/{}.png",
+            "abcd".repeat(16)
+        ));
+        value["skin"]["navigation"] = json!({
+            "shape":"rounded", "selectedShape":"cut", "background":"#FEFEFE", "selection":"#111144"
+        });
+        value["skin"]["auxiliary"] = json!({
+            "cardShape":"pill", "outline":true, "media":value["skin"]["media"]
+        });
+        validate(&value).unwrap();
+        for invalid in [
+            json!({"navigation":{"palette":{}}}),
+            json!({"navigation":{"composerShape":"pill"}}),
+            json!({"auxiliary":{"auxiliary":{}}}),
+            json!({"auxiliary":{"navigation":{}}}),
+            json!({"auxiliary":{"bubbleShape":"cut"}}),
+            json!({"media":{"kind":"video"}}),
+            json!({"media":{"kind":"image","src":"https://cdn.example.com/a","headers":{}}}),
+            json!({"shape":"triangle"}),
+            json!({"motion":"script"}),
+            json!({"spacing":97}),
+            json!({"patternOpacity":0}),
+            json!({"mediaOpacity":4}),
+            json!({"css":"body{}"}),
+        ] {
+            value["skin"] = invalid;
+            assert!(validate(&value).is_err(), "{value}");
+        }
+    }
 
     #[test]
     fn owner_definition_ids_are_unique() {

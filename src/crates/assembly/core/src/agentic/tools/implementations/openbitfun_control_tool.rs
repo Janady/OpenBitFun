@@ -5,7 +5,7 @@ use crate::agentic::tools::framework::{
     PermissionIntent, Tool, ToolExposure, ToolResult, ToolUseContext, ValidationResult,
 };
 use crate::agentic::tools::openbitfun_control_config::{
-    global_shared_product_control_executor, SharedProductControlExecutor,
+    global_shared_product_control_executor, SharedProductControlExecutor, SKIN_MEDIA_PATHS,
 };
 use crate::agentic::tools::openbitfun_control_host::{
     invoke_openbitfun_control, openbitfun_control_host_available, with_caller_model_id,
@@ -18,7 +18,7 @@ use async_trait::async_trait;
 use openbitfun_product_domains::product_control::{
     capability as product_capability, discover as discover_product_capabilities,
     validate_open_target, validate_operation_argument_scopes, validate_operation_arguments,
-    validate_option_value, ProductControlDeliveryProfile, ProductControlRisk, ProductControlSource,
+    ProductControlDeliveryProfile, ProductControlRisk, ProductControlSource,
 };
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -54,6 +54,79 @@ impl OpenBitFunControlTool {
             return Ok(executor.clone());
         }
         global_shared_product_control_executor().await
+    }
+
+    /// Convert an attachment reference before the host transaction. Only the
+    /// opaque asset ID may reach persisted settings, readback and account sync.
+    async fn prepare_skin_media(
+        &self,
+        seed: &mut Value,
+        context: &ToolUseContext,
+        remote_target: bool,
+    ) -> OpenBitFunResult<()> {
+        // Resolve and validate all three regions before publishing any image.
+        // A single uploaded wallpaper can be shared by more than one region.
+        let mut uploads = std::collections::BTreeMap::<String, (String, Vec<u8>)>::new();
+        for path in SKIN_MEDIA_PATHS {
+            let Some(media) = seed.pointer_mut(path) else {
+                continue;
+            };
+            let Some(src) = media["src"].as_str() else {
+                continue;
+            };
+            if src.starts_with("https://") || src.starts_with("skin-image:") {
+                continue;
+            }
+            if remote_target || media["kind"] != "image" {
+                return Err(OpenBitFunError::validation(
+                    "Attachment backgrounds require an image on the executing device. Use a public HTTPS address for a peer or video.",
+                ));
+            }
+            if !uploads.contains_key(src) {
+                let image = crate::agentic::image_analysis::attachments::read_skin_attachment(
+                    src,
+                    context,
+                    crate::service::config::MAX_SKIN_IMAGE_BYTES,
+                )
+                .await?;
+                uploads.insert(src.to_owned(), image);
+            }
+            media["src"] = Value::String(uploads[src].0.clone());
+        }
+        // Validate before forwarding, including HTTPS media that may carry credentials.
+        crate::service::config::types::custom_theme::CustomTheme::generate(seed)
+            .map_err(OpenBitFunError::validation)?;
+        if !uploads.is_empty() {
+            let executor = self
+                .shared_executor()
+                .await
+                .map_err(OpenBitFunError::tool)?;
+            for (expected, bytes) in uploads.into_values() {
+                let saved = executor.save_skin_image(bytes).await?;
+                debug_assert_eq!(saved, expected);
+            }
+        }
+        Ok(())
+    }
+
+    // A peer may run an older build. Advertise only the IDs its own get
+    // response offers, including whether it can create custom themes.
+    fn next_tool_calls(capability_id: &str, capability: &Value) -> Value {
+        let ids = |key: &str| {
+            capability[key]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| entry["id"].as_str())
+                .collect::<Vec<_>>()
+        };
+        json!({
+            "openCapabilityRoot": { "action": "open", "capability_id": capability_id },
+            "delegateTool": capability["agentControl"]["tool"],
+            "validItemIds": ids("items"),
+            "validOperationIds": ids("operations"),
+            "validOptionIds": ids("options"),
+        })
     }
 
     fn assistant_payload(result: &Value) -> String {
@@ -730,7 +803,7 @@ impl Tool for OpenBitFunControlTool {
                 return invalid("option_id is not exposed by this OpenBitFun setting.");
             };
             if let Some(value) = configure_value.as_ref() {
-                if let Err(error) = validate_option_value(&option.value_schema, value) {
+                if let Err(error) = option.validate_value(value) {
                     return invalid(&error);
                 }
             }
@@ -779,7 +852,7 @@ impl Tool for OpenBitFunControlTool {
 
         let target = Self::target_device(input).map(str::to_string);
         let remote_target = Self::targets_remote_device(target.as_deref());
-        let request = OpenBitFunControlHostRequest {
+        let mut request = OpenBitFunControlHostRequest {
             action: typed_action,
             target,
             query: input
@@ -816,6 +889,15 @@ impl Tool for OpenBitFunControlTool {
                 .and_then(|value| usize::try_from(value).ok()),
             source: ProductControlSource::Agent,
         };
+
+        if request.capability_id.as_deref() == Some("setting.application.appearance")
+            && request.option_id.as_deref() == Some("custom-theme")
+        {
+            if let Some(seed) = request.value.as_mut() {
+                self.prepare_skin_media(seed, context, remote_target)
+                    .await?;
+            }
+        }
 
         let caller_model_id = (!context.primary_model_facts.model_id.trim().is_empty())
             .then(|| context.primary_model_facts.model_id.trim().to_string());
@@ -860,40 +942,12 @@ impl Tool for OpenBitFunControlTool {
                         self.inspect_shared_capability(capability_id).await?
                     };
                     if let Some(object) = result.as_object_mut() {
-                        let capability =
-                            product_capability(capability_id).map_err(OpenBitFunError::tool)?;
+                        let calls = Self::next_tool_calls(capability_id, object.get("capability").unwrap_or(&Value::Null));
                         object.insert(
                             "toolInput".to_string(),
                             json!({ "capability_id": capability_id }),
                         );
-                        object.insert(
-                            "nextToolCalls".to_string(),
-                            json!({
-                                "openCapabilityRoot": {
-                                    "action": "open",
-                                    "capability_id": capability_id,
-                                },
-                                "delegateTool": capability
-                                    .agent_control
-                                    .as_ref()
-                                    .map(|control| control.tool.as_str()),
-                                "validItemIds": capability
-                                    .items
-                                    .iter()
-                                    .map(|item| item.id.as_str())
-                                    .collect::<Vec<_>>(),
-                                "validOperationIds": capability
-                                    .operations
-                                    .iter()
-                                    .map(|operation| operation.id.as_str())
-                                    .collect::<Vec<_>>(),
-                                "validOptionIds": capability
-                                    .options
-                                    .iter()
-                                    .map(|option| option.id.as_str())
-                                    .collect::<Vec<_>>(),
-                            }),
-                        );
+                        object.insert("nextToolCalls".to_string(), calls);
                         object.insert(
                             "idNamespaceRules".to_string(),
                             json!({
@@ -1460,6 +1514,184 @@ mod tests {
         let assistant = result_for_assistant.as_deref().unwrap();
         assert!(assistant.contains("deferred-tool-loading"));
         assert!(assistant.contains("currentOptionValues"));
+    }
+
+    #[test]
+    fn older_peer_discovery_only_suggests_supported_appearance_options() {
+        let calls = OpenBitFunControlTool::next_tool_calls(
+            "setting.application.appearance",
+            &json!({
+                "options": [{"id":"theme"},{"id":"language"}]
+            }),
+        );
+        assert_eq!(calls["validOptionIds"], json!(["theme", "language"]));
+    }
+
+    #[tokio::test]
+    async fn sensitive_https_media_are_rejected_before_fleet_forwarding() {
+        let tool = OpenBitFunControlTool::new();
+        let context = remote_context();
+        for pane in ["navigation", "auxiliary"] {
+            let mut seed = json!({
+                "name": "Signal", "scheme": "dark", "background": "#121212", "accent": "#ffee22",
+                "skin": {pane: {"media": {"kind":"image","src":"https://example.org/sky.png"}}}
+            });
+            tool.prepare_skin_media(&mut seed, &context, true)
+                .await
+                .unwrap();
+            for src in [
+                "https://user:pass@example.org/a",
+                "https://example.org/b?token=private",
+            ] {
+                seed["skin"][pane]["media"]["src"] = json!(src);
+                assert!(tool
+                    .prepare_skin_media(&mut seed, &context, true)
+                    .await
+                    .is_err());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn skin_from_uploaded_image_only_persists_a_host_owned_reference() {
+        use crate::agentic::image_analysis::attachments;
+        let (tool, dir) = tool_with_temp_config("skin-control").await;
+        let mut context = remote_context();
+        context.agent_type = Some("Claw".into());
+        context.session_id = Some("skin-test".into());
+        context
+            .custom_data
+            .insert("__openbitfun_test_runtime_root".into(), json!(dir.path()));
+        let mut images = [attachments::test_image()];
+        attachments::prepare_inline_image_attachments(&mut images, &context)
+            .await
+            .unwrap();
+        let upload = images[0].image_path.as_deref().unwrap();
+        let mut input = json!({
+            "action":"configure","capability_id":"setting.application.appearance","option_id":"custom-theme",
+            "value_object":{"name":"Signal","scheme":"dark","background":"#141415","accent":"#ffee23",
+                "skin":{"buttonShape":"cut","pattern":"grid","stripes":true,"motion":"scan",
+                    "media":{"kind":"image","src":upload},
+                    "navigation":{"selection":"#f4ef19","selectedShape":"cut","media":{"kind":"image","src":upload}},
+                    "auxiliary":{"background":"#152733","glass":true,"pattern":"dots","media":{"kind":"image","src":upload}}}}
+        });
+        assert!(tool.validate_input(&input, Some(&context)).await.result);
+        let mut forwarded = input.clone();
+        forwarded["target"] = json!("peer-device");
+        assert!(tool.call_impl(&forwarded, &context).await.is_err());
+        let result = tool.call_impl(&input, &context).await.unwrap();
+        let ToolResult::Result { data, .. } = &result[0] else {
+            panic!("expected skin result")
+        };
+        let src = data["effectiveValue"]["skin"]["media"]["src"]
+            .as_str()
+            .unwrap();
+        assert!(src.starts_with("skin-image:"));
+        assert!(!data.to_string().contains(upload));
+        for pane in ["navigation", "auxiliary"] {
+            assert_eq!(data["effectiveValue"]["skin"][pane]["media"]["src"], src);
+        }
+        let get = json!({"action":"get","capability_id":"setting.application.appearance"});
+        let inspected = tool.call_impl(&get, &context).await.unwrap();
+        let ToolResult::Result { data, .. } = &inspected[0] else {
+            panic!("expected appearance options")
+        };
+        assert_eq!(
+            data["currentOptionValues"]["custom-theme"]["skin"]["media"]["src"],
+            src
+        );
+        assert!(!data.to_string().contains("data:image/"));
+        let same = &mut input["value_object"]["skin"];
+        same["media"]["src"] = json!(src);
+        same["motion"] = json!("pulse");
+        assert!(tool.call_impl(&input, &context).await.is_ok());
+        let mut invalid_pane = input.clone();
+        invalid_pane["value_object"]["skin"]["auxiliary"]["media"]["src"] =
+            json!(format!("skin-image:{}", "0".repeat(64)));
+        assert!(tool.call_impl(&invalid_pane, &context).await.is_err());
+        invalid_pane["value_object"]["skin"]["navigation"]["media"]["src"] =
+            json!("file:///private");
+        assert!(tool.call_impl(&invalid_pane, &context).await.is_err());
+        let mut only_panes = input.clone();
+        only_panes["value_object"]["skin"]
+            .as_object_mut()
+            .unwrap()
+            .remove("media");
+        only_panes["target"] = json!("peer-device");
+        assert!(tool.call_impl(&only_panes, &context).await.is_err());
+        for invalid in [
+            "/tmp/private.png".to_string(),
+            format!("skin-image:{}", "0".repeat(64)),
+            "https://user:pass@example.org/hidden.png".to_string(),
+        ] {
+            input["value_object"]["skin"]["media"]["src"] = json!(invalid);
+            assert!(tool.call_impl(&input, &context).await.is_err());
+        }
+        input["value_object"]["skin"]["media"] =
+            json!({"kind":"video","src":"https://example.org/sky.mp4"});
+        assert!(tool.call_impl(&input, &context).await.is_ok());
+        input["value_object"]["skin"]["style"] = json!("background: url(file:///private)");
+        assert!(!tool.validate_input(&input, Some(&context)).await.result);
+    }
+
+    #[tokio::test]
+    async fn custom_theme_uses_the_configure_permission_and_executing_host_catalog() {
+        let (tool, _dir) = tool_with_temp_config("theme-control-tool").await;
+        let mut input = json!({
+            "action":"configure", "capability_id":"setting.application.appearance",
+            "option_id":"custom-theme", "value_object": {
+                "name":"Forest", "scheme":"light", "background":"#f3fff0", "accent":"#195437"
+            }
+        });
+        let mut context = remote_context();
+        context.agent_type = Some("Claw".into());
+        assert!(tool.validate_input(&input, Some(&context)).await.result);
+        assert!(!tool
+            .permission_intents(&input, &context)
+            .unwrap()
+            .is_empty());
+        let result = tool.call_impl(&input, &context).await.unwrap();
+        let ToolResult::Result { data, .. } = &result[0] else {
+            panic!("expected applied theme")
+        };
+        let id = &data["effectiveValue"]["id"];
+        assert!(id.as_str().unwrap().starts_with("custom-"));
+        let inspect = json!({"action": "get", "capability_id": "setting.application.appearance"});
+        let result = tool.call_impl(&inspect, &context).await.unwrap();
+        let ToolResult::Result { data, .. } = &result[0] else {
+            panic!("expected inspected themes")
+        };
+        assert_eq!(data["currentOptionValues"]["theme"], *id);
+        assert_eq!(data["customThemes"][0]["name"], "Forest");
+        assert!(data["nextToolCalls"]["validOptionIds"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("custom-theme")));
+        let options = data["capability"]["options"].as_array().unwrap();
+        let theme = options
+            .iter()
+            .find(|option| option["id"] == "theme")
+            .unwrap();
+        assert!(theme["valueSchema"]["enum"]
+            .as_array()
+            .unwrap()
+            .contains(id));
+        for selection in [json!("system"), id.clone()] {
+            let pick = json!({
+                "action":"configure", "capability_id":"setting.application.appearance",
+                "option_id":"theme", "value_string":selection,
+            });
+            assert!(tool.validate_input(&pick, Some(&context)).await.result);
+            let result = tool.call_impl(&pick, &context).await.unwrap();
+            let ToolResult::Result { data, .. } = &result[0] else {
+                panic!("expected selected ID")
+            };
+            assert_eq!(data["effectiveValue"], selection);
+        }
+        input["value_object"]["css"] = json!("url(file:///tmp/test)");
+        assert!(!tool.validate_input(&input, Some(&context)).await.result);
+        input["value_object"] = json!({"name":"Incomplete"});
+        assert!(!tool.validate_input(&input, Some(&context)).await.result);
     }
 
     #[tokio::test]

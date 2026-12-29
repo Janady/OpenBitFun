@@ -11,9 +11,9 @@ title_en: "Appearance"
 
 > 设置 / Setting
 
-自由切换跟随系统与 9 套内置主题，并定制全局界面字号、左侧导航栏固定项、对话内容宽度与会话侧边面板布局。
+让 Claw 根据描述创建并应用皮肤，定制配色、控件形状、会话与两侧栏的背景、花纹和动效。也可选择跟随系统或 9 套内置主题，调整字号、导航栏固定项、对话宽度和面板布局。
 
-Switch between Follow System and all 9 built-in themes, and customize UI font size, pinned left sidebar entries, conversation content width, and Side by side / Overlay session panels.
+Ask Claw to create a skin with custom colors, control shapes, separate chat and sidebar backgrounds, patterns and motion. Choose a built-in theme or follow the system. Adjust font size, sidebar pins, chat width and panel layout.
 
 ## 适用场景 / When to use it
 
@@ -30,6 +30,10 @@ Switch between Follow System and all 9 built-in themes, and customize UI font si
   - Choose Follow System or Dark, Light, Black & White, Midnight, Ink Charm, Ink Night, Cyber, Slate, or Tokyo Night built-in theme appearance
   - 说明：提供“跟随系统”及全部 9 套官方调校主题，涵盖经典深浅色、高对比黑白撞色、东方水墨质感（墨韵 / 墨夜）与夜间编程配色（午夜 / 赛博 / 石板灰 / 东京夜），点击即刻生效。
   - Why & how: Includes Follow System plus all 9 crafted built-in themes — Dark, Light, high-contrast Black & White, Ink Charm, Ink Night, Midnight, Cyber, Slate, and Tokyo Night — applied instantaneously.
+- **智能体可直接控制 / Direct Agent control** · 让 Claw 助理生成并应用自定义主题与皮肤
+  - Create and apply a custom theme or skin with Claw
+  - 说明：描述想要的风格。除了颜色，还可指定切角、描边、发光、毛玻璃、网格、警戒条纹或动态效果。会话可使用上传图片或公开 HTTPS 图片和视频作为背景。
+  - Why & how: Describe the style you want. Choose cut corners, outlines, glow, glass, grids, hazard stripes or motion. Use an uploaded image or a public HTTPS image or video as the chat background.
 - **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 调整全局界面字号档位，或按 12–20 px 自定义像素大小并实时预览
   - Adjust global UI font-size presets or set a custom 12–20 px size with live preview
   - 说明：内置紧凑、小、默认、中等、大 5 个档位，并支持 12–20 px 精确自定义。这里控制的是界面与对话字号，代码字号可在「设备 → 编辑器」中独立调节。
@@ -51,8 +55,8 @@ Switch between Follow System and all 9 built-in themes, and customize UI font si
 
 1. 打开设置（⌘, / Ctrl+,），进入「偏好设置 → 外观」
    Open Settings (⌘, / Ctrl+,) and go to Preferences → Appearance
-2. 在顶部主题选择器中点选「跟随系统」或任意 9 套内置主题
-   Pick Follow System or any of the 9 built-in themes at the top
+2. 在顶部选择「跟随系统」、内置主题或已保存的自定义主题
+   Choose Follow System, a built-in theme, or a saved custom theme
 3. 向下滚动调节全局界面字号、左侧导航栏固定入口、对话内容宽度与会话侧边面板（并排 / 覆盖）模式
    Scroll down to tune UI font size, left sidebar pinned entries, conversation width, and Side by side / Overlay side-panel layout
 
@@ -68,11 +72,18 @@ Switch between Follow System and all 9 built-in themes, and customize UI font si
 
 | 选项 / Option | 可用值 / Values | 中文说明 | English description |
 | --- | --- | --- | --- |
-| 主题 / Theme | `system` / `openbitfun-light` / `openbitfun-monochrome` / `openbitfun-slate` / `openbitfun-dark` / `openbitfun-midnight` / `openbitfun-china-style` / `openbitfun-china-night` / `openbitfun-cyber` / `openbitfun-tokyo-night` | 选择跟随系统（system）或 9 套内置主题：暗色、浅色、黑白撞色、午夜、墨韵、墨夜、赛博、石板灰、东京夜。 | Choose Follow System (`system`) or any of the 9 built-in themes: Dark, Light, Black & White, Midnight, Ink Charm, Ink Night, Cyber, Slate, or Tokyo Night. |
+| 主题 / Theme | `system` / `openbitfun-light` / `openbitfun-monochrome` / `openbitfun-slate` / `openbitfun-dark` / `openbitfun-midnight` / `openbitfun-china-style` / `openbitfun-china-night` / `openbitfun-cyber` / `openbitfun-tokyo-night` | 使用 `system` 跟随系统，或指定内置主题 ID 或 `customThemes` 中已保存的主题 ID。 | Choose Follow System (`system`), a built-in ID, or a saved ID from `customThemes`. |
+| 创建并应用自定义主题 / Create and apply a custom theme | `object` | 一次 configure 保存并选用。value_object 含 name、scheme（light 或 dark）、background、accent，可加 sidebar 和 foreground，颜色用 #RRGGBB。同名更新请保留未修改的字段。可选 skin 支持独立控件形状、描边、发光、玻璃、字体、图标粗细、渐变、花纹、角标、警戒条纹和动效。可为左侧导航 skin.navigation 和右侧工具面板 skin.auxiliary 分别指定 background、foreground、accent、border、selection、selectedShape、纹理和媒体。工具面板移动后保留样式。背景媒体仅用用户指定的来源，上传图片仅在执行设备保留。示例 `{"name":"黄昏前线","scheme":"dark","background":"#121315","accent":"#F5EB17","sidebar":"#1B1C1E","skin":{"shape":"cut","outline":true,"glass":true,"pattern":"grid","corners":true,"stripes":true,"motion":"scan","navigation":{"background":"#1B1C1E","selection":"#F5EB17","selectedShape":"cut"},"auxiliary":{"background":"#20232A","glass":true,"stripes":true,"pattern":"grid"}}}`。 | One configure call saves and selects the skin. Send name, scheme (light or dark), background and accent in value_object. Optional sidebar and foreground use #RRGGBB too. Preserve unchanged fields when updating by name. Optional skin controls shapes, outlines, glow, glass, font, icon weight, gradient, pattern, corners, stripes and motion. Style skin.navigation and skin.auxiliary independently with background, foreground, accent, border, selection, selectedShape, textures and media. The tool panel keeps its skin when moved. Use only requested media sources. Uploaded wallpapers stay on the executing device. Example `{"name":"Signal Yellow","scheme":"dark","background":"#121315","accent":"#F5EB17","sidebar":"#1B1C1E","skin":{"shape":"cut","outline":true,"glass":true,"pattern":"grid","corners":true,"stripes":true,"motion":"scan","navigation":{"background":"#1B1C1E","selection":"#F5EB17","selectedShape":"cut"},"auxiliary":{"background":"#20232A","glass":true,"stripes":true,"pattern":"grid"}}}`. |
 | 界面语言 / Interface language | `zh-CN` / `en-US` / `zh-TW` | 在简体中文（zh-CN）、English（en-US）与繁體中文（zh-TW）之间切换界面语言（图形入口位于「偏好设置 → 通用」）。 | Switch UI language among Simplified Chinese (`zh-CN`), English (`en-US`), and Traditional Chinese (`zh-TW`) (graphical selector lives in Preferences → General). |
 
 ## 可以直接对智能体说 / Try saying
 
+- “把左侧导航改成深灰底，选中会话用亮黄色切角，右侧工具面板加磨砂玻璃和警戒条纹”
+  - “Use a graphite sidebar with a yellow cut-corner selection and a frosted tool panel with hazard stripes”
+- “设计并应用黑黄工业风皮肤，按钮和输入框切角，背景加细网格、警戒条纹和缓慢扫描光”
+  - “Create and apply an industrial skin with yellow accents, cut corners on buttons and the composer, a fine grid, hazard stripes, and a slow scan”
+- “生成并应用一个深海主题，背景用深蓝，重点用薄荷绿，文字要清晰”
+  - “Create and apply a deep ocean theme with a navy background, mint accents, and easy-to-read text”
 - “帮我切换成东京夜主题”
   - “Switch to the Tokyo Night theme”
 - “把外观主题改成跟随系统”
@@ -86,8 +97,8 @@ Switch between Follow System and all 9 built-in themes, and customize UI font si
   - Looking for the UI Language dropdown? It lives at the top of Preferences → General, or you can ask the Agent to switch it directly.
 - 调整这里的「界面字号」不会改变代码编辑区字体大小；想单独放大代码字号请前往「设置 → 设备 → 编辑器」。
   - UI Font Size scales menus and chat without altering code buffers—tune code font size independently under Settings → Device → Editor.
-- OpenBitFun 2.0 原生 NSH 界面聚焦 9 套高精度内置主题与设计 Token，1.x 时代的视觉皮肤包已随旧版前端下线。
-  - OpenBitFun 2.0’s native NSH frontend uses 9 crisp token-driven built-in themes; 1.x Visual Skin Packs were retired along with the legacy web UI.
+- 可先让 Claw 只给设计方案。同名更新会替换原主题。上传的壁纸保存在执行设备，限 PNG、JPEG 或 WebP，最大 4 MiB、1,200 万像素。外部媒体地址会随设置同步，每个客户端允许后才加载。系统开启减弱动效时暂停动态背景。
+  - Ask Claw for a design first if you want to review it. Reusing a name updates that theme. Uploaded wallpapers stay on the executing device (PNG, JPEG or WebP, up to 4 MiB and 12 megapixels). External media URLs can sync with settings and load only after you allow them on each client. Reduced motion pauses animated backgrounds.
 
 关联条目 / Related: `setting.application.general`, `setting.application.development`, `feature.ai-assistant`
 

@@ -556,8 +556,11 @@ export const testImageGenerationService = (service: ImageServiceConfig, route?: 
 
 async function withEntryConfig(readOrWrite: (route?: InvokeCommandOptions) => Promise<unknown>): Promise<unknown> {
   const connection = backendConnection();
+  const entry = entryDeviceId();
   await settleFleetHandshake();
-  if (backendConnection() !== connection) throw new Error("The settings connection changed.");
+  if (backendConnection() !== connection || (entry && entryDeviceId() !== entry)) {
+    throw new Error("The settings connection changed.");
+  }
   if (!fleetActive()) return readOrWrite();
   const target = entryDeviceId();
   if (!target) throw new Error("The connection has no entry device for preferences.");

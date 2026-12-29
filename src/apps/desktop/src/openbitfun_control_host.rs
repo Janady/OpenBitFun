@@ -14,8 +14,8 @@ use std::time::Duration;
 use crate::host::HostHandle;
 use openbitfun_core::agentic::tools::openbitfun_control_config::{
     apply_legacy_config_mutation, apply_legacy_config_mutation_with_snapshot, config_handler_path,
-    configure_config_backed_option, exact_config_binding, read_config_backed_option,
-    ProductConfigBinding,
+    configure_config_backed_option, exact_config_binding, inspect_config_contract,
+    read_config_backed_option, restore_custom_theme, ProductConfigBinding,
 };
 use openbitfun_core::agentic::tools::openbitfun_control_host::{
     set_openbitfun_control_port, OpenBitFunControlHostRequest, ProductControlAction,
@@ -24,9 +24,9 @@ use openbitfun_core::agentic::tools::openbitfun_control_host::{
 use openbitfun_core::infrastructure::events::{emit_global_event, BackendEvent};
 use openbitfun_core::service::config::types::{AIExperienceConfig, AgentCompanionPetSelection};
 use openbitfun_product_domains::product_control::{
-    capability as product_capability, inspect_contract, validate_open_target,
-    validate_operation_arguments, validate_option_value, ProductCapabilityOperationHandler,
-    ProductCapabilityOption, ProductCapabilityOptionHandler, ProductControlRisk,
+    capability as product_capability, validate_open_target, validate_operation_arguments,
+    ProductCapabilityOperationHandler, ProductCapabilityOption, ProductCapabilityOptionHandler,
+    ProductControlRisk,
 };
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -289,6 +289,7 @@ fn option_requires_presentation_commit(option: &ProductCapabilityOption) -> bool
     matches!(
         option.handler,
         ProductCapabilityOptionHandler::AppearanceSelection
+            | ProductCapabilityOptionHandler::CustomTheme
             | ProductCapabilityOptionHandler::Language
     )
 }
@@ -362,6 +363,22 @@ async fn rollback_config_option(
     option: &ProductCapabilityOption,
     previous_value: &Value,
 ) -> Result<(), String> {
+    if matches!(option.handler, ProductCapabilityOptionHandler::CustomTheme) {
+        let selection = restore_custom_theme(&state.config_service, previous_value).await?;
+        let rollback = synchronize_required_effect(
+            capability_id,
+            &option.id,
+            "appearance.selection",
+            &selection,
+            "rollback",
+        )
+        .await;
+        // A timeout can detach a presenter after it repainted but before its
+        // acknowledgement. All connected views must re-read the restored state.
+        emit_applied(capability_id, None, Some(&option.id), &["appearance"], None).await;
+        rollback?;
+        return Ok(());
+    }
     if let Some(applied) =
         configure_config_backed_option(&state.config_service, option, previous_value).await?
     {
@@ -423,9 +440,18 @@ async fn configure_option_transaction(
         .iter()
         .find(|option| option.id == option_id)
         .ok_or_else(|| format!("Unknown option for {capability_id}: {option_id}"))?;
-    validate_option_value(&option.value_schema, value)?;
+    option.validate_value(value)?;
     let state = app.state::<AppState>();
-    let previous_value = current_option_value(app, &state, option).await?;
+    let creating_theme = matches!(option.handler, ProductCapabilityOptionHandler::CustomTheme);
+    let previous_value = if creating_theme {
+        state
+            .config_service
+            .get_config(Some("appearance"))
+            .await
+            .map_err(|error| error.to_string())?
+    } else {
+        current_option_value(app, &state, option).await?
+    };
 
     let (changed_path, effective_value) = if let Some(applied) =
         configure_config_backed_option(&state.config_service, option, value).await?
@@ -488,11 +514,18 @@ async fn configure_option_transaction(
     };
 
     let presentation_sync = if option_requires_presentation_commit(option) {
+        // Use the same selection effect as a preset switch. An older presenter
+        // rejecting an unfamiliar ID must trigger the full theme rollback.
+        let (effect_path, effect_value) = if creating_theme {
+            ("appearance.selection", &effective_value["id"])
+        } else {
+            (changed_path.as_str(), &effective_value)
+        };
         match synchronize_required_effect(
             capability_id,
             option_id,
-            &changed_path,
-            &effective_value,
+            effect_path,
+            effect_value,
             "commit",
         )
         .await
@@ -554,7 +587,7 @@ async fn inspect_desktop(
         .ok_or_else(|| "capabilityId is required for get".to_string())?;
     let capability = product_capability(capability_id)?;
     let state = app.state::<AppState>();
-    let mut result = inspect_contract(capability_id)?;
+    let mut result = inspect_config_contract(&state.config_service, capability_id).await?;
     let option_values = result
         .as_object_mut()
         .ok_or_else(|| "Product-control inspection was not an object".to_string())?;
@@ -1554,6 +1587,14 @@ mod tests {
             .find(|option| option.id == "auto-update")
             .unwrap();
         assert!(option_requires_presentation_commit(appearance));
+        assert!(option_requires_presentation_commit(
+            product_capability("setting.application.appearance")
+                .unwrap()
+                .options
+                .iter()
+                .find(|option| option.id == "custom-theme")
+                .unwrap()
+        ));
         assert!(option_requires_presentation_commit(language));
         assert!(!option_requires_presentation_commit(auto_update));
     }

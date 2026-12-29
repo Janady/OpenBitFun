@@ -17,6 +17,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use tokio::sync::{watch, RwLock};
 
+#[cfg(feature = "agent-runtime")]
+mod skin_image;
+
 /// Configuration service.
 pub struct ConfigService {
     manager: Arc<RwLock<ConfigManager>>,
@@ -186,6 +189,21 @@ impl ConfigService {
     where
         T: serde::de::DeserializeOwned,
     {
+        if let Some(digest) = path.and_then(|path| path.strip_prefix("appearance.skin_image.")) {
+            #[cfg(feature = "agent-runtime")]
+            {
+                let src = self.selected_skin_image(digest).await?;
+                return serde_json::from_value(serde_json::Value::String(src))
+                    .map_err(|_| OpenBitFunError::config("Skin images must be read as strings"));
+            }
+            #[cfg(not(feature = "agent-runtime"))]
+            {
+                let _ = digest;
+                return Err(OpenBitFunError::config(
+                    "Skin images are unavailable on this host",
+                ));
+            }
+        }
         self.manager.read().await.get(path.unwrap_or_default())
     }
 
@@ -1145,7 +1163,7 @@ mod tests {
         }
     }
 
-    async fn test_service(name: &str) -> (ConfigService, tempfile::TempDir) {
+    pub(super) async fn test_service(name: &str) -> (ConfigService, tempfile::TempDir) {
         let dir = tempfile::tempdir().expect("tempdir");
         let user_root = dir.path().join(name);
         let path_manager = Arc::new(PathManager::with_user_root_for_tests(user_root));

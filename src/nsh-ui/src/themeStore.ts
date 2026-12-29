@@ -1,23 +1,27 @@
 // The appearance this surface shows.
 //
 // Preserves `openbitfun.nsh.appearance.v1` ("system" | "light" | "dark") and
-// persists specific 9-preset selections under `openbitfun.nsh.appearance-id.v1`,
+// persists specific preset selections under `openbitfun.nsh.appearance-id.v1`,
 // keeping NSH's native widgets (`Terminal`, `DiffView`, `Editor`, `TextView`,
 // `Tree`) and custom scrollbars synced across launches and live switches.
 
-import { Storage, setColorScheme } from "nsh";
+import { Storage, effect, setColorScheme, untracked } from "nsh";
 import { getEntryConfig, setEntryConfig } from "./api";
+import { backendConnection, entryDeviceId } from "./bridge";
 import {
   APPEARANCE_ID_STORAGE_KEY,
   APPEARANCE_STORAGE_KEY,
   appearanceId,
   appearanceMode,
+  customThemes,
   getAppearancePreset,
   isAppearanceId,
   resolvedScheme,
   selectAppearancePreset,
   syncGlobalNativeTheme,
   type AppearanceId,
+  type CustomTheme,
+  type Skin,
 } from "./theme";
 
 /**
@@ -26,8 +30,13 @@ import {
  * devices. The two plain schemes are the default presets of each scheme.
  */
 const HOST_SELECTION_PATH = "appearance.selection";
+const HOST_THEMES_PATH = "appearance.custom_themes";
 const LIGHT_SELECTION: AppearanceId = "openbitfun-light";
 const DARK_SELECTION: AppearanceId = "openbitfun-dark";
+let appearanceRevision = 0;
+let latestHostRead = 0;
+let cachedCustomSelection = false;
+let pendingSelection: { revision: number; write: Promise<unknown> } | undefined;
 
 /** The host selection for what this surface shows now. */
 export function currentAppearanceSelection(): string {
@@ -40,9 +49,80 @@ export function currentAppearanceSelection(): string {
 }
 
 function storeOnHost(selection: string): void {
-  void setEntryConfig(HOST_SELECTION_PATH, selection).catch(() => {
+  const revision = ++appearanceRevision;
+  const write = setEntryConfig(HOST_SELECTION_PATH, selection);
+  pendingSelection = { revision, write };
+  void write.catch(() => {
     // An older or unreachable host keeps the choice in this surface only.
+  }).finally(() => {
+    if (pendingSelection?.revision === revision) pendingSelection = undefined;
   });
+}
+
+/** The host only serves private wallpaper bytes for its committed selection. */
+export async function waitForAppearanceWrite(): Promise<void> {
+  if (pendingSelection?.revision === appearanceRevision) await pendingSelection.write;
+}
+
+// Keep unrecognized paint instructions away from native media and Canvas.
+// The host owns schema validation and the numeric ranges for all skin fields.
+function renderableSkin(skin: Skin | undefined): boolean {
+  if (skin === undefined) return true;
+  return renderableSurface(skin) && [skin.navigation, skin.auxiliary].every(pane =>
+    pane === undefined || (renderableSurface(pane) && typeof pane.isLight === "boolean"
+      && !!pane.palette && typeof pane.palette === "object" && !Array.isArray(pane.palette)));
+}
+
+function renderableSurface(skin: Skin): boolean {
+  if (!skin || !Number.isSafeInteger(skin.spacing) || skin.spacing <= 0 ||
+      !Number.isFinite(skin.patternOpacity) || !Number.isFinite(skin.mediaOpacity)) return false;
+  if (skin.gradient !== undefined && !/^#[\da-f]{6}$/i.test(skin.gradient)) return false;
+  if (skin.media === undefined) return true;
+  const { kind, src } = skin.media;
+  if (typeof src !== "string" || (kind !== "image" && kind !== "video")) return false;
+  if (kind === "image" && /^skin-image:[\da-f]{64}$/.test(src)) return true;
+  try {
+    return src.startsWith("https://") && !!new URL(src).hostname;
+  } catch {
+    return false;
+  }
+}
+
+/** Color validation belongs to the host. Only accept the supported wire shape here. */
+async function readCustomThemes(): Promise<CustomTheme[]> {
+  const themes = await getEntryConfig(HOST_THEMES_PATH);
+  if (!Array.isArray(themes) || !themes.every(theme =>
+    typeof theme?.id === "string" && theme.id.startsWith("custom-") &&
+    typeof theme.label === "string" && typeof theme.isLight === "boolean" &&
+    theme.palette && typeof theme.palette === "object" && !Array.isArray(theme.palette) && renderableSkin(theme.skin)
+  )) throw new Error("The host returned an unsupported appearance collection.");
+  return themes;
+}
+
+/** Acknowledge an Agent's persisted change only after the selected palette is available. */
+export async function applyAppearanceEffect(selection: string, optionId?: string): Promise<void> {
+  const revision = ++appearanceRevision;
+  const custom = selection.startsWith("custom-");
+  // A rolled-back creation can remove a theme while restoring a built-in or system.
+  if (custom || optionId === "custom-theme") {
+    const connection = backendConnection();
+    const entry = entryDeviceId();
+    // Restoring a built-in does not depend on the host serving the custom list.
+    const themes = await readCustomThemes().catch(error => {
+      if (custom) throw error;
+      return undefined;
+    });
+    if (revision !== appearanceRevision || backendConnection() !== connection || (entry && entry !== entryDeviceId())) {
+      throw new Error("The selected appearance changed while loading the theme.");
+    }
+    if (custom && !themes?.some(theme => theme.id === selection)) {
+      throw new Error(`The host has no appearance named ${selection}`);
+    }
+    customThemes.set(themes);
+  }
+  if (selection === "system") applyLocalAppearance("system");
+  else if (isAppearanceId(selection)) selectAppearancePreset(selection);
+  else throw new Error(`The desktop UI has no appearance named ${selection || "(empty)"}`);
 }
 
 /**
@@ -52,16 +132,30 @@ function storeOnHost(selection: string): void {
  * remembers a choice: the choice is written to the host instead.
  */
 export async function syncAppearanceFromHost(options: { initial?: boolean } = {}): Promise<void> {
+  const read = ++latestHostRead;
+  const revision = appearanceRevision;
+  const connection = backendConnection();
+  const entry = entryDeviceId();
   let selection: unknown;
+  let themes: CustomTheme[] | undefined;
   try {
-    selection = await getEntryConfig(HOST_SELECTION_PATH);
+    [selection, themes] = await Promise.all([
+      getEntryConfig(HOST_SELECTION_PATH),
+      // Older hosts only store the selection.
+      readCustomThemes().catch(() => undefined),
+    ]);
   } catch {
     return;
   }
+  if (read !== latestHostRead || revision !== appearanceRevision ||
+      backendConnection() !== connection || (entry && entry !== entryDeviceId())) return;
   if (typeof selection !== "string" || !selection.trim()) return;
+  // During account sync the two records may arrive in either order.
+  if (selection.startsWith("custom-") && !themes?.some(theme => theme.id === selection)) return;
+  if (themes || options.initial) customThemes.set(themes);
   const local = currentAppearanceSelection();
-  if (selection === local) return;
-  if (options.initial && selection === "system") {
+  if (selection === local && !selection.startsWith("custom-")) return;
+  if (options.initial && revision === 0 && selection === "system" && !cachedCustomSelection && !local.startsWith("custom-")) {
     storeOnHost(local);
     return;
   }
@@ -74,8 +168,10 @@ export async function syncAppearanceFromHost(options: { initial?: boolean } = {}
 
 /** Picks a preset (the swatch gallery) and keeps it on the host. */
 export function chooseAppearancePreset(id: AppearanceId): void {
+  if (!isAppearanceId(id)) return; // The entry may have changed while the menu was open.
+  // Register the write before synchronous repaint can mount an image reader.
+  storeOnHost(id);
   selectAppearancePreset(id);
-  storeOnHost(currentAppearanceSelection());
 }
 
 export type AppearanceMode = "system" | "light" | "dark";
@@ -86,6 +182,26 @@ function isMode(value: unknown): value is AppearanceMode {
 
 /** Reads the remembered appearance preset or scheme and syncs native widgets. */
 export async function loadAppearance(): Promise<void> {
+  const revision = appearanceRevision;
+  // Failover can resume every event stream without reporting a dropped event.
+  // The first entry is hydrated by the app, and reconnects to it keep the same catalog.
+  let previousEntry: string | null = null;
+  effect(() => {
+    const entry = entryDeviceId();
+    if (!entry || previousEntry === entry) return;
+    const first = previousEntry === null;
+    previousEntry = entry;
+    if (first) return;
+    untracked(() => {
+      appearanceRevision += 1;
+      customThemes.set(undefined);
+      if (appearanceId()?.startsWith("custom-")) {
+        appearanceId.set(null);
+        syncGlobalNativeTheme();
+      }
+      void syncAppearanceFromHost();
+    });
+  });
   // Sync native widgets and scrollbars immediately for the initial scheme.
   syncGlobalNativeTheme();
   try {
@@ -93,6 +209,10 @@ export async function loadAppearance(): Promise<void> {
       Storage.getItem(APPEARANCE_STORAGE_KEY),
       Storage.getItem(APPEARANCE_ID_STORAGE_KEY),
     ]);
+    if (revision !== appearanceRevision) return;
+    // The scheme is a first-frame approximation of a custom theme. Never migrate
+    // that approximation back to the host as a user's explicit preset choice.
+    cachedCustomSelection = storedPresetId?.startsWith("custom-") === true;
     if (isAppearanceId(storedPresetId)) {
       const preset = getAppearancePreset(storedPresetId);
       const scheme: "light" | "dark" = preset.isLight ? "light" : "dark";
@@ -125,7 +245,7 @@ export function setFollowSystemAppearance(follow: boolean): void {
     applyAppearance("system");
     return;
   }
-  chooseAppearancePreset(resolvedScheme() === "light" ? LIGHT_SELECTION : DARK_SELECTION);
+  chooseAppearancePreset(resolvedScheme("session") === "light" ? LIGHT_SELECTION : DARK_SELECTION);
 }
 
 /** Applies a local appearance scheme without writing back to the host. */
@@ -146,5 +266,5 @@ export function applyLocalAppearance(mode: AppearanceMode): void {
 
 /** Flips between the two schemes the app draws, leaving `system` behind. */
 export function toggleAppearance(): void {
-  applyAppearance(resolvedScheme() === "dark" ? "light" : "dark");
+  applyAppearance(resolvedScheme("session") === "dark" ? "light" : "dark");
 }

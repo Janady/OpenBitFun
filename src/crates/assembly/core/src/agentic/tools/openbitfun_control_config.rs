@@ -5,8 +5,9 @@
 //! [`ConfigService`]. Keeping their read/write behavior here lets Desktop,
 //! CLI, and other headless product hosts execute the same catalog handlers.
 
-use crate::service::config::types::MemoriesConfig;
+use crate::service::config::types::{custom_theme::CustomTheme, AppearanceConfig, MemoriesConfig};
 use crate::service::config::ConfigService;
+use crate::util::errors::OpenBitFunError;
 use openbitfun_product_domains::product_control::{
     catalog as product_control_catalog, inspect_contract, validate_option_value, ProductCapability,
     ProductCapabilityOption, ProductCapabilityOptionHandler, ProductControlDeliveryProfile,
@@ -18,6 +19,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use crate::service::config::get_global_config_service;
+
+/// The only media slots exposed by the appearance configuration contract.
+/// Both attachment resolution and host availability checks use these slots.
+pub(crate) const SKIN_MEDIA_PATHS: [&str; 3] = [
+    "/skin/media",
+    "/skin/navigation/media",
+    "/skin/auxiliary/media",
+];
 
 static GLOBAL_SHARED_PRODUCT_CONTROL_EXECUTOR: tokio::sync::OnceCell<
     Arc<SharedProductControlExecutor>,
@@ -48,6 +57,10 @@ impl SharedProductControlExecutor {
         self.revision.load(Ordering::Acquire)
     }
 
+    pub(crate) async fn save_skin_image(&self, bytes: Vec<u8>) -> Result<String, OpenBitFunError> {
+        self.config_service.save_skin_image(bytes).await
+    }
+
     /// Inspect the effective settings and runtime availability for one
     /// capability on a headless/shared-config product host.
     pub async fn inspect(
@@ -56,7 +69,7 @@ impl SharedProductControlExecutor {
         delivery_profile: ProductControlDeliveryProfile,
     ) -> Result<Value, String> {
         let capability = openbitfun_product_domains::product_control::capability(capability_id)?;
-        let mut result = inspect_contract(capability_id)?;
+        let mut result = inspect_config_contract(&self.config_service, capability_id).await?;
         let object = result
             .as_object_mut()
             .ok_or_else(|| "Product-control inspection was not an object".to_string())?;
@@ -394,6 +407,9 @@ pub fn config_handler_path(option: &ProductCapabilityOption) -> Option<&str> {
         ProductCapabilityOptionHandler::Config { path }
         | ProductCapabilityOptionHandler::MergeConfig { path, .. } => Some(path),
         ProductCapabilityOptionHandler::AppearanceSelection => Some("appearance.selection"),
+        // Creation is a compound intent. It has no raw config leaf that a
+        // compatibility write can use to create and select a theme.
+        ProductCapabilityOptionHandler::CustomTheme => None,
         ProductCapabilityOptionHandler::Language => Some("app.language"),
         ProductCapabilityOptionHandler::FlowChatPermissionModeControl => {
             Some("app.flow_chat.show_permission_mode_control")
@@ -466,7 +482,7 @@ fn validate_legacy_option_value(
             }
             Ok(())
         }
-        _ => validate_option_value(&option.value_schema, handler_value),
+        _ => option.validate_value(handler_value),
     }
 }
 
@@ -599,6 +615,51 @@ pub async fn apply_legacy_config_mutation_with_snapshot(
     })
 }
 
+/// Resolve dynamic choices on the executing host. The static catalog contains
+/// only built-ins, and must never include another device's private themes.
+pub async fn inspect_config_contract(
+    config_service: &ConfigService,
+    capability_id: &str,
+) -> Result<Value, String> {
+    let mut result = inspect_contract(capability_id)?;
+    if capability_id == "setting.application.appearance" {
+        let appearance: AppearanceConfig = config_service
+            .get_config(Some("appearance"))
+            .await
+            .map_err(|error| error.to_string())?;
+        let themes: Vec<_> = appearance.custom_themes()
+            .map(|theme| json!({"id": theme.id, "name": theme.label, "scheme": if theme.is_light { "light" } else { "dark" }}))
+            .collect();
+        if let Some(ids) = result["capability"]["options"]
+            .as_array_mut()
+            .and_then(|options| options.iter_mut().find(|option| option["id"] == "theme"))
+            .and_then(|option| option["valueSchema"]["enum"].as_array_mut())
+        {
+            ids.extend(themes.iter().map(|theme| theme["id"].clone()));
+        }
+        result["customThemes"] = Value::Array(themes);
+    }
+    Ok(result)
+}
+
+/// Restore only the two fields touched by theme creation when an attached
+/// surface rejects its commit. Keep unrelated appearance edits intact.
+pub async fn restore_custom_theme(
+    service: &ConfigService,
+    snapshot: &Value,
+) -> Result<Value, String> {
+    let previous: AppearanceConfig =
+        serde_json::from_value(snapshot.clone()).map_err(|error| error.to_string())?;
+    service
+        .update_config("appearance", |appearance: &mut AppearanceConfig| {
+            appearance.selection = previous.selection;
+            appearance.generated_themes = previous.generated_themes;
+            Ok(Value::String(appearance.selection.clone()))
+        })
+        .await
+        .map_err(|error| error.to_string())
+}
+
 /// Read an option implemented by the shared OpenBitFun configuration service.
 ///
 /// `Ok(None)` means the semantic catalog deliberately routed the option to a
@@ -635,6 +696,20 @@ pub async fn read_config_backed_option(
             .get_config(Some("appearance.selection"))
             .await
             .map_err(|error| error.to_string())?,
+        ProductCapabilityOptionHandler::CustomTheme => {
+            let appearance: AppearanceConfig = config_service
+                .get_config(Some("appearance"))
+                .await
+                .map_err(|error| error.to_string())?;
+            if let Some(mut seed) = appearance.generated_themes.into_iter().find(|seed| {
+                CustomTheme::generate(seed).is_ok_and(|theme| theme.id == appearance.selection)
+            }) {
+                seed["id"] = Value::String(appearance.selection);
+                seed
+            } else {
+                Value::Null
+            }
+        }
         ProductCapabilityOptionHandler::Language => config_service
             .get_config(Some("app.language"))
             .await
@@ -657,7 +732,7 @@ pub async fn configure_config_backed_option(
     option: &ProductCapabilityOption,
     value: &Value,
 ) -> Result<Option<AppliedProductConfigOption>, String> {
-    validate_option_value(&option.value_schema, value)?;
+    option.validate_value(value)?;
     let changed_path = match &option.handler {
         ProductCapabilityOptionHandler::Config { path } => {
             config_service
@@ -679,6 +754,27 @@ pub async fn configure_config_backed_option(
                 .await
                 .map_err(|error| error.to_string())?;
             path.clone()
+        }
+        ProductCapabilityOptionHandler::CustomTheme => {
+            for src in SKIN_MEDIA_PATHS
+                .into_iter()
+                .filter_map(|path| value.pointer(path)?.get("src")?.as_str())
+                .filter(|src| src.starts_with("skin-image:"))
+            {
+                config_service
+                    .require_skin_image(src)
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
+            config_service
+                .update_config("appearance", |appearance: &mut AppearanceConfig| {
+                    appearance
+                        .save_custom_theme(value)
+                        .map_err(OpenBitFunError::validation)
+                })
+                .await
+                .map_err(|error| error.to_string())?;
+            "appearance".to_string()
         }
         ProductCapabilityOptionHandler::AppearanceSelection => {
             config_service
@@ -735,6 +831,122 @@ mod tests {
         .await
         .expect("config service");
         (service, dir)
+    }
+
+    fn theme_input() -> Value {
+        json!({"name": "深海", "scheme": "dark", "background": "#0b1e32", "accent": "#63e6be"})
+    }
+
+    #[tokio::test]
+    async fn custom_theme_is_atomic_reusable_and_survives_reload() {
+        let (service, _dir) = test_service("theme-control").await;
+        let appearance = product_capability("setting.application.appearance").unwrap();
+        let option = |id: &str| {
+            appearance
+                .options
+                .iter()
+                .find(|item| item.id == id)
+                .unwrap()
+        };
+        let create = option("custom-theme");
+        let select = option("theme");
+        let seed = theme_input();
+        let theme = CustomTheme::generate(&seed).unwrap();
+        let id = json!(theme.id);
+        assert!(configure_config_backed_option(&service, select, &id)
+            .await
+            .is_err());
+        assert!(
+            apply_legacy_config_mutation(&service, "appearance.selection", id.clone())
+                .await
+                .is_err()
+        );
+        service
+            .set_config("appearance.sidebar_pinned_items", ["builtin.agents"])
+            .await
+            .unwrap();
+        let before: Value = service.get_config(Some("appearance")).await.unwrap();
+        for _ in 0..2 {
+            let applied = configure_config_backed_option(&service, create, &seed)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(applied.effective_value["id"], id);
+        }
+        service.reload().await.unwrap();
+        let themes: Value = service
+            .get_config(Some("appearance.custom_themes"))
+            .await
+            .unwrap();
+        assert_eq!(themes, json!([theme]));
+        let saved: Value = service.get_config(Some("appearance")).await.unwrap();
+        assert_eq!(saved["generated_themes"], json!([seed]));
+        assert_eq!(saved["selection"], id);
+        assert_eq!(
+            saved["sidebar_pinned_items"],
+            before["sidebar_pinned_items"]
+        );
+        let mut bad = seed.clone();
+        bad["accent"] = json!("#zzzzzz");
+        assert!(configure_config_backed_option(&service, create, &bad)
+            .await
+            .is_err());
+        assert_eq!(
+            service
+                .get_config::<Value>(Some("appearance"))
+                .await
+                .unwrap(),
+            saved
+        );
+        configure_config_backed_option(&service, select, &json!("system"))
+            .await
+            .unwrap();
+        let result = apply_legacy_config_mutation(&service, "appearance.selection", id.clone())
+            .await
+            .unwrap();
+        assert_eq!(result.effective_value, id);
+        let mut refined = seed.clone();
+        refined["accent"] = json!("#eedbaa");
+        configure_config_backed_option(&service, create, &refined)
+            .await
+            .unwrap();
+        assert_eq!(
+            service
+                .get_config::<Value>(Some("appearance.generated_themes"))
+                .await
+                .unwrap(),
+            json!([refined])
+        );
+        service
+            .set_config("appearance.content_width", 840)
+            .await
+            .unwrap();
+        assert_eq!(restore_custom_theme(&service, &saved).await.unwrap(), id);
+        assert_eq!(
+            service
+                .get_config::<Value>(Some("appearance.content_width"))
+                .await
+                .unwrap(),
+            840
+        );
+        assert_eq!(
+            restore_custom_theme(&service, &before).await.unwrap(),
+            "system"
+        );
+        assert_eq!(
+            service
+                .get_config::<Value>(Some("appearance.generated_themes"))
+                .await
+                .unwrap(),
+            json!([])
+        );
+        assert_eq!(
+            service
+                .get_config::<Value>(Some("appearance.custom_themes"))
+                .await
+                .unwrap(),
+            json!([])
+        );
     }
 
     fn writable_samples(schema: &ProductControlValueSchema, current: Option<&Value>) -> Vec<Value> {
@@ -1204,19 +1416,35 @@ mod tests {
                             capability.id, option.id
                         )
                     });
-                let candidates = writable_samples(&option.value_schema, Some(&current));
+                let candidates =
+                    if matches!(option.handler, ProductCapabilityOptionHandler::CustomTheme) {
+                        vec![theme_input()]
+                    } else {
+                        writable_samples(&option.value_schema, Some(&current))
+                    };
                 let mut failures = Vec::new();
                 let mut applied = false;
                 for candidate in candidates {
                     match configure_config_backed_option(&service, option, &candidate).await {
-                        Ok(Some(result)) if result.effective_value == candidate => {
+                        Ok(Some(mut result)) => {
+                            if matches!(option.handler, ProductCapabilityOptionHandler::CustomTheme)
+                            {
+                                assert_eq!(
+                                    result.effective_value["id"],
+                                    CustomTheme::generate(&candidate).unwrap().id
+                                );
+                                result.effective_value.as_object_mut().unwrap().remove("id");
+                            }
+                            if result.effective_value != candidate {
+                                failures.push(format!(
+                                    "{candidate} read back as {}",
+                                    result.effective_value
+                                ));
+                                continue;
+                            }
                             applied = true;
                             break;
                         }
-                        Ok(Some(result)) => failures.push(format!(
-                            "{candidate} read back as {}",
-                            result.effective_value
-                        )),
                         Ok(None) => {
                             failures.push(format!("{candidate} unexpectedly required host"))
                         }
@@ -1241,10 +1469,7 @@ mod tests {
 
         for capability in &catalog().unwrap().capabilities {
             for option in &capability.options {
-                if matches!(
-                    option.handler,
-                    ProductCapabilityOptionHandler::Provider { .. }
-                ) {
+                if config_handler_path(option).is_none() {
                     continue;
                 }
                 let current = read_config_backed_option(&agent_service, option)
@@ -1290,7 +1515,8 @@ mod tests {
                         "app.flow_chat.show_permission_mode_control".to_string(),
                         candidate.clone(),
                     ),
-                    ProductCapabilityOptionHandler::Provider { .. } => unreachable!(),
+                    ProductCapabilityOptionHandler::Provider { .. }
+                    | ProductCapabilityOptionHandler::CustomTheme => unreachable!(),
                 };
                 let applied = apply_legacy_config_mutation(&gui_service, &path, legacy_value)
                     .await
@@ -1346,6 +1572,16 @@ mod tests {
                 }
                 ProductCapabilityOptionHandler::AppearanceSelection => {
                     assert_config_binding(&root, "appearance.selection", &option.value_schema);
+                }
+                ProductCapabilityOptionHandler::CustomTheme => {
+                    let mut appearance = AppearanceConfig::default();
+                    let seed = theme_input();
+                    option.validate_value(&seed).unwrap();
+                    appearance.save_custom_theme(&seed).unwrap();
+                    let mut candidate = root.clone();
+                    candidate["appearance"] = json!(appearance);
+                    let typed: GlobalConfig = serde_json::from_value(candidate).unwrap();
+                    assert_eq!(typed.appearance.generated_themes, [seed]);
                 }
                 ProductCapabilityOptionHandler::Language => {
                     assert_config_binding(&root, "app.language", &option.value_schema);

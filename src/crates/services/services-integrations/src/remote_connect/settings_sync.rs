@@ -48,6 +48,12 @@ pub const LOCAL_DEBOUNCE: Duration = Duration::from_millis(500);
 /// How often the binder checks replica delivery state while an exchange is
 /// actively in progress (`SyncPhase::Syncing`); idle phases do not poll.
 const ACTIVE_STATUS_POLL: Duration = Duration::from_secs(2);
+const THEME_CATALOG: &str = "appearance.generated_themes";
+const THEME_SELECTION: &str = "appearance.selection";
+
+fn custom_selection(key: &str, value: &Value) -> bool {
+    key == THEME_SELECTION && value.as_str().is_some_and(|id| id.starts_with("custom-"))
+}
 
 /// The group a synced setting belongs to (what the UI names).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -84,7 +90,9 @@ const fn permission(key: &'static str) -> SyncedSetting {
 /// The Super Agent device switches stay per device.
 pub const SYNCED_SETTINGS: &[SyncedSetting] = &[
     preference("app.language"),
-    preference("appearance.selection"),
+    // Publish the catalog first. A custom selection depends on that write.
+    preference(THEME_CATALOG),
+    preference(THEME_SELECTION),
     preference("appearance.content_width"),
     preference("appearance.sidebar_pinned_items"),
     preference("font"),
@@ -473,9 +481,18 @@ impl SettingsSync {
 
     /// Offers this device's non-default values once per account.
     async fn seed(&self, replica: &dyn SettingsReplica, state: &mut SyncState) {
+        let mut catalog_failed = false;
         for setting in SYNCED_SETTINGS {
+            // A failed catalog offer must remain an offer on retry. Do not
+            // re-seed unrelated keys or promote the failed offer to a put.
+            if state.keys.contains_key(setting.key) {
+                continue;
+            }
             let current = self.local_value(setting.key).await;
             if let Some(value) = current.as_ref() {
+                if catalog_failed && custom_selection(setting.key, value) {
+                    continue;
+                }
                 let default = self.local.default_value(setting.key).await;
                 if default.as_ref() != Some(value) {
                     if let Err(error) = replica.seed(setting.key, value.clone()) {
@@ -483,6 +500,10 @@ impl SettingsSync {
                             "Synced setting not offered: key={}, error={error:#}",
                             setting.key
                         );
+                        if setting.key == THEME_CATALOG {
+                            catalog_failed = true;
+                            continue;
+                        }
                     }
                 }
             }
@@ -494,7 +515,7 @@ impl SettingsSync {
                 },
             );
         }
-        state.seeded = true;
+        state.seeded = !catalog_failed;
     }
 
     /// One pass over the synced keys: local edits become writes, account
@@ -534,10 +555,19 @@ impl SettingsSync {
 
         // Local edits first: a value changed here since this device last
         // wrote or applied it is the newest write.
+        let mut catalog_failed = !state.seeded;
+        let mut selection_deferred = false;
         for setting in SYNCED_SETTINGS {
+            if catalog_failed && setting.key == THEME_CATALOG {
+                continue;
+            }
             let Some(value) = self.local_value(setting.key).await else {
                 continue;
             };
+            if catalog_failed && custom_selection(setting.key, &value) {
+                selection_deferred = true;
+                continue;
+            }
             let digest = value_digest(&value);
             let known = state.keys.get(setting.key).cloned().unwrap_or_default();
             if known.digest == digest {
@@ -569,17 +599,33 @@ impl SettingsSync {
                         .keys
                         .insert(setting.key.to_string(), KeyState { stamp, digest });
                 }
-                Err(error) => log::warn!(
-                    "Synced setting not written: key={}, error={error:#}",
-                    setting.key
-                ),
+                Err(error) => {
+                    log::warn!(
+                        "Synced setting not written: key={}, error={error:#}",
+                        setting.key
+                    );
+                    if setting.key == THEME_CATALOG {
+                        catalog_failed = true;
+                    }
+                }
             }
         }
 
         // Account values that changed since this device last saw them.
         let mut applied = Vec::new();
-        for entry in replica.entries() {
+        // Theme selection is validated against the receiving host's catalog.
+        // The replica may deliver records in any order or in separate batches.
+        let mut entries = replica.entries();
+        entries.sort_by_key(|entry| entry.key == THEME_SELECTION);
+        for entry in entries {
             if !is_synced_key(&entry.key) {
+                continue;
+            }
+            // Do not overwrite a pending local catalog or its corresponding
+            // choice with stale records while the replica refuses the write.
+            if (catalog_failed && entry.key == THEME_CATALOG)
+                || (selection_deferred && entry.key == THEME_SELECTION)
+            {
                 continue;
             }
             let known = state.keys.get(&entry.key).cloned().unwrap_or_default();
@@ -601,6 +647,12 @@ impl SettingsSync {
             if current.as_ref().map(value_digest) != Some(value_digest(value)) {
                 match self.local.apply(&entry.key, value).await {
                     Ok(()) => applied.push(entry.key.clone()),
+                    Err(error) if custom_selection(&entry.key, value) => {
+                        log::warn!(
+                            "Custom theme selection not applied, keeping it pending: {error:#}"
+                        );
+                        continue;
+                    }
                     Err(error) => log::warn!(
                         "Account setting not applied: key={}, error={error:#}",
                         entry.key

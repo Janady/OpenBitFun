@@ -245,6 +245,7 @@ import {
   StackBackButton,
   WORKBENCH_TOUCH_MIN,
 } from "../ui/workbenchLayout";
+import { paneSelectionFill, paneSelectionText, toolCanvas, toolRowStyle } from "../ui/skinStyle";
 import { createContextMenuTrigger, touchAwareHoverStyle } from "../ui/touchInteraction";
 
 /** A directory that has not been read yet needs one row so that it can expand. */
@@ -1473,6 +1474,8 @@ function renderExplorerRow(
 
   const guideLevels = guideLevelsFor(entry.depth);
   const contextTrigger = createContextMenuTrigger(pos => onContext(entry.id, pos));
+  const selected = () => selectedPath() === entry.id && hovered() !== entry.id;
+  const ink = () => paneSelectionText(selected());
 
   return (
     <View
@@ -1495,15 +1498,16 @@ function renderExplorerRow(
         borderCurve: "continuous",
         backgroundColor: hovered() === entry.id ? palette().accentSoft
           : selectedPath() === entry.id ? palette().panelHover : "transparent",
+        ...toolRowStyle(selected()),
         cursor: entry.disabled ? "default" : "pointer",
         userSelect: "none",
         ...paintTransition(MOTION_DURATION.fast),
       }}
       hoverStyle={touchAwareHoverStyle({
-        backgroundColor: hovered() === entry.id ? palette().accentSoft
-          : selectedPath() === entry.id ? palette().panelHover : palette().surfaceSubtle,
+        backgroundColor: paneSelectionFill(selected()) ?? (hovered() === entry.id ? palette().accentSoft
+          : selectedPath() === entry.id ? palette().panelHover : palette().surfaceSubtle),
       })}
-      activeStyle={{ backgroundColor: palette().panelHover }}
+      activeStyle={{ backgroundColor: paneSelectionFill(selected()) ?? palette().panelHover }}
     >
       <If when={guideLevels.length > 0}>
         <Each of={guideLevels} key={level => level}>
@@ -1536,7 +1540,7 @@ function renderExplorerRow(
             <Icon
               name="chevron-right"
               size={12}
-              color={selectedPath() === entry.id ? palette().accent : palette().textMuted}
+              color={ink() ?? (selectedPath() === entry.id ? palette().accent : palette().textMuted)}
             />
           </View>
         </If>
@@ -1548,7 +1552,7 @@ function renderExplorerRow(
           expandedDirSet().has(entry.id),
         )}
         size={14}
-        color={fileIconColor(
+        color={ink() ?? fileIconColor(
           entry.id,
           entry.folder || knownDirectoryPaths().has(entry.id),
           selectedPath() === entry.id,
@@ -1561,7 +1565,7 @@ function renderExplorerRow(
           ...textStyle("label", {
             color:
               selectedPath() === entry.id
-                ? palette().text
+                ? ink() ?? palette().text
                 : entry.disabled
                   ? palette().textMuted
                   : entry.folder || knownDirectoryPaths().has(entry.id)
@@ -1592,7 +1596,7 @@ function renderExplorerRow(
           >
             <Text
               style={{
-                ...textStyle("mono", { color: decorationColor(letter()) }),
+                ...textStyle("mono", { color: ink() ?? decorationColor(letter()) }),
                 fontWeight: "600",
               }}
             >
@@ -1613,7 +1617,7 @@ function renderExplorerRow(
             width: 4,
             height: 4,
             borderRadius: radii.pill,
-            backgroundColor: palette().textMuted,
+            backgroundColor: ink() ?? palette().textMuted,
             flexShrink: 0,
           }}
         />
@@ -1625,6 +1629,7 @@ function renderExplorerRow(
           boxSize={28}
           iconSize={14}
           accessibilityLabel={`explorer-row-more-${entry.label}`}
+          iconColor={ink()}
           onPress={() => onContext(entry.id, { x: 0, y: 0 })}
         />
       </If>
@@ -1716,7 +1721,7 @@ function FileTree(props: {
         flexShrink: props.stacked ? 1 : 0,
         overflow: "hidden",
         flexDirection: "column",
-        backgroundColor: palette().canvas,
+        backgroundColor: toolCanvas(),
       }}
     >
       <View style={{ paddingHorizontal: space.md, paddingBottom: compactLayout() ? space.xs : space.sm, gap: compactLayout() ? 0 : space.xs }}>
@@ -2192,7 +2197,7 @@ function OpenFileTabChip(props: {
         ...pressTransition(MOTION_DURATION.fast),
       }}
       hoverStyle={touchAwareHoverStyle({
-        backgroundColor: active() ? palette().panelHover : palette().surfaceSubtle,
+        backgroundColor: paneSelectionFill(active()) ?? (active() ? palette().panelHover : palette().surfaceSubtle),
       })}
     >
       <DocumentTabSurface active={active()} testID="file-tab-surface" />
@@ -2225,14 +2230,14 @@ function OpenFileTabChip(props: {
         <Icon
           name={fileIconForPath(props.path, false, false)}
           size={13}
-          color={fileIconColor(props.path, false, active())}
+          color={paneSelectionText(active()) ?? fileIconColor(props.path, false, active())}
         />
         <Text
           style={{
             flexShrink: 1,
             minWidth: 0,
             ...textStyle("caption", {
-              color: active() ? palette().text : palette().textSecondary,
+              color: paneSelectionText(active()) ?? (active() ? palette().text : palette().textSecondary),
             }),
             fontWeight: uiFontWeight(active() ? "600" : "500"),
             textDecorationLine: changedOnDisk()[props.path] === "deleted" ? "line-through" : "none",
@@ -2249,7 +2254,7 @@ function OpenFileTabChip(props: {
               width: 6,
               height: 6,
               borderRadius: radii.pill,
-              backgroundColor: palette().accent,
+              backgroundColor: paneSelectionText(active()) ?? palette().accent,
               flexShrink: 0,
             }}
           />
@@ -2274,6 +2279,7 @@ function OpenFileTabChip(props: {
           iconSize={11}
           tooltip={compactLayout() ? undefined : tr("files.closeTab")}
           accessibilityLabel={`close-file-tab-${basename(props.path)}`}
+          iconColor={paneSelectionText(active())}
           onPress={() => requestCloseTab(props.path)}
         />
       </View>
@@ -2455,20 +2461,21 @@ function FindToggle(props: { label: string; a11y: string; active: boolean; toolt
         borderWidth: 1,
         borderColor: props.active ? palette().accentBorder : "transparent",
         backgroundColor: props.active ? palette().accentSoft : "transparent",
+        ...toolRowStyle(props.active),
         alignItems: "center",
         justifyContent: "center",
         cursor: "pointer",
         userSelect: "none",
         ...pressTransition(MOTION_DURATION.fast),
       }}
-      hoverStyle={{ backgroundColor: props.active ? palette().accentSoft : palette().panelHover }}
+      hoverStyle={{ backgroundColor: paneSelectionFill(props.active) ?? (props.active ? palette().accentSoft : palette().panelHover) }}
       activeStyle={tactileActiveStyle(0.96)}
       focusVisibleStyle={focusRingStyle()}
     >
       <Text
         style={{
           ...textStyle("mono", {
-            color: props.active ? palette().accent : palette().textSecondary,
+            color: paneSelectionText(props.active) ?? (props.active ? palette().accent : palette().textSecondary),
           }),
           fontWeight: "600",
         }}
@@ -3784,7 +3791,7 @@ function Preview(props: { compact?: boolean; stacked?: boolean; onBack?: () => v
         minHeight: 0,
         overflow: "hidden",
         flexDirection: "column",
-        backgroundColor: palette().canvas,
+        backgroundColor: openFile() ? palette().canvas : toolCanvas(),
       }}
     >
       <View
@@ -4240,7 +4247,7 @@ export function FilesScene(props: { compact?: boolean } = {}) {
   return (
     <View
       onLayout={sceneWidth.onLayout}
-      style={{ flex: 1, minHeight: 0, minWidth: 0, flexDirection: "column", backgroundColor: palette().canvas }}
+      style={{ flex: 1, minHeight: 0, minWidth: 0, flexDirection: "column", backgroundColor: toolCanvas() }}
     >
       <If when={!props.compact}>
         <ToolPaneHeader />
@@ -4262,7 +4269,7 @@ export function FilesScene(props: { compact?: boolean } = {}) {
               minHeight: 0,
               minWidth: 0,
               flexDirection: "row",
-              backgroundColor: palette().canvas,
+              backgroundColor: toolCanvas(),
             }}
           >
             <If when={explorerOpen()}>
@@ -4287,7 +4294,7 @@ export function FilesScene(props: { compact?: boolean } = {}) {
           </View>
         }
       >
-        <View style={{ flex: 1, minHeight: 0, minWidth: 0, backgroundColor: palette().canvas }}>
+        <View style={{ flex: 1, minHeight: 0, minWidth: 0, backgroundColor: toolCanvas() }}>
           <If
             when={filesStackDetail() && Boolean(openFile())}
             else={

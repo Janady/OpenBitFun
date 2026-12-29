@@ -448,6 +448,33 @@ fn main_desktop_prompts_use_direct_visual_batches_without_mandatory_delegation()
 }
 
 #[test]
+fn claw_routes_theme_creation_and_selection_through_product_control() {
+    let prompt = agent_prompt("claw_mode").expect("Claw prompt");
+    for required in [
+        "`OpenBitFunControl`",
+        "`search`/`get`",
+        "`setting.application.appearance`",
+        "`custom-theme`",
+        "`configure`",
+        "`value_object`",
+        "`theme` with its `value_string` ID",
+        "leave settings unchanged",
+        "requested option is unavailable",
+        "custom-theme.valueSchema.properties.skin",
+        "skin.navigation",
+        "skin.auxiliary",
+        "selectedShape",
+        "source_image_reference",
+        "Verify selection separately from media playback",
+    ] {
+        assert!(
+            prompt.contains(required),
+            "missing Claw guidance: {required}"
+        );
+    }
+}
+
+#[test]
 fn standard_prompt_respects_runtime_permissions_and_available_capabilities() {
     let prompt = agent_prompt("standard_mode").expect("Standard prompt");
     for required in [

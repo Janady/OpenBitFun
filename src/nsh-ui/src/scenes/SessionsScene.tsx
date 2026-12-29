@@ -511,7 +511,9 @@ import {
   stopSecondaryTurn,
   swapSplitPanes,
 } from "../splitSessionStore";
+import { SessionSkin, SkinMediaPrompt } from "../ui/SessionSkin";
 import {
+  activeSkin,
   compactLayout,
   componentAppearance,
   controlHeight,
@@ -547,6 +549,7 @@ import { searchOpen, searchRevealTurn } from "../globalSearchStore";
 import { RemoteWorkspaceStatusBanner } from "../ui/RemoteWorkspaceStatusBanner";
 import { agentModeIcon, Icon, type IconName } from "../ui/icons";
 import { CHAT_COMPOSER_MAX_LINES, ChatComposer, chatComposerMetrics } from "../ui/ChatComposer";
+import { skinSurfaceStyle } from "../ui/skinStyle";
 import { nativeIOSPhone } from "../ui/phone/phoneTokens";
 import { SessionReferenceChip } from "../ui/SessionReferenceChip";
 import { PromptReferenceText } from "../ui/PromptReferenceText";
@@ -2181,7 +2184,7 @@ function SessionHeaderBar(props: {
         paddingBottom: toolbarBottomPadding(),
         justifyContent: "center",
         gap: space.hair,
-        backgroundColor: palette().canvas,
+        backgroundColor: activeSkin() ? tintedInk(palette().canvas, 0.62) : palette().canvas,
         borderBottomWidth: layout.chromeBorderWidth,
         borderColor: props.bordered?.() ? palette().borderSubtle : "transparent",
         flexShrink: 0,
@@ -2675,7 +2678,7 @@ function UserBubble(props: {
       <UserMessageSurface
         testID={`user-message-surface-${props.partKey}`}
         expanded={expanded()}
-        style={inlineActions() ? { alignSelf: "center" } : undefined}
+        style={[inlineActions() ? { alignSelf: "center" } : undefined, skinSurfaceStyle("bubble")]}
         messageRef={view => selection.ref(view ?? undefined)}
         onSelectionChange={selection.changed}
       >
@@ -2965,6 +2968,7 @@ function UserMessageEditComposer(props: { edit: MessageEdit }) {
   return (
     <ComposerSurface
       testID="user-message-edit"
+      style={skinSurfaceStyle("composer")}
       attachmentStrip={
         <If when={props.edit.references().length > 0}>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.chip }}>
@@ -7564,6 +7568,7 @@ function TouchTargetButton(props: {
                   : "transparent",
           pointerEvents: "none",
           ...paintTransition(MOTION_DURATION.fast),
+          ...skinSurfaceStyle("icon", { primary: props.tone === "primary", quiet: props.tone !== "primary" }),
         }}
       >
         <Icon
@@ -8043,6 +8048,7 @@ function ComposerSubmitAction(props: {
               cursor: "pointer",
               userSelect: "none",
               ...pressTransition(MOTION_DURATION.fast),
+              ...skinSurfaceStyle("icon"),
             }}
             hoverStyle={{ opacity: 0.88 }}
             activeStyle={tactileActiveStyle(0.95)}
@@ -8513,6 +8519,7 @@ function SessionComposer(props: SessionComposerProps) {
                         borderRadius: radii.md,
                         borderCurve: "continuous",
                         backgroundColor: localPlusOpen() ? palette().panelRaised : "transparent",
+                        ...skinSurfaceStyle("icon", { quiet: true }),
                         alignItems: "center",
                         justifyContent: "center",
                         cursor: "pointer",
@@ -8892,6 +8899,7 @@ function ComposerOverlays() {
 
 /** Shared outer pane shell reused identically by Primary, Secondary Split, and BTW sessions. */
 function SessionPaneShell(props: {
+  hasHistory: boolean;
   column: ReturnType<typeof createSessionColumn>;
   travel: PaneTravel;
   widthSession: () => string | null;
@@ -8921,7 +8929,7 @@ function SessionPaneShell(props: {
       style={{
         minHeight: 0,
         flexDirection: "column",
-        backgroundColor: palette().canvas,
+        backgroundColor: activeSkin() ? props.hasHistory ? tintedInk(palette().canvas, 0.68) : "transparent" : palette().canvas,
         transform: [{ translateX: props.travel.pane.offset }],
         ...props.style(),
       }}
@@ -16327,6 +16335,7 @@ function SessionPane(props: {
         column={column}
         travel={travel}
         widthSession={() => compact ? null : model.contextSessionKey()}
+        hasHistory={model.turns().length > 0}
         testID={compact ? undefined : model.ids.paneTestID}
         controlsTestID={model.ids.controlsTestID}
         accessibilityLabel={model.ids.accessibilityLabel}
@@ -16344,7 +16353,10 @@ function SessionPane(props: {
             compact={compact}
           />
         }
-        banners={model.buildBanners(runtime, compact)}
+        banners={<>
+          <If when={props.isPrimarySlot && !compact && activeSkin()?.media}><SkinMediaPrompt /></If>
+          {model.buildBanners(runtime, compact)}
+        </>}
         transcript={
           <If when={!model.showEmptyPicker()} else={<SecondaryEmptyPicker />}>
             <SessionPaneTranscript
@@ -16568,6 +16580,7 @@ function SessionWorkspace(props: SessionsSceneProps) {
         ...(reserveSpaceForPanes() ? overlayInset() : {}),
       }}
     >
+      <SessionSkin />
       <SessionPane
         model={primaryPane}
         isPrimarySlot={true}

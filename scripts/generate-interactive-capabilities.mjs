@@ -266,6 +266,10 @@ function validateValueSchema(schema, owner) {
   if (!schema || !['boolean', 'string', 'integer', 'number', 'object', 'array'].includes(schema.type)) {
     throw new Error(`${owner} needs a supported value schema`);
   }
+  if (schema.type === 'object' && schema.properties) {
+    validateOperationSchema(schema, `${owner}.valueSchema`);
+    return;
+  }
   const supportedFields = new Set([
     'type', 'nullable', 'enum', 'minimum', 'maximum', 'minLength', 'maxLength',
   ]);
@@ -667,6 +671,7 @@ function validateSource(source) {
         'config',
         'mergeConfig',
         'appearanceSelection',
+        'customTheme',
         'language',
         'flowChatPermissionModeControl',
         'provider',

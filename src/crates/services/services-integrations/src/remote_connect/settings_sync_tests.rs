@@ -12,6 +12,7 @@ struct FakeReplica {
     clock: AtomicU64,
     changes: watch::Sender<u64>,
     online: AtomicBool,
+    reject_catalog: AtomicBool,
     undelivered: StdMutex<std::collections::BTreeSet<String>>,
     peers: usize,
 }
@@ -28,6 +29,7 @@ impl FakeReplica {
             clock: AtomicU64::new(1000),
             changes: watch::channel(0).0,
             online: AtomicBool::new(true),
+            reject_catalog: AtomicBool::new(false),
             undelivered: StdMutex::new(Default::default()),
             peers,
         })
@@ -107,11 +109,17 @@ impl SettingsReplica for FakeReplica {
     }
 
     fn put(&self, key: &str, value: Value) -> Result<Option<String>> {
+        if key == THEME_CATALOG && self.reject_catalog.load(Ordering::SeqCst) {
+            anyhow::bail!("Theme catalog exceeds replica budget");
+        }
         let wall = self.clock.fetch_add(1, Ordering::SeqCst) + 1;
         Ok(self.write(key, value, (wall, 0, self.device.into())))
     }
 
     fn seed(&self, key: &str, value: Value) -> Result<Option<String>> {
+        if key == THEME_CATALOG && self.reject_catalog.load(Ordering::SeqCst) {
+            anyhow::bail!("Theme catalog exceeds replica budget");
+        }
         // An earlier offer wins (the real replica counts down from its time).
         static OFFERS: AtomicU64 = AtomicU64::new(0);
         let order = u32::MAX - OFFERS.fetch_add(1, Ordering::SeqCst) as u32;
@@ -227,6 +235,12 @@ impl LocalSettings for Config {
 
     async fn apply(&self, key: &str, value: &Value) -> Result<()> {
         self.applies.lock().unwrap().push(key.into());
+        if key == "appearance.selection"
+            && value == "custom-forest"
+            && self.get("appearance.generated_themes").is_none()
+        {
+            anyhow::bail!("Unknown custom theme");
+        }
         self.set(key, value.clone());
         Ok(())
     }
@@ -368,6 +382,113 @@ async fn two_devices_merge_their_edits() {
     );
     assert_eq!(laptop.sync.status().phase, SyncPhase::Synced);
     assert!(laptop.sync.status().active);
+}
+
+#[tokio::test]
+async fn rejected_theme_seed_retries_as_a_seed_without_publishing_an_orphan_id() {
+    let themes =
+        json!([{"name":"Forest","scheme":"dark","background":"#041207","accent":"#80df90"}]);
+    let laptop = host(
+        "laptop",
+        &[
+            (THEME_CATALOG, themes.clone()),
+            (THEME_SELECTION, json!("custom-forest")),
+        ],
+    );
+    laptop.replica.reject_catalog.store(true, Ordering::SeqCst);
+    laptop.sync.round().await;
+    laptop.config.set("app.language", json!("en-US"));
+    laptop.sync.round().await;
+    assert_eq!(laptop.replica.value(THEME_CATALOG), None);
+    assert_eq!(laptop.replica.value(THEME_SELECTION), None);
+    assert_eq!(laptop.replica.value("app.language"), Some(json!("en-US")));
+
+    let restarted = SettingsSync::new(
+        laptop.config.clone(),
+        laptop.provider.clone(),
+        laptop.store.clone(),
+        laptop.observer.clone(),
+    );
+    laptop.replica.reject_catalog.store(false, Ordering::SeqCst);
+    restarted.round().await;
+    assert_eq!(laptop.replica.value(THEME_CATALOG), Some(themes));
+    assert_eq!(
+        laptop.replica.value(THEME_SELECTION),
+        Some(json!("custom-forest"))
+    );
+    for record in laptop.replica.entries() {
+        assert_eq!(
+            record.stamp.starts_with("0000000000000000-"),
+            record.key != "app.language"
+        );
+    }
+}
+
+#[tokio::test]
+async fn rejected_theme_edit_defers_only_custom_selection_until_catalog_is_accepted() {
+    let laptop = host("laptop", &[]);
+    let desktop = host("desktop", &[]);
+    settle(&[&laptop, &desktop]).await;
+    let themes =
+        json!([{"name":"Forest","scheme":"dark","background":"#041207","accent":"#80df90"}]);
+    laptop.replica.reject_catalog.store(true, Ordering::SeqCst);
+    laptop.config.set(THEME_CATALOG, themes.clone());
+    laptop.config.set(THEME_SELECTION, json!("openbitfun-dark"));
+    settle(&[&laptop, &desktop]).await;
+    assert_eq!(
+        desktop.config.get(THEME_SELECTION),
+        Some(json!("openbitfun-dark"))
+    );
+    laptop.config.set(THEME_SELECTION, json!("custom-forest"));
+    settle(&[&laptop, &desktop]).await;
+    assert_eq!(
+        laptop.replica.value(THEME_SELECTION),
+        Some(json!("openbitfun-dark"))
+    );
+    assert_eq!(
+        laptop.config.get(THEME_SELECTION),
+        Some(json!("custom-forest"))
+    );
+    assert_eq!(desktop.replica.value(THEME_CATALOG), None);
+    laptop.replica.reject_catalog.store(false, Ordering::SeqCst);
+    settle(&[&laptop, &desktop]).await;
+    assert_eq!(desktop.config.get(THEME_CATALOG), Some(themes));
+    assert_eq!(
+        desktop.config.get(THEME_SELECTION),
+        Some(json!("custom-forest"))
+    );
+}
+
+#[tokio::test]
+async fn custom_selection_retries_when_its_theme_arrives_later() {
+    let laptop = host("laptop", &[]);
+    let desktop = host("desktop", &[]);
+    settle(&[&laptop, &desktop]).await;
+    laptop
+        .config
+        .set("appearance.selection", json!("custom-forest"));
+    laptop.sync.round().await;
+    exchange(&laptop.replica, &desktop.replica);
+    desktop.sync.round().await;
+    assert_eq!(
+        desktop.config.get("appearance.selection"),
+        Some(json!("system"))
+    );
+    let themes =
+        json!([{"name":"Forest","scheme":"dark","background":"#041207","accent":"#80df90"}]);
+    laptop
+        .config
+        .set("appearance.generated_themes", themes.clone());
+    settle(&[&laptop, &desktop]).await;
+    assert_eq!(
+        desktop.config.get("appearance.generated_themes"),
+        Some(themes)
+    );
+    assert_eq!(
+        desktop.config.get("appearance.selection"),
+        Some(json!("custom-forest"))
+    );
+    assert_eq!(desktop.sync.status().phase, SyncPhase::Synced);
 }
 
 #[tokio::test]

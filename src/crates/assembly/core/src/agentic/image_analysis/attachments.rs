@@ -80,6 +80,69 @@ pub(crate) fn is_saved_image(path: &str, context: &ToolUseContext) -> bool {
         && image_reference(context, name).is_ok_and(|reference| reference == path)
 }
 
+/// Only accept content-addressed snapshots in this session or its runtime's
+/// upload directory. Never open a path supplied directly by a model or peer.
+pub(crate) async fn read_skin_attachment(
+    reference: &str,
+    context: &ToolUseContext,
+    limit: usize,
+) -> OpenBitFunResult<(String, Vec<u8>)> {
+    use tokio::io::AsyncReadExt;
+    if !is_saved_image(reference, context) {
+        return Err(OpenBitFunError::validation(
+            "Choose an uploaded image or the source_image_reference returned by view_image in this session",
+        ));
+    }
+    let (root, name) = if let Some(name) = session_image_name(reference) {
+        let id = context
+            .session_id
+            .as_deref()
+            .ok_or_else(|| OpenBitFunError::validation("A session image requires a session"))?;
+        openbitfun_core_types::validate_session_id(id).map_err(OpenBitFunError::validation)?;
+        (context.current_workspace_session_dir(id)?, name)
+    } else {
+        (
+            image_runtime_root(context)?,
+            reference
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or_default()
+                .to_string(),
+        )
+    };
+    let path = root.join(IMAGE_DIRECTORY).join(&name);
+    if !tokio::fs::symlink_metadata(&path)
+        .await
+        .is_ok_and(|meta| meta.is_file())
+    {
+        return Err(OpenBitFunError::validation(
+            "The selected image is unavailable in this session",
+        ));
+    }
+    let mut bytes = Vec::new();
+    tokio::fs::File::open(path)
+        .await
+        .map_err(|_| {
+            OpenBitFunError::validation("The selected image is unavailable in this session")
+        })?
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|error| OpenBitFunError::io(error.to_string()))?;
+    if bytes.len() > limit {
+        return Err(OpenBitFunError::validation(
+            "The skin image exceeds the upload size limit",
+        ));
+    }
+    let digest = hex::encode(Sha256::digest(&bytes));
+    if !name.starts_with(&digest) {
+        return Err(OpenBitFunError::validation(
+            "The uploaded image has changed",
+        ));
+    }
+    Ok((format!("skin-image:{digest}"), bytes))
+}
+
 /// Save the exact frame, including observations that never had a source file.
 pub(crate) async fn save_image(bytes: &[u8], context: &ToolUseContext) -> OpenBitFunResult<String> {
     let session = context

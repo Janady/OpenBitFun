@@ -377,6 +377,8 @@ type MobileNavigationBarProps = {
   badgeUnderlay?: string;
   safeAreaBottom?: number;
   style?: MobileStyle;
+  selectedStyle?: MobileStyle;
+  selectedColor?: string;
 };
 
 function MobileNavigationBar(props: MobileNavigationBarProps) {
@@ -387,15 +389,17 @@ function MobileNavigationBar(props: MobileNavigationBarProps) {
     borderTopWidth: 1, borderColor: token("color.border.subtle"), backgroundColor: token("color.surface.chrome"),
   }, props.style]}>
     <Each of={props.tabs} key={item => item.id}>{item => {
-      const color = () => token(item().selected ? "color.accent.default" : "color.content.muted");
+      const color = () => item().selected
+        ? props.selectedColor ?? token("color.accent.default") : token("color.content.muted");
       const count = () => item().badge ?? 0;
       const iconSize = () => space(5);
       return <Tab selected={item().selected} testID={item().testID}
         accessibilityLabel={item().accessibilityLabel ?? props.itemLabel?.(item().id) ?? item().label}
         onPress={() => item().onPress()} focusVisibleStyle={focusPaint()} activeStyle={{ transform: [{ scale: 0.96 }] }}
-        style={{ flex: 1, minWidth: 0, paddingHorizontal: space(1), alignItems: "center", justifyContent: "center",
+        style={[{ flex: 1, minWidth: 0, paddingHorizontal: space(1), alignItems: "center", justifyContent: "center",
           gap: space(1) / 2, cursor: "pointer", userSelect: "none", transitionProperty: "transform",
-          transitionDuration: MOTION_DURATION.fast, transitionTimingFunction: MOTION_EASE_OUT }}>
+          transitionDuration: MOTION_DURATION.fast, transitionTimingFunction: MOTION_EASE_OUT },
+          item().selected ? props.selectedStyle : undefined]}>
         <View style={{ width: iconSize(), height: iconSize(), alignItems: "center", justifyContent: "center" }}>
           {item().renderIcon(color())}
           <If when={count() > 0}>

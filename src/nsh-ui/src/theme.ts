@@ -44,7 +44,8 @@ export type AppearanceId =
   | "openbitfun-china-style"
   | "openbitfun-china-night"
   | "openbitfun-cyber"
-  | "openbitfun-tokyo-night";
+  | "openbitfun-tokyo-night"
+  | `custom-${string}`;
 
 export type GitLaneColors = readonly [
   string,
@@ -850,11 +851,55 @@ const openbitfunTokyoNightPalette: Palette = {
   chip: "#323852",
 };
 
+export type SkinShape = "square" | "rounded" | "pill" | "cut";
+
+/** Render data projected by the entry device, never CSS or executable skin code. */
+interface SkinSurface {
+  shape?: SkinShape;
+  buttonShape?: SkinShape;
+  composerShape?: SkinShape;
+  cardShape?: SkinShape;
+  bubbleShape?: SkinShape;
+  outline?: boolean;
+  glow?: boolean;
+  glass?: boolean;
+  font?: "sans" | "mono" | "serif";
+  iconStyle?: "thin" | "bold";
+  gradient?: string;
+  pattern?: "grid" | "dots" | "diagonal" | "scanlines";
+  corners?: boolean;
+  stripes?: boolean;
+  motion?: "scan" | "pulse" | "particles";
+  media?: { kind: "image" | "video"; src: string };
+  mediaOpacity: number;
+  patternOpacity: number;
+  spacing: number;
+}
+
+export interface PaneSkin extends SkinSurface {
+  palette: Partial<Palette>;
+  isLight: boolean;
+  selection?: string;
+  selectionText?: string;
+  selectedShape?: SkinShape;
+  border?: string;
+}
+
+export interface Skin extends SkinSurface {
+  navigation?: PaneSkin;
+  auxiliary?: PaneSkin;
+}
+
+export type SkinRegion = "session" | "navigation" | "auxiliary";
+export const SkinRegionContext = context<SkinRegion>("session");
+export function skinRegion(): SkinRegion { return SkinRegionContext(); }
+
 export interface AppearancePreset {
   id: AppearanceId;
   label: string;
   isLight: boolean;
   palette: Palette;
+  skin?: Skin;
 }
 
 const defaultDarkPalette: Palette = { ...openbitfunDarkPalette, ...designTokens.dark.palette };
@@ -872,14 +917,33 @@ export const APPEARANCE_PRESETS: ReadonlyArray<AppearancePreset> = [
   { id: "openbitfun-tokyo-night", label: "Tokyo Night", isLight: false, palette: openbitfunTokyoNightPalette },
 ];
 
-const PRESET_MAP = Object.fromEntries(APPEARANCE_PRESETS.map(preset => [preset.id, preset])) as Record<AppearanceId, AppearancePreset>;
+/** The host supplies the color overrides. All other paint follows the matching base scheme. */
+export interface CustomTheme {
+  id: `custom-${string}`;
+  label: string;
+  isLight: boolean;
+  palette: Partial<Palette>;
+  skin?: Skin;
+}
+
+/** A host with no custom theme projection still supports all built-in appearances. */
+export const customThemes = signal<readonly CustomTheme[] | undefined>(undefined);
+export const appearancePresets = computed<readonly AppearancePreset[]>(() => {
+  const themes = customThemes();
+  if (!themes?.length) return APPEARANCE_PRESETS;
+  return [...APPEARANCE_PRESETS, ...themes.map(theme => ({
+    ...theme,
+    palette: { ...(theme.isLight ? defaultLightPalette : defaultDarkPalette), ...theme.palette },
+  }))];
+});
+const presetMap = computed(() => new Map<string, AppearancePreset>(appearancePresets().map(preset => [preset.id, preset])));
 
 export function isAppearanceId(value: unknown): value is AppearanceId {
-  return typeof value === "string" && Object.prototype.hasOwnProperty.call(PRESET_MAP, value);
+  return typeof value === "string" && presetMap().has(value);
 }
 
 export function getAppearancePreset(id: AppearanceId): AppearancePreset {
-  return PRESET_MAP[id];
+  return presetMap().get(id)!;
 }
 
 export const APPEARANCE_STORAGE_KEY = "openbitfun.nsh.appearance.v1";
@@ -913,8 +977,13 @@ const windowsInputFontSansSC =
 const windowsInputFontSansTC =
   `"Microsoft JhengHei UI", "Microsoft JhengHei", ${windowsInputFontSansSC}`;
 
-export function fontSans(locale: UiLocale = currentLocale()): string {
-  return locale === "zh-TW" ? systemFontSansTC : systemFontSansSC;
+export function fontSans(locale: UiLocale = currentLocale(), region: SkinRegion = skinRegion()): string {
+  const system = locale === "zh-TW" ? systemFontSansTC : systemFontSansSC;
+  switch (controlSkin(region)?.font) {
+    case "mono": return `"SF Mono", Menlo, "Cascadia Mono", Consolas, "Liberation Mono", monospace, ${system}`;
+    case "serif": return `Georgia, "Times New Roman", "Songti SC", "Songti TC", "Noto Serif CJK SC", serif, ${system}`;
+    default: return system;
+  }
 }
 
 /**
@@ -951,8 +1020,8 @@ export function inputFontSans(
 }
 
 /** Latin stays monospaced; missing glyphs follow the localized UI font, as in the former web UI. */
-export function fontMono(): string {
-  return `'Fira Code', 'Cascadia Mono', 'Cascadia Code', Consolas, 'Liberation Mono', SFMono-Regular, 'SF Mono', Menlo, Monaco, 'Courier New', ${fontSans()}, monospace`;
+export function fontMono(region: SkinRegion = skinRegion()): string {
+  return `'Fira Code', 'Cascadia Mono', 'Cascadia Code', Consolas, 'Liberation Mono', SFMono-Regular, 'SF Mono', Menlo, Monaco, 'Courier New', ${fontSans(currentLocale(), region)}, monospace`;
 }
 
 /**
@@ -973,33 +1042,82 @@ export function terminalFontFamily(configured?: string | null): string {
 /** The scheme the user chose in this surface: follow the host, or force one. */
 export const appearanceMode = signal<"system" | "light" | "dark">("system");
 
-/** Optional specific built-in Tauri appearance preset overriding default light/dark. */
+/** Selected built-in or host-provided appearance overriding default light/dark. */
 export const appearanceId = signal<AppearanceId | null>(null);
 
 /** The scheme in use, with `system` resolved against the host's appearance. */
-export const resolvedScheme = computed<"light" | "dark">(() => {
+const sessionScheme = computed<"light" | "dark">(() => {
   const chosenId = appearanceId();
-  if (chosenId && PRESET_MAP[chosenId]) {
-    return PRESET_MAP[chosenId].isLight ? "light" : "dark";
-  }
+  const preset = chosenId && presetMap().get(chosenId);
+  if (preset) return preset.isLight ? "light" : "dark";
   const mode = appearanceMode();
   if (mode !== "system") return mode;
   return colorScheme() === "light" ? "light" : "dark";
 });
 
-export const isLightAppearance = computed(() => resolvedScheme() === "light");
+export const isLightAppearance = () => resolvedScheme() === "light";
 
 export const resolvedAppearanceId = computed<AppearanceId>(() => {
   const chosenId = appearanceId();
-  if (chosenId && PRESET_MAP[chosenId]) return chosenId;
-  return resolvedScheme() === "light" ? "openbitfun-light" : "openbitfun-dark";
+  if (isAppearanceId(chosenId)) return chosenId;
+  return sessionScheme() === "light" ? "openbitfun-light" : "openbitfun-dark";
 });
 
-export const palette = computed(() => PRESET_MAP[resolvedAppearanceId()].palette);
+// Read context at the call site, not inside a module-level computed. Each
+// region can repaint independently without changing global native appearance.
+function byRegion<T>(derive: (region: SkinRegion) => T) {
+  const values = {
+    session: computed(() => derive("session")),
+    navigation: computed(() => derive("navigation")),
+    auxiliary: computed(() => derive("auxiliary")),
+  };
+  return (region: SkinRegion = skinRegion()): T => values[region]();
+}
+
+const selectedPreset = computed(() => getAppearancePreset(resolvedAppearanceId()));
+
+export function regionSkin(region: SkinRegion): Skin | undefined {
+  const skin = selectedPreset().skin;
+  return region === "session" ? skin : skin?.[region];
+}
+
+function paneSkin(region: SkinRegion): PaneSkin | undefined {
+  return region === "session" ? undefined : selectedPreset().skin?.[region];
+}
+
+export function activePaneSkin(): PaneSkin | undefined { return paneSkin(skinRegion()); }
+
+// Common control styling is inherited. Media, decoration and motion always
+// belong to their own pane and are never implicitly mounted multiple times.
+const controlSkin = byRegion((region): Skin | undefined => {
+  const base = selectedPreset().skin;
+  const pane = paneSkin(region);
+  if (!pane || !base) return base;
+  return {
+    shape: base.shape, buttonShape: base.buttonShape, cardShape: base.cardShape,
+    font: base.font, iconStyle: base.iconStyle, outline: base.outline, glow: base.glow, glass: base.glass,
+    ...pane,
+  };
+});
+export function activeSkin(): Skin | undefined { return controlSkin(); }
+
+export function panePalette(pane: PaneSkin): Palette {
+  return { ...(pane.isLight ? defaultLightPalette : defaultDarkPalette), ...pane.palette };
+}
+
+export const regionPalette = byRegion(region => {
+  const pane = paneSkin(region);
+  return pane ? panePalette(pane) : selectedPreset().palette;
+});
+export function palette(): Palette { return regionPalette(); }
+export function resolvedScheme(region: SkinRegion = skinRegion()): "light" | "dark" {
+  const pane = paneSkin(region);
+  return pane ? pane.isLight ? "light" : "dark" : sessionScheme();
+}
 
 /** Workbench content colors used by library controls as well as native scene layouts. */
-const workbenchControlPaint = computed(() => {
-  const colors = palette();
+const workbenchControlPaint = byRegion(region => {
+  const colors = regionPalette(region);
   return {
     "color.surface.raised": colors.panelRaised,
     "color.surface.subtle": colors.surfaceSubtle,
@@ -1023,13 +1141,13 @@ const workbenchControlPaint = computed(() => {
 });
 
 /** Resolves the component library tokens against the product's active canvas appearance. */
-export const componentAppearance = computed(() => {
-  const scheme = resolvedScheme();
+export const componentAppearance = byRegion(region => {
+  const scheme = resolvedScheme(region);
   const base = { ...designTokens[scheme].skinPaintDefaults, ...designTokens[scheme].componentPaint };
-  const colors = palette();
+  const colors = regionPalette(region);
   const tokens = resolvedAppearanceId() === `openbitfun-${scheme}` ? base : {
     ...base,
-    ...workbenchControlPaint(),
+    ...workbenchControlPaint(region),
     "color.surface.chrome": colors.chromeBg,
     "color.surface.scene": colors.canvas,
     "color.surface.workbench": colors.canvasSubtle,
@@ -1072,27 +1190,30 @@ export const componentAppearance = computed(() => {
     "shadow.menu": colors.shadowOverlay,
     "shadow.overlay": colors.shadowOverlay,
   };
+  const shape = paneSkin(region)?.shape;
+  const radius = shape === "square" || shape === "cut" ? "0px" : shape === "pill" ? designTokens.componentTokens["radius.pill"] : undefined;
   return { tokens: { ...designTokens.componentTokens, ...tokens,
+    ...(radius ? { "radius.base": radius } : {}),
     "radius.md": String(designTokens.metrics.radius.md), "radius.lg": String(designTokens.metrics.radius.lg) },
-    fontFamily: fontSans(), monospace: fontMono(), scaleText: textSize };
+    fontFamily: fontSans(currentLocale(), region), monospace: fontMono(region), scaleText: textSize };
 });
 
-export const componentWorkbenchAppearance = computed(() => {
-  const appearance = componentAppearance();
-  return { ...appearance, tokens: { ...appearance.tokens, ...workbenchControlPaint() } };
+export const componentWorkbenchAppearance = byRegion(region => {
+  const appearance = componentAppearance(region);
+  return { ...appearance, tokens: { ...appearance.tokens, ...workbenchControlPaint(region) } };
 });
 
 /** Component recipes for the shared light and dark appearances. */
 export const designControlColors = computed(() => {
   const id = resolvedAppearanceId();
   return id === "openbitfun-light" || id === "openbitfun-dark"
-    ? designTokens[resolvedScheme()].controls
+    ? designTokens[sessionScheme()].controls
     : undefined;
 });
 
-export const componentChromeAppearance = computed(() => {
-  const appearance = componentAppearance();
-  const colors = palette();
+export const componentChromeAppearance = byRegion(region => {
+  const appearance = componentAppearance(region);
+  const colors = regionPalette(region);
   return { ...appearance, tokens: { ...appearance.tokens,
     "color.content.primary": colors.chromeText,
     "color.content.muted": colors.chromeTextMuted,
@@ -1136,12 +1257,12 @@ function hexRelativeLuminance(hex: string): number | null {
   return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
 }
 
-/** True when the active palette pairs a light canvas with dark navigation chrome (Monochrome). */
+/** True when the canvas and navigation chrome have opposite light/dark schemes. */
 export function isSplitChromePalette(p: Palette = palette()): boolean {
   const canvasLum = hexRelativeLuminance(p.canvas);
   const chromeLum = hexRelativeLuminance(p.chromeBg);
   if (canvasLum === null || chromeLum === null) return false;
-  return canvasLum > 0.5 && chromeLum < 0.15;
+  return (canvasLum > 0.18) !== (chromeLum > 0.18);
 }
 
 /**
@@ -1203,17 +1324,17 @@ function paletteToCssVars(p: Palette): Record<string, string | number> {
  * OpenBitFun appearance preset. Safe to invoke in both browser and headless
  * test runtimes.
  */
-export function syncGlobalNativeTheme(family = fontSans()): void {
+export function syncGlobalNativeTheme(family = fontSans(currentLocale(), "session")): void {
   const chosenId = appearanceId();
-  const activePreset = chosenId ? PRESET_MAP[chosenId] : null;
-  const activePalette = activePreset ? activePreset.palette : palette();
+  const activePreset = chosenId ? presetMap().get(chosenId) : null;
+  const activePalette = activePreset ? activePreset.palette : regionPalette("session");
 
   const nativeTheme: Theme = {
     cssVars: {
       theme: {
         radius: `${designTokens.metrics.radius.md / 16}rem`,
         "font-sans": family,
-        "font-mono": fontMono(),
+        "font-mono": fontMono("session"),
       },
       light: paletteToCssVars(
         activePreset ? activePreset.palette : defaultLightPalette,
@@ -1282,8 +1403,8 @@ export function syncGlobalNativeTheme(family = fontSans()): void {
 
 export function selectAppearancePreset(id: AppearanceId | null): void {
   appearanceId.set(id);
-  if (id && PRESET_MAP[id]) {
-    const preset = PRESET_MAP[id];
+  if (isAppearanceId(id)) {
+    const preset = getAppearancePreset(id);
     const scheme: "light" | "dark" = preset.isLight ? "light" : "dark";
     appearanceMode.set(scheme);
     try {
@@ -1503,9 +1624,9 @@ export function usesPhoneLayout(width: number, height: number): boolean {
 
 /** Search, address and filter fields sit directly on a scene. Keep the
  * normal invalid, focus and hover tokens, with a quieter resting surface. */
-export const componentFilterAppearance = computed(() => {
-  const appearance = componentAppearance();
-  const colors = palette();
+export const componentFilterAppearance = byRegion(region => {
+  const appearance = componentAppearance(region);
+  const colors = regionPalette(region);
   return { ...appearance, tokens: { ...appearance.tokens,
     "control.height.sm": compactLayout() ? layout.touchTarget : appearance.tokens["control.height.sm"],
     "color.field.background": colors.surfaceSubtle,
