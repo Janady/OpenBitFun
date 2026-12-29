@@ -50,6 +50,7 @@ import { isRemoteWorkspace } from "../shared/workspaceUtils";
 import { errorMessageOf } from "../shared/errorUtils";
 import { SnapshotColumns, SnapshotMetrics, SnapshotWorkspaceRow, UnidentifiedSnapshots } from "./SnapshotStorageView";
 import { ImageGenerationSettings } from "./ImageGenerationSettings";
+import { ThemeMediaDialog } from "./ThemeMediaDialog";
 import type { UsageActivityCell, UsageActivityView } from "../usageActivity";
 import { StateMark, deviceGlyphIcon, stateColor } from "../ui/fleet";
 import { CaptionDragStrip } from "../ui/titleBar";
@@ -6572,8 +6573,9 @@ function AppearanceSwatchGallery() {
 
 /** Manage saved themes without selecting them first, even while following the system. */
 function CustomThemeList() {
-  const themes = computed(() => customThemes()?.filter(theme => theme.canDelete === true) ?? []);
+  const themes = computed(() => customThemes()?.filter(theme => theme.canDelete === true || theme.canSetMedia === true) ?? []);
   const pending = signal<CustomTheme | null>(null);
+  const mediaTheme = signal<CustomTheme | null>(null);
   const busy = signal(false);
   const error = signal("");
   // A refreshed catalog or entry switch invalidates the original confirmation.
@@ -6603,20 +6605,31 @@ function CustomThemeList() {
         <Each of={themes()} key={theme => theme.id}>
           {(theme, index) => {
             const action = () => tr("settings.appearance.deleteTheme", { name: theme().label });
+            const background = () => tr("settings.appearance.mediaTitle", { name: theme().label });
             return <ConfigRow label={theme().label} wrap={false} topDivider={index() > 0} divider={false}
+              controlStyle={{ gap: compactLayout() ? space.lg : space.sm }}
               labelLeading={<View style={{ width: space.lg, height: space.lg, borderRadius: radii.pill,
                 borderWidth: space.hair, borderColor: theme().palette.accent ?? palette().borderStrong,
                 backgroundColor: theme().palette.canvas ?? palette().canvas }} />}>
               <If when={active(theme())}><Badge size="xs" label={tr("common.current")} /></If>
-              <IconButton icon="trash" size="sm" tone="danger" tooltip={action()} accessibilityLabel={action()}
-                testID={`appearance-delete-${theme().id}`} disabled={busy()} onPress={() => {
-                  error.set("");
-                  pending.set(theme());
-                }} />
+              <If when={theme().canSetMedia === true}>
+                <IconButton icon="image" size="sm" tooltip={background()} accessibilityLabel={background()}
+                  testID={`appearance-media-${theme().id}`} disabled={busy()} onPress={() => mediaTheme.set(theme())} />
+              </If>
+              <If when={theme().canDelete === true}>
+                <IconButton icon="trash" size="sm" tone="danger" tooltip={action()} accessibilityLabel={action()}
+                  testID={`appearance-delete-${theme().id}`} disabled={busy()} onPress={() => {
+                    error.set("");
+                    pending.set(theme());
+                  }} />
+              </If>
             </ConfigRow>;
           }}
         </Each>
       </SettingsSection>
+    </If>
+    <If when={themes().find(theme => theme === mediaTheme())}>
+      {theme => <ThemeMediaDialog theme={theme()} onClose={() => mediaTheme.set(null)} />}
     </If>
     <ModalDialog open={Boolean(target())} title={tr("settings.appearance.deleteTitle")} size="sm"
       onClose={close} closeOnBackdropPress={false} hideCloseButton={busy()}

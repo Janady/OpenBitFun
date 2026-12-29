@@ -63,46 +63,77 @@ impl OpenBitFunControlTool {
         seed: &mut Value,
         context: &ToolUseContext,
         remote_target: bool,
+        media_edit: bool,
     ) -> OpenBitFunResult<()> {
-        // Resolve and validate all three regions before publishing any image.
+        use crate::agentic::image_analysis::attachments;
+        use crate::service::config::{
+            types::custom_theme::{CustomTheme, Media},
+            MAX_SKIN_IMAGE_BYTES, MAX_SKIN_VIDEO_BYTES,
+        };
+        // Resolve and validate all regions before publishing any assets.
         // A single uploaded wallpaper can be shared by more than one region.
         let mut uploads = std::collections::BTreeMap::<String, (String, Vec<u8>)>::new();
-        for path in SKIN_MEDIA_PATHS {
+        let paths: &[&str] = if media_edit {
+            &["/media"]
+        } else {
+            &SKIN_MEDIA_PATHS
+        };
+        for path in paths {
             let Some(media) = seed.pointer_mut(path) else {
                 continue;
             };
             let Some(src) = media["src"].as_str() else {
                 continue;
             };
-            if src.starts_with("https://") || src.starts_with("skin-image:") {
+            if src.starts_with("https://")
+                || src.starts_with("skin-image:")
+                || src.starts_with("skin-video:")
+            {
                 continue;
             }
-            if remote_target || media["kind"] != "image" {
+            if remote_target {
                 return Err(OpenBitFunError::validation(
-                    "Attachment backgrounds require an image on the executing device. Use a public HTTPS address for a peer or video.",
+                    "Attachment backgrounds require an upload on the executing device. Use its saved media ID or a public HTTPS address for a peer.",
                 ));
             }
             if !uploads.contains_key(src) {
-                let image = crate::agentic::image_analysis::attachments::read_skin_attachment(
-                    src,
-                    context,
-                    crate::service::config::MAX_SKIN_IMAGE_BYTES,
-                )
-                .await?;
-                uploads.insert(src.to_owned(), image);
+                let asset = match media["kind"].as_str() {
+                    Some("video") => {
+                        attachments::read_skin_video_attachment(src, context, MAX_SKIN_VIDEO_BYTES)
+                            .await?
+                    }
+                    Some("image") => {
+                        attachments::read_skin_attachment(src, context, MAX_SKIN_IMAGE_BYTES)
+                            .await?
+                    }
+                    _ => return Err(OpenBitFunError::validation("Expected an image or video")),
+                };
+                uploads.insert(src.to_owned(), asset);
             }
             media["src"] = Value::String(uploads[src].0.clone());
         }
         // Validate before forwarding, including HTTPS media that may carry credentials.
-        crate::service::config::types::custom_theme::CustomTheme::generate(seed)
-            .map_err(OpenBitFunError::validation)?;
+        if media_edit {
+            if let Some(media) = seed.get("media") {
+                serde_json::from_value::<Media>(media.clone())
+                    .map_err(|error| OpenBitFunError::validation(error.to_string()))?
+                    .validate()
+                    .map_err(OpenBitFunError::validation)?;
+            }
+        } else {
+            CustomTheme::generate(seed).map_err(OpenBitFunError::validation)?;
+        }
         if !uploads.is_empty() {
             let executor = self
                 .shared_executor()
                 .await
                 .map_err(OpenBitFunError::tool)?;
             for (expected, bytes) in uploads.into_values() {
-                let saved = executor.save_skin_image(bytes).await?;
+                let saved = if expected.starts_with("skin-video:") {
+                    executor.save_skin_video(bytes).await?
+                } else {
+                    executor.save_skin_image(bytes).await?
+                };
                 debug_assert_eq!(saved, expected);
             }
         }
@@ -891,11 +922,19 @@ impl Tool for OpenBitFunControlTool {
         };
 
         if request.capability_id.as_deref() == Some("setting.application.appearance")
-            && request.option_id.as_deref() == Some("custom-theme")
+            && matches!(
+                request.option_id.as_deref(),
+                Some("custom-theme" | "theme-media")
+            )
         {
             if let Some(seed) = request.value.as_mut() {
-                self.prepare_skin_media(seed, context, remote_target)
-                    .await?;
+                self.prepare_skin_media(
+                    seed,
+                    context,
+                    remote_target,
+                    request.option_id.as_deref() == Some("theme-media"),
+                )
+                .await?;
             }
         }
 
@@ -1536,7 +1575,7 @@ mod tests {
                 "name": "Signal", "scheme": "dark", "background": "#121212", "accent": "#ffee22",
                 "skin": {pane: {"media": {"kind":"image","src":"https://example.org/sky.png"}}}
             });
-            tool.prepare_skin_media(&mut seed, &context, true)
+            tool.prepare_skin_media(&mut seed, &context, true, false)
                 .await
                 .unwrap();
             for src in [
@@ -1545,11 +1584,72 @@ mod tests {
             ] {
                 seed["skin"][pane]["media"]["src"] = json!(src);
                 assert!(tool
-                    .prepare_skin_media(&mut seed, &context, true)
+                    .prepare_skin_media(&mut seed, &context, true, false)
                     .await
                     .is_err());
             }
         }
+    }
+
+    #[tokio::test]
+    async fn staged_skin_video_is_scoped_to_the_executing_workspace() {
+        let (tool, dir) = tool_with_temp_config("skin-video").await;
+        let mut context = remote_context();
+        context.workspace.as_mut().unwrap().workspace_id = Some("work".into());
+        context.agent_type = Some("Claw".into());
+        context
+            .custom_data
+            .insert("__openbitfun_test_runtime_root".into(), json!(dir.path()));
+        let upload = dir.path().join("attachments/test-1");
+        tokio::fs::create_dir_all(&upload).await.unwrap();
+        let video = b"\x1a\x45\xdf\xa3\x87\x42\x82\x84webm\x18\x53\x80\x67\xff\x16\x54\xae\x6b\x8c\xae\x8a\x83\x81\x01\x86\x85V_VP9\x1f\x43\xb6\x75\x87\xa3\x85\x81\0\0\x80\x01";
+        let path = upload.join("loop.webm");
+        tokio::fs::write(&path, video).await.unwrap();
+        let uri = "openbitfun://runtime/work/attachments/test-1/loop.webm";
+        let mut input = json!({
+            "action":"configure","capability_id":"setting.application.appearance","option_id":"custom-theme",
+            "value_object":{"name":"Loop","scheme":"dark","background":"#141415","accent":"#ffee23",
+                "skin":{"media":{"kind":"video","src":uri}}}
+        });
+        let mut peer = input.clone();
+        peer["target"] = json!("peer-device");
+        assert!(tool.call_impl(&peer, &context).await.is_err());
+        for invalid in [
+            path.display().to_string(),
+            uri.replace("/work/", "/elsewhere/"),
+            uri.replace("/test-1/", "/test-1/../"),
+            uri.replace("/attachments/", "/secrets/"),
+            format!("skin-video:{}", "0".repeat(64)),
+        ] {
+            input["value_object"]["skin"]["media"]["src"] = json!(invalid);
+            assert!(tool.call_impl(&input, &context).await.is_err());
+        }
+        input["value_object"]["skin"]["media"]["src"] = json!(uri);
+        let result = tool.call_impl(&input, &context).await.unwrap();
+        let ToolResult::Result { data, .. } = &result[0] else {
+            panic!("expected a theme")
+        };
+        let value = &data["effectiveValue"];
+        assert!(value["skin"]["media"]["src"]
+            .as_str()
+            .unwrap()
+            .starts_with("skin-video:"));
+        assert!(!data.to_string().contains(uri));
+        input["option_id"] = json!("theme-media");
+        input["value_object"] = json!({"id":value["id"],"region":"session","clear":true});
+        let cleared = tool.call_impl(&input, &context).await.unwrap();
+        let ToolResult::Result { data, .. } = &cleared[0] else {
+            panic!("expected an edit")
+        };
+        let edited = &data["effectiveValue"]["themeId"];
+        assert_ne!(edited, &value["id"]);
+        input["value_object"] =
+            json!({"id":edited,"region":"session","media":{"kind":"video","src":uri}});
+        let restored = tool.call_impl(&input, &context).await.unwrap();
+        let ToolResult::Result { data, .. } = &restored[0] else {
+            panic!("expected an edit")
+        };
+        assert_eq!(data["effectiveValue"]["id"], value["id"]);
     }
 
     #[tokio::test]

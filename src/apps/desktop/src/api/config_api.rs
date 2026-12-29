@@ -7,6 +7,7 @@ use crate::startup_trace::DesktopStartupTrace;
 use log::{error, info};
 use openbitfun_core::service::config::{
     ConfigExport, SaveCloudSpeechConfigRequest, SaveCloudSpeechConfigResult,
+    SkinMediaTransferRequest,
 };
 use openbitfun_core::util::errors::OpenBitFunError;
 use serde::{Deserialize, Serialize};
@@ -85,6 +86,18 @@ fn is_expected_config_path_not_found(error: &OpenBitFunError, path: Option<&str>
         }
         _ => false,
     }
+}
+
+// @backend-command
+pub async fn theme_media_transfer(
+    state: State<'_, AppState>,
+    request: SkinMediaTransferRequest,
+) -> Result<Value, String> {
+    state
+        .config_service
+        .skin_media_transfer(request)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 // @backend-command

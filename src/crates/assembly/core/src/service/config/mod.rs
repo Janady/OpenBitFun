@@ -22,6 +22,10 @@ pub mod types;
 
 #[cfg(feature = "agent-runtime")]
 pub(crate) const MAX_SKIN_IMAGE_BYTES: usize = 4 * 1024 * 1024;
+#[cfg(feature = "agent-runtime")]
+pub(crate) const MAX_SKIN_VIDEO_BYTES: usize = 32 * 1024 * 1024;
+#[cfg(feature = "agent-runtime")]
+pub use service::SkinMediaTransferRequest;
 
 /// Typed settings mutations every host applies before its config-write transaction.
 pub use openbitfun_config_contracts::settings_mutations;

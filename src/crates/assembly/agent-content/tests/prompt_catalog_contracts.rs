@@ -456,6 +456,8 @@ fn claw_routes_theme_creation_and_selection_through_product_control() {
         "`setting.application.appearance`",
         "`custom-theme`",
         "`delete-custom-theme`",
+        "`theme-media`",
+        "MP4 or WebM",
         "explicitly requests deletion",
         "`configure`",
         "`value_object`",

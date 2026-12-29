@@ -526,6 +526,14 @@ impl ProductCapabilityOption {
         {
             return Err("Expected an existing custom theme ID".into());
         }
+        if matches!(self.handler, ProductCapabilityOptionHandler::ThemeMedia)
+            && !matches!(
+                (value.get("media"), value.get("clear")),
+                (Some(Value::Object(_)), None) | (None, Some(Value::Bool(true)))
+            )
+        {
+            return Err("Provide either media or clear=true for this skin region".into());
+        }
         // Saved theme IDs are specific to the executing host. Its config
         // transaction checks membership, including for forwarded requests.
         if matches!(
@@ -592,6 +600,7 @@ pub enum ProductCapabilityOptionHandler {
     AppearanceSelection,
     CustomTheme,
     DeleteCustomTheme,
+    ThemeMedia,
     Language,
     FlowChatPermissionModeControl,
     Provider {

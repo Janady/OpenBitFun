@@ -63,6 +63,33 @@ fn string() -> ProductControlValueSchema {
     schema(ProductControlValueType::String)
 }
 
+fn skin_media() -> Value {
+    json!({
+        "type": "object", "required": ["kind", "src"], "additionalProperties": false,
+        "properties": {
+            "kind": {"type": "string", "enum": ["image", "video"]},
+            "src": {
+                "type": "string", "maxLength": 2048,
+                "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. On the executing device use an exact uploaded image reference, view_image source_image_reference or staged MP4/WebM attachment URI (openbitfun://runtime/...). PNG, JPEG or WebP up to 4 MiB and 12 MP. MP4 and WebM up to 32 MiB, subject to client codec support. Reuse only returned skin-image: or skin-video: IDs. Never invent paths or IDs."
+            }
+        }
+    })
+}
+
+fn theme_media() -> ProductControlValueSchema {
+    ProductControlValueSchema {
+        properties: Some(json!({
+            "id": {"type":"string", "description":"Exact ID from customThemes"},
+            "region": {"type":"string", "enum":["session","navigation","auxiliary"]},
+            "media": skin_media(),
+            "clear": {"type":"boolean", "description":"Use true instead of media to remove this background"},
+        })),
+        required: ["id", "region"].map(String::from).into(),
+        additional_properties: Some(false),
+        ..schema(ProductControlValueType::Object)
+    }
+}
+
 fn custom_theme() -> ProductControlValueSchema {
     let color = json!({
         "type": "string", "minLength": 7, "maxLength": 7, "description": "#RRGGBB"
@@ -81,16 +108,7 @@ fn custom_theme() -> ProductControlValueSchema {
             "spacing": {"type": "integer", "minimum": 12, "maximum": 96, "description": "Pattern spacing in points. Defaults to 36."},
             "corners": {"type": "boolean"}, "stripes": {"type": "boolean"},
             "motion": {"type": "string", "enum": ["scan", "pulse", "particles"]},
-            "media": {
-                "type": "object", "required": ["kind", "src"], "additionalProperties": false,
-                "properties": {
-                    "kind": {"type": "string", "enum": ["image", "video"]},
-                    "src": {
-                        "type": "string", "maxLength": 2048,
-                        "description": "User-provided public HTTPS media URL without credentials, query, fragment, IP literal or custom port. This URL is saved and can sync to other devices. For images only, a local OpenBitFunControl call can also use an exact uploaded image reference or view_image source_image_reference (openbitfun://current-session/attachments/images/... or a runtime upload). PNG, JPEG or WebP, up to 4 MiB and 12 MP. Saved images stay on the executing device. Reuse the returned skin-image: ID to refine a skin. Never invent paths or IDs."
-                    }
-                }
-            },
+            "media": skin_media(),
             "mediaOpacity": {"type": "integer", "minimum": 5, "maximum": 60, "description": "Percent. Defaults to 25."}
         }
     });
@@ -1993,6 +2011,12 @@ pub fn owner_definitions() -> Vec<ProductControlOwnerDefinition> {
         ),
         option(
             "setting.application.appearance",
+            "theme-media",
+            theme_media(),
+            ProductCapabilityOptionHandler::ThemeMedia,
+        ),
+        option(
+            "setting.application.appearance",
             "delete-custom-theme",
             string(),
             ProductCapabilityOptionHandler::DeleteCustomTheme,
@@ -2519,6 +2543,28 @@ mod tests {
         assert!(option
             .validate_value(&json!("custom-000000000000000000000000"))
             .is_err());
+    }
+
+    #[test]
+    fn theme_media_updates_exactly_one_region_with_one_intent() {
+        let option = crate::product_control::ProductControlRegistry::global()
+            .option("setting.application.appearance", "theme-media")
+            .unwrap();
+        let mut edit = json!({"id":"custom-a","region":"auxiliary","clear":true});
+        option.validate_value(&edit).unwrap();
+        edit["media"] =
+            json!({"kind":"video", "src":"openbitfun://runtime/work/attachments/test/loop.mp4"});
+        assert!(option.validate_value(&edit).is_err());
+        edit.as_object_mut().unwrap().remove("clear");
+        option.validate_value(&edit).unwrap();
+        edit["region"] = json!("all");
+        assert!(option.validate_value(&edit).is_err());
+        for edit in [
+            json!({"id":"custom-a","region":"session"}),
+            json!({"id":"custom-a","region":"session","clear":false}),
+        ] {
+            assert!(option.validate_value(&edit).is_err());
+        }
     }
 
     #[test]

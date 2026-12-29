@@ -1,27 +1,10 @@
-import { cleanup, computed, signal, Text, untracked, View, type Signal } from "nsh";
-import { getEntryConfig } from "../api";
-import { backendConnection, entryDeviceId } from "../bridge";
+import { computed, Text, untracked, View } from "nsh";
 import { tr } from "../i18n";
 import { regionPalette, regionSkin, resolvedAppearanceId, space, textStyle, type Skin, type SkinRegion } from "../theme";
-import { waitForAppearanceWrite } from "../themeStore";
 import { motionReduced } from "./motion";
-import { pushToast } from "./overlays";
+import { mediaScope, useWallpaper } from "./skinMedia";
 import { Button } from "./primitives";
 import { SkinBackdrop } from "./SkinBackdrop";
-
-interface SharedImage {
-  url: Signal<string | undefined>;
-  users: number;
-}
-
-// The same URL can appear in several panes. An approval (or dismissal) is
-// local to that exact URL, connection and entry, never synced with the skin.
-const mediaScope = computed(() => ({
-  connection: backendConnection(),
-  entry: entryDeviceId(),
-  decisions: signal<ReadonlyMap<string, boolean>>(new Map()),
-  images: new Map<string, SharedImage>(),
-}));
 
 function externalSource(region: SkinRegion): string {
   const media = regionSkin(region)?.media;
@@ -70,43 +53,12 @@ export function SkinMediaPrompt(props: { region?: SkinRegion } = {}) {
   </If>;
 }
 
-/** Only mounted panes hold the selected image. Share both the pending transfer
- * and its result until the last consumer unmounts. Late replies are discarded. */
-function useWallpaper(src: string) {
-  const scope = mediaScope();
-  let record = scope.images.get(src);
-  if (!record) {
-    const image: SharedImage = { users: 0, url: signal<string>() };
-    record = image;
-    scope.images.set(src, image);
-    const visible = () => image.users > 0 && mediaScope() === scope;
-    void waitForAppearanceWrite()
-      .then(async () => {
-        if (!visible()) return;
-        const value = await getEntryConfig("appearance.skin_image." + src.slice("skin-image:".length));
-        if (!visible()) return;
-        if (typeof value !== "string" || !/^data:image\/(png|jpeg|webp);base64,/.test(value)) {
-          throw new Error("Invalid wallpaper response");
-        }
-        image.url.set(value);
-      }).catch(() => {
-        if (visible()) pushToast(tr("settings.appearance.skinMediaUnavailable"), "warning");
-      });
-  }
-  const shared = record;
-  shared.users++;
-  cleanup(() => {
-    if (--shared.users === 0) scope.images.delete(src);
-  });
-  return shared.url;
-}
-
 function SelectedBackdrop(props: { skin: Skin; region: SkinRegion }) {
   const src = props.skin.media?.src;
   const image = src?.startsWith("skin-image:") ? useWallpaper(src) : undefined;
   const resolved = computed<Skin>(() => {
     const skin = props.skin;
-    if (!skin.media) return skin;
+    if (!skin.media || skin.media.src.startsWith("skin-video:")) return skin;
     const pixels = image?.();
     if (pixels) return { ...skin, media: { kind: "image", src: pixels } };
     return skinMediaAllowed(props.region) ? skin : { ...skin, media: undefined };

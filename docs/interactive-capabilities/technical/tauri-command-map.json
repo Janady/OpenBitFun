@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "c6927213c6cd9b290c94c3048c8838c463cf179e20ee47168f6272ec1f04e855",
-  "commandCount": 759,
+  "catalogDigest": "fce3f6016750e5cc4309c93bf8c66a01b9e2269c22f09c2cec1f981ab7e3b2ab",
+  "commandCount": 760,
   "coverage": {
-    "commandCount": 759,
-    "documentedCommandCount": 664,
+    "commandCount": 760,
+    "documentedCommandCount": 665,
     "implementationCommandCount": 95,
     "implementationDigest": "298ff97393760cfc4804040fb814b52e55df73729c97fd47a3a039ef6b531c84"
   },
@@ -11467,6 +11467,22 @@
       "rustPath": "test_image_generation_service",
       "sourceFile": "src/apps/desktop/src/api/commands.rs",
       "signature": "fn test_image_generation_service( request: openbitfun_core::agentic::image_generation::TestImageGenerationServiceRequest, ) -> Result<openbitfun_core::agentic::image_generation::ImageServiceTestOutcome, String>",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
+    },
+    {
+      "id": "theme_media_transfer",
+      "moduleId": "config",
+      "capabilityId": "setting.application.appearance",
+      "capabilityIds": [
+        "setting.application.appearance"
+      ],
+      "documentedItemIds": [
+        "setting.application.appearance:theme-media"
+      ],
+      "visibility": "documented",
+      "rustPath": "theme_media_transfer",
+      "sourceFile": "src/apps/desktop/src/api/config_api.rs",
+      "signature": "fn theme_media_transfer( state: State<'_, AppState>, request: SkinMediaTransferRequest, ) -> Result<Value, String>",
       "remoteWorkspacePolicy": "WorkspaceAgnostic"
     },
     {

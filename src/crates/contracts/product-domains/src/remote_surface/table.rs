@@ -954,6 +954,7 @@ pub(super) const OPERATIONS: &[OperationDefinition] = &[
     op("test_ai_config_connection",                                  Unaudited,   Proxied,          HANDLED),
     op("test_ai_connection",                                         Unaudited,   Proxied,          HANDLED),
     op("test_image_generation_service",                              Agnostic,    Proxied,          HANDLED),
+    op("theme_media_transfer",                                       Agnostic,    Proxied,          HANDLED),
     op("toggle_main_window_fullscreen",                              LocalOnly,   ControllerLocal,  REFUSED),
     op("touch_session_activity",                                     Unaudited,   Proxied,          HANDLED),
     // The web UI bundle a browser loads from the device it controls: a read of

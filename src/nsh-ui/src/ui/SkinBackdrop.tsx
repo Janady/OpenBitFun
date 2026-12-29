@@ -1,32 +1,52 @@
 import {
-  Animated, Canvas, cleanup, createAnimatedValue, Image, lifecycle, signal, Video, View,
+  Animated, Canvas, cleanup, createAnimatedValue, Image, lifecycle, platform, signal, Video, View, type ViewStyle,
 } from "nsh";
 import { tr } from "../i18n";
 import { palette, space, type Palette, type Skin, type SkinRegion } from "../theme";
 import { isHeadlessMotionSync, MOTION_DURATION, motionReduced } from "./motion";
 import { pushToast } from "./overlays";
+import { BlobMediaPlayer } from "./FileMediaPlayer";
+import { useSkinVideo } from "./skinMedia";
 
 const layer = {
   position: "absolute", left: 0, top: 0, width: "100%", height: "100%", pointerEvents: "none",
 } as const;
+
+function WallpaperVideo(props: { src: string; testID: string; style: ViewStyle; onError: (reason?: "unsupported") => void }) {
+  const local = props.src.startsWith("skin-video:") ? useSkinVideo(props.src) : undefined;
+  if (local && platform.os !== "web") {
+    // A Blob URL belonging to the NSH JS engine is not an OS media URL.
+    return <BlobMediaPlayer background kind="video" testID={props.testID} style={props.style}
+      read={local.next} onError={props.onError} />;
+  }
+  const url = signal(local ? "" : props.src);
+  if (local) {
+    let mounted = true;
+    cleanup(() => { mounted = false; });
+    void local.url().then(src => { if (mounted) url.set(src); }, () => props.onError());
+  }
+  return <If when={url()}>
+    {src => <Video testID={props.testID} src={src()} muted volume={0} controls={false} repeat
+      paused={lifecycle() !== "active"} style={props.style} onError={() => props.onError(local ? "unsupported" : undefined)} />}
+  </If>;
+}
 
 /** Keyed by source. A late error from a retired player must not affect a replacement. */
 function SkinMedia(props: { media: NonNullable<Skin["media"]>; opacity: number; suffix: string }) {
   const failed = signal(false);
   let mounted = true;
   cleanup(() => { mounted = false; });
-  const onError = () => {
+  const onError = (reason?: "unsupported") => {
     if (!mounted || failed()) return;
     failed.set(true);
-    pushToast(tr("settings.appearance.skinMediaUnavailable"), "warning");
+    pushToast(tr(reason === "unsupported" ? "settings.appearance.skinVideoUnsupported" : "settings.appearance.skinMediaUnavailable"), "warning");
   };
   const style = () => ({ ...layer, objectFit: "cover" as const, opacity: props.opacity / 100 });
   return <If when={!failed()}>
     <If when={props.media.kind === "image"} else={
-      <Video testID={"skin-video" + props.suffix} src={props.media.src} muted volume={0} controls={false} repeat
-        paused={lifecycle() !== "active"} style={style()} onError={onError} />
+      <WallpaperVideo testID={"skin-video" + props.suffix} src={props.media.src} style={style()} onError={onError} />
     }>
-      <Image testID={"skin-image" + props.suffix} src={props.media.src} fadeDuration={0} style={style()} onError={onError} />
+      <Image testID={"skin-image" + props.suffix} src={props.media.src} fadeDuration={0} style={style()} onError={() => onError()} />
     </If>
   </If>;
 }

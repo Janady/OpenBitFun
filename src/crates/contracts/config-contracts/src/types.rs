@@ -1000,6 +1000,58 @@ impl AppearanceConfig {
         Ok(())
     }
 
+    /// Edit one region without rebuilding the other paint instructions or
+    /// selecting an inactive theme. The content-derived ID changes on edit.
+    pub fn set_theme_media(
+        &mut self,
+        id: &str,
+        region: &str,
+        media: Option<serde_json::Value>,
+    ) -> Result<String, String> {
+        use crate::custom_theme::CustomTheme;
+        let path = match region {
+            "session" => "/skin",
+            "navigation" => "/skin/navigation",
+            "auxiliary" => "/skin/auxiliary",
+            _ => return Err("Unknown skin region".into()),
+        };
+        let saved = self
+            .generated_themes
+            .iter_mut()
+            .find(|entry| CustomTheme::generate(entry).is_ok_and(|theme| theme.id == id))
+            .ok_or("Unknown custom theme ID")?;
+        let mut seed = saved.clone();
+        if let Some(media) = media {
+            if !media.is_object() {
+                return Err("Expected a media object".into());
+            }
+            if region == "session" {
+                seed["skin"]["media"] = media;
+            } else {
+                seed["skin"][region]["media"] = media;
+            }
+        } else if let Some(pane) = seed
+            .pointer_mut(path)
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            if pane.remove("media").is_none() {
+                return Ok(id.to_string());
+            }
+            if pane.is_empty() && region != "session" {
+                seed["skin"].as_object_mut().unwrap().remove(region);
+            }
+            if seed["skin"].as_object().is_some_and(|skin| skin.is_empty()) {
+                seed.as_object_mut().unwrap().remove("skin");
+            }
+        }
+        let updated = CustomTheme::generate(&seed)?;
+        *saved = seed;
+        if self.selection == id {
+            self.selection = updated.id.clone();
+        }
+        Ok(updated.id)
+    }
+
     /// Delete only a validated theme whose current ID matches the request.
     /// A refinement changes the ID, so a stale request cannot remove it.
     pub fn delete_custom_theme(&mut self, id: &str) -> Result<(), String> {

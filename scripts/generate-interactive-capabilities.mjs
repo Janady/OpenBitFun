@@ -673,6 +673,7 @@ function validateSource(source) {
         'appearanceSelection',
         'customTheme',
         'deleteCustomTheme',
+        'themeMedia',
         'language',
         'flowChatPermissionModeControl',
         'provider',

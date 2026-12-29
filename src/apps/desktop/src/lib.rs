@@ -787,6 +787,7 @@ backend_commands![
     workspace_paste_target,
     paste_files,
     get_config,
+    theme_media_transfer,
     get_configs,
     computer_use_get_status,
     computer_use_control_status,

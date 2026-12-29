@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "digest": "fnv1a64:f0291fcd086ea496",
+  "digest": "fnv1a64:59ac74089969bb7e",
   "capabilities": {
     "ids": [
       "model_routing_v1",
@@ -9029,6 +9029,17 @@
     },
     {
       "id": "test_image_generation_service",
+      "surface": "tauri_command",
+      "remoteWorkspace": "WorkspaceAgnostic",
+      "peer": {
+        "kind": "proxied"
+      },
+      "cliPeer": {
+        "kind": "handled"
+      }
+    },
+    {
+      "id": "theme_media_transfer",
       "surface": "tauri_command",
       "remoteWorkspace": "WorkspaceAgnostic",
       "peer": {

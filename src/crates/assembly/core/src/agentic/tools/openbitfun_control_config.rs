@@ -57,6 +57,10 @@ impl SharedProductControlExecutor {
         self.revision.load(Ordering::Acquire)
     }
 
+    pub(crate) async fn save_skin_video(&self, bytes: Vec<u8>) -> Result<String, OpenBitFunError> {
+        self.config_service.save_skin_video(bytes).await
+    }
+
     pub(crate) async fn save_skin_image(&self, bytes: Vec<u8>) -> Result<String, OpenBitFunError> {
         self.config_service.save_skin_image(bytes).await
     }
@@ -409,6 +413,7 @@ pub fn config_handler_path(option: &ProductCapabilityOption) -> Option<&str> {
         ProductCapabilityOptionHandler::AppearanceSelection => Some("appearance.selection"),
         // Compound theme intents have no writable compatibility leaf.
         ProductCapabilityOptionHandler::CustomTheme
+        | ProductCapabilityOptionHandler::ThemeMedia
         | ProductCapabilityOptionHandler::DeleteCustomTheme => None,
         ProductCapabilityOptionHandler::Language => Some("app.language"),
         ProductCapabilityOptionHandler::FlowChatPermissionModeControl => {
@@ -639,6 +644,9 @@ pub async fn inspect_config_contract(
                     }
                 } else if option["id"] == "delete-custom-theme" {
                     option["valueSchema"]["enum"] = Value::Array(ids().collect());
+                } else if option["id"] == "theme-media" {
+                    option["valueSchema"]["properties"]["id"]["enum"] =
+                        Value::Array(ids().collect());
                 }
             }
         }
@@ -701,8 +709,9 @@ pub async fn read_config_backed_option(
             .get_config(Some("appearance.selection"))
             .await
             .map_err(|error| error.to_string())?,
-        // Deletion is an intent. Only the executing host's saved IDs are eligible.
-        ProductCapabilityOptionHandler::DeleteCustomTheme => Value::Null,
+        // These editing intents have no persistent value of their own.
+        ProductCapabilityOptionHandler::ThemeMedia
+        | ProductCapabilityOptionHandler::DeleteCustomTheme => Value::Null,
         ProductCapabilityOptionHandler::CustomTheme => {
             let appearance: AppearanceConfig = config_service
                 .get_config(Some("appearance"))
@@ -740,6 +749,27 @@ pub async fn configure_config_backed_option(
     value: &Value,
 ) -> Result<Option<AppliedProductConfigOption>, String> {
     option.validate_value(value)?;
+    let media_paths: &[&str] = match option.handler {
+        ProductCapabilityOptionHandler::CustomTheme => &SKIN_MEDIA_PATHS,
+        ProductCapabilityOptionHandler::ThemeMedia => &["/media"],
+        _ => &[],
+    };
+    for src in media_paths
+        .iter()
+        .filter_map(|path| value.pointer(path)?.get("src")?.as_str())
+    {
+        if src.starts_with("skin-image:") {
+            config_service
+                .require_skin_image(src)
+                .await
+                .map_err(|error| error.to_string())?;
+        } else if src.starts_with("skin-video:") {
+            config_service
+                .require_skin_video(src)
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+    }
     let changed_path = match &option.handler {
         ProductCapabilityOptionHandler::Config { path } => {
             config_service
@@ -778,17 +808,24 @@ pub async fn configure_config_backed_option(
                 effective_value: json!({ "deletedId": id, "id": selection }),
             }));
         }
+        ProductCapabilityOptionHandler::ThemeMedia => {
+            let id = value["id"].as_str().ok_or("Expected a custom theme ID")?;
+            let region = value["region"].as_str().ok_or("Expected a theme region")?;
+            let effective_value = config_service
+                .update_config("appearance", |appearance: &mut AppearanceConfig| {
+                    let updated = appearance
+                        .set_theme_media(id, region, value.get("media").cloned())
+                        .map_err(OpenBitFunError::validation)?;
+                    Ok(json!({"id": appearance.selection, "themeId": updated}))
+                })
+                .await
+                .map_err(|error| error.to_string())?;
+            return Ok(Some(AppliedProductConfigOption {
+                changed_path: "appearance".to_string(),
+                effective_value,
+            }));
+        }
         ProductCapabilityOptionHandler::CustomTheme => {
-            for src in SKIN_MEDIA_PATHS
-                .into_iter()
-                .filter_map(|path| value.pointer(path)?.get("src")?.as_str())
-                .filter(|src| src.starts_with("skin-image:"))
-            {
-                config_service
-                    .require_skin_image(src)
-                    .await
-                    .map_err(|error| error.to_string())?;
-            }
             config_service
                 .update_config("appearance", |appearance: &mut AppearanceConfig| {
                     appearance
@@ -1439,26 +1476,36 @@ mod tests {
                             capability.id, option.id
                         )
                     });
-                let candidates =
-                    if matches!(option.handler, ProductCapabilityOptionHandler::CustomTheme) {
-                        vec![theme_input()]
-                    } else if matches!(
-                        option.handler,
-                        ProductCapabilityOptionHandler::DeleteCustomTheme
-                    ) {
-                        let seed = theme_input();
-                        service
-                            .update_config("appearance", |appearance: &mut AppearanceConfig| {
-                                appearance
-                                    .save_custom_theme(&seed)
-                                    .map_err(OpenBitFunError::validation)
-                            })
-                            .await
-                            .unwrap();
-                        vec![json!(CustomTheme::generate(&seed).unwrap().id)]
+                let candidates = if matches!(
+                    option.handler,
+                    ProductCapabilityOptionHandler::CustomTheme
+                ) {
+                    vec![theme_input()]
+                } else if matches!(
+                    option.handler,
+                    ProductCapabilityOptionHandler::DeleteCustomTheme
+                        | ProductCapabilityOptionHandler::ThemeMedia
+                ) {
+                    let seed = theme_input();
+                    service
+                        .update_config("appearance", |appearance: &mut AppearanceConfig| {
+                            appearance
+                                .save_custom_theme(&seed)
+                                .map_err(OpenBitFunError::validation)
+                        })
+                        .await
+                        .unwrap();
+                    let id = CustomTheme::generate(&seed).unwrap().id;
+                    if matches!(option.handler, ProductCapabilityOptionHandler::ThemeMedia) {
+                        vec![
+                            json!({"id":id, "region":"navigation", "media":{"kind":"image","src":"https://example.org/signal.png"}}),
+                        ]
                     } else {
-                        writable_samples(&option.value_schema, Some(&current))
-                    };
+                        vec![json!(id)]
+                    }
+                } else {
+                    writable_samples(&option.value_schema, Some(&current))
+                };
                 let mut failures = Vec::new();
                 let mut applied = false;
                 for candidate in candidates {
@@ -1486,6 +1533,19 @@ mod tests {
                                 );
                                 result.effective_value =
                                     result.effective_value["deletedId"].clone();
+                            }
+                            if matches!(option.handler, ProductCapabilityOptionHandler::ThemeMedia)
+                            {
+                                let appearance: AppearanceConfig =
+                                    service.get_config(Some("appearance")).await.unwrap();
+                                assert_eq!(result.effective_value["id"], appearance.selection);
+                                assert_eq!(result.effective_value["themeId"], appearance.selection);
+                                assert_eq!(
+                                    appearance.generated_themes[0]["skin"]["navigation"]["media"],
+                                    candidate["media"]
+                                );
+                                applied = true;
+                                break;
                             }
                             if result.effective_value != candidate {
                                 failures.push(format!(
@@ -1569,6 +1629,7 @@ mod tests {
                     ),
                     ProductCapabilityOptionHandler::Provider { .. }
                     | ProductCapabilityOptionHandler::CustomTheme
+                    | ProductCapabilityOptionHandler::ThemeMedia
                     | ProductCapabilityOptionHandler::DeleteCustomTheme => unreachable!(),
                 };
                 let applied = apply_legacy_config_mutation(&gui_service, &path, legacy_value)
@@ -1625,6 +1686,16 @@ mod tests {
                 }
                 ProductCapabilityOptionHandler::AppearanceSelection => {
                     assert_config_binding(&root, "appearance.selection", &option.value_schema);
+                }
+                ProductCapabilityOptionHandler::ThemeMedia => {
+                    let mut appearance = AppearanceConfig::default();
+                    appearance.save_custom_theme(&theme_input()).unwrap();
+                    let id = appearance.selection.clone();
+                    option
+                        .validate_value(&json!({"id":id,"region":"session","clear":true}))
+                        .unwrap();
+                    appearance.set_theme_media(&id, "session", None).unwrap();
+                    assert_eq!(appearance.selection, id);
                 }
                 ProductCapabilityOptionHandler::DeleteCustomTheme => {
                     let mut appearance = AppearanceConfig::default();

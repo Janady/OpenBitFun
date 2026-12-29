@@ -80,6 +80,70 @@ pub(crate) fn is_saved_image(path: &str, context: &ToolUseContext) -> bool {
         && image_reference(context, name).is_ok_and(|reference| reference == path)
 }
 
+/// Resolve a single user-staged file under this workspace's attachment root.
+/// Neither a raw path nor a URI for another workspace grants file access.
+pub(crate) async fn read_skin_video_attachment(
+    reference: &str,
+    context: &ToolUseContext,
+    limit: usize,
+) -> OpenBitFunResult<(String, Vec<u8>)> {
+    use crate::agentic::tools::workspace_paths::{
+        build_openbitfun_runtime_uri, parse_openbitfun_runtime_uri,
+    };
+    use tokio::io::AsyncReadExt;
+    let invalid = || {
+        OpenBitFunError::validation(
+            "Choose a staged MP4 or WebM attachment in the current workspace",
+        )
+    };
+    let parsed = parse_openbitfun_runtime_uri(reference).map_err(|_| invalid())?;
+    if context.current_workspace_scope().as_deref() != Some(parsed.workspace_scope.as_str())
+        || build_openbitfun_runtime_uri(&parsed.workspace_scope, &parsed.relative_path)?
+            != reference
+    {
+        return Err(invalid());
+    }
+    let parts: Vec<_> = parsed.relative_path.split('/').collect();
+    let ["attachments", upload, name] = parts.as_slice() else {
+        return Err(invalid());
+    };
+    if upload.is_empty()
+        || !upload
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        || name.contains(['\\', ':'])
+        || !name.rsplit_once('.').is_some_and(|(_, ext)| {
+            ext.eq_ignore_ascii_case("mp4") || ext.eq_ignore_ascii_case("webm")
+        })
+    {
+        return Err(invalid());
+    }
+    let mut path = context.current_workspace_runtime_root()?;
+    for (index, part) in parts.iter().enumerate() {
+        path.push(part);
+        let meta = tokio::fs::symlink_metadata(&path)
+            .await
+            .map_err(|_| invalid())?;
+        if index < 2 && !meta.is_dir()
+            || index == 2 && (!meta.is_file() || meta.len() > limit as u64)
+        {
+            return Err(invalid());
+        }
+    }
+    let mut bytes = Vec::new();
+    tokio::fs::File::open(path)
+        .await
+        .map_err(|_| invalid())?
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|_| invalid())?;
+    if bytes.is_empty() || bytes.len() > limit {
+        return Err(invalid());
+    }
+    Ok((format!("skin-video:{:x}", Sha256::digest(&bytes)), bytes))
+}
+
 /// Only accept content-addressed snapshots in this session or its runtime's
 /// upload directory. Never open a path supplied directly by a model or peer.
 pub(crate) async fn read_skin_attachment(

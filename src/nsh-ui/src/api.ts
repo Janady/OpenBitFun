@@ -4,6 +4,8 @@
 // `request` object, sessions use `workspace_id`, workspace and file commands use
 // `workspaceId`. Keep those names as they are; they are the host contract.
 
+import { Buffer } from "buffer";
+import type { SkinRegion } from "./theme";
 import {
   backendConnection,
   entryDeviceId,
@@ -583,6 +585,64 @@ export function deleteEntryTheme(id: string) {
     action: "configure", capabilityId: "setting.application.appearance",
     optionId: "delete-custom-theme", value: id, source: "gui",
   }, route));
+}
+
+export function readThemeVideo(src: string, offset: number) {
+  return withEntryConfig(route => invokeCommand<{
+    mime: "video/mp4" | "video/webm"; contentBase64: string; nextOffset: number | null;
+  }>("theme_media_transfer", { action: "read", src, offset }, route));
+}
+
+interface ThemeMedia {
+  kind: "image" | "video";
+  src: string;
+}
+
+// Keep every slice on the confirmed settings entry, even if the user
+// switches the workspace device while uploading. Never send a path or name.
+export function setEntryThemeMedia(
+  id: string, region: SkinRegion, file: File | null,
+  sameHost: () => boolean, progress?: (fraction: number) => void,
+) {
+  return withEntryConfig(async route => {
+    const assertHost = () => {
+      if (!sameHost()) throw new Error("The settings connection changed.");
+    };
+    const transfer = <T>(request: Record<string, unknown>) => {
+      assertHost();
+      return invokeCommand<T>("theme_media_transfer", request, route);
+    };
+    let media: ThemeMedia | undefined;
+    if (file) {
+      const { uploadId } = await transfer<{ uploadId: string }>({ action: "begin", totalBytes: file.size });
+      try {
+        let offset = 0;
+        while (offset < file.size) {
+          assertHost();
+          const end = Math.min(file.size, offset + 384 * 1024);
+          const bytes = await file.slice(offset, end).arrayBuffer();
+          const result = await transfer<{ offset: number }>({
+            action: "append", uploadId, offset, contentBase64: Buffer.from(bytes).toString("base64"),
+          });
+          if (result.offset !== end) throw new Error("The settings host returned an unexpected upload offset.");
+          offset = end;
+          progress?.(offset / file.size);
+        }
+        media = await transfer<ThemeMedia>({ action: "finish", uploadId });
+        if (!media?.src) throw new Error("The settings host did not return a media reference.");
+      } catch (error) {
+        if (sameHost()) await transfer({ action: "cancel", uploadId }).catch(() => {});
+        throw error;
+      }
+    }
+    assertHost();
+    return invokeCommand<{
+      configured: boolean; effectiveValue?: { id: string; themeId: string };
+    }>("product_control_invoke", {
+      action: "configure", capabilityId: "setting.application.appearance", optionId: "theme-media",
+      value: media ? { id, region, media } : { id, region, clear: true }, source: "gui",
+    }, route);
+  });
 }
 
 export const getFileTree = (workspaceId: string, path: string, maxDepth: number, route?: InvokeCommandOptions) =>

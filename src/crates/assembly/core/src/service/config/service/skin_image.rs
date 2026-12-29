@@ -1,13 +1,12 @@
 //! A skin outlives its source conversation. Keep only the content address in
 //! settings, and serve the selected image from the executing host on demand.
 
+use super::skin_media::StoredMedia;
 use super::ConfigService;
 use crate::service::config::MAX_SKIN_IMAGE_BYTES;
 use crate::util::errors::{OpenBitFunError, OpenBitFunResult};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use image::{ImageFormat, ImageReader};
-use openbitfun_config_contracts::custom_theme::skin_image_digest;
-use openbitfun_services_core::json_store::JsonFileStore;
 use sha2::{Digest, Sha256};
 use std::io::Cursor;
 use std::path::PathBuf;
@@ -17,7 +16,7 @@ use tokio::task::spawn_blocking;
 
 const MAX_EDGE: u32 = 8192;
 const MAX_PIXELS: u64 = 12_000_000;
-const UNAVAILABLE: &str = "The selected skin image is unavailable on this device";
+const UNAVAILABLE: &str = StoredMedia::Image.unavailable();
 
 fn image_format(bytes: &[u8]) -> OpenBitFunResult<ImageFormat> {
     match image::guess_format(bytes) {
@@ -28,7 +27,7 @@ fn image_format(bytes: &[u8]) -> OpenBitFunResult<ImageFormat> {
     }
 }
 
-fn validate_image(bytes: &[u8], decode: bool) -> OpenBitFunResult<ImageFormat> {
+pub(super) fn validate_image(bytes: &[u8], decode: bool) -> OpenBitFunResult<ImageFormat> {
     let format = image_format(bytes)?;
     let reader = || {
         let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
@@ -58,73 +57,17 @@ fn validate_image(bytes: &[u8], decode: bool) -> OpenBitFunResult<ImageFormat> {
 }
 
 impl ConfigService {
-    async fn skin_image_dir(&self, create: bool) -> OpenBitFunResult<PathBuf> {
-        let dir = self.user_data_dir().await.join("skin-images");
-        if create {
-            fs::create_dir_all(&dir)
-                .await
-                .map_err(|_| OpenBitFunError::io("Unable to create skin image storage"))?;
-        }
-        if !fs::symlink_metadata(&dir)
-            .await
-            .is_ok_and(|meta| meta.is_dir())
-        {
-            return Err(OpenBitFunError::io(UNAVAILABLE));
-        }
-        Ok(dir)
-    }
-
     pub(crate) async fn save_skin_image(&self, bytes: Vec<u8>) -> OpenBitFunResult<String> {
-        if bytes.len() > MAX_SKIN_IMAGE_BYTES {
-            return Err(OpenBitFunError::validation(
-                "Skin images must be at most 4 MiB",
-            ));
-        }
-        let (digest, bytes) = spawn_blocking(move || {
-            validate_image(&bytes, true)?;
-            Ok::<_, OpenBitFunError>((hex::encode(Sha256::digest(&bytes)), bytes))
-        })
-        .await
-        .map_err(|_| OpenBitFunError::io("Unable to validate skin image"))??;
-        let path = self.skin_image_dir(true).await?.join(&digest);
-        JsonFileStore
-            .write_bytes_atomic_strict(&path, bytes)
-            .await
-            .map_err(|_| OpenBitFunError::io("Unable to save skin image"))?;
-        Ok(format!("skin-image:{digest}"))
-    }
-
-    async fn check_selected_image(&self, src: &str) -> OpenBitFunResult<()> {
-        let manager = self.manager.read().await;
-        let preferences = &manager.get_config().appearance;
-        let selected = preferences
-            .custom_themes()
-            .find(|theme| theme.id == preferences.selection)
-            .and_then(|theme| theme.skin);
-        if !selected.is_some_and(|skin| skin.uses_image(src)) {
-            return Err(OpenBitFunError::validation(
-                "Only the current skin image can be read",
-            ));
-        }
-        Ok(())
+        StoredMedia::Image.save(self, bytes).await
     }
 
     pub(crate) async fn require_skin_image(&self, src: &str) -> OpenBitFunResult<PathBuf> {
-        let digest = skin_image_digest(src)
-            .ok_or_else(|| OpenBitFunError::validation("Invalid skin image ID"))?;
-        let path = self.skin_image_dir(false).await?.join(digest);
-        let meta = fs::symlink_metadata(&path)
-            .await
-            .map_err(|_| OpenBitFunError::io(UNAVAILABLE))?;
-        if !meta.is_file() || meta.len() > MAX_SKIN_IMAGE_BYTES as u64 {
-            return Err(OpenBitFunError::io(UNAVAILABLE));
-        }
-        Ok(path)
+        StoredMedia::Image.require(self, src).await
     }
 
     pub(super) async fn selected_skin_image(&self, digest: &str) -> OpenBitFunResult<String> {
         let src = format!("skin-image:{digest}");
-        self.check_selected_image(&src).await?;
+        self.check_selected_skin_media(&src).await?;
         let path = self.require_skin_image(&src).await?;
         let mut bytes = Vec::new();
         fs::File::open(&path)
@@ -153,7 +96,7 @@ impl ConfigService {
         .map_err(|_| OpenBitFunError::io(UNAVAILABLE))??;
         // Never hold the config lock across IO. The selection can change while
         // this request is reading and encoding its image.
-        self.check_selected_image(&src).await?;
+        self.check_selected_skin_media(&src).await?;
         Ok(data)
     }
 }
@@ -162,7 +105,7 @@ impl ConfigService {
 mod tests {
     use super::super::tests::test_service;
     use super::*;
-    use openbitfun_config_contracts::AppearanceConfig;
+    use openbitfun_config_contracts::{custom_theme::skin_image_digest, AppearanceConfig};
     use serde_json::json;
 
     fn png(width: u32) -> Vec<u8> {
@@ -212,7 +155,7 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains(UNAVAILABLE));
-        let stored = service.skin_image_dir(false).await.unwrap().join(digest);
+        let stored = service.require_skin_image(&src).await.unwrap();
         fs::write(stored, png(24)).await.unwrap();
         assert!(service
             .get_config::<String>(Some(&path))

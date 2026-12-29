@@ -19,12 +19,18 @@ use tokio::sync::{watch, RwLock};
 
 #[cfg(feature = "agent-runtime")]
 mod skin_image;
+#[cfg(feature = "agent-runtime")]
+mod skin_media;
+#[cfg(feature = "agent-runtime")]
+pub use skin_media::SkinMediaTransferRequest;
 
 /// Configuration service.
 pub struct ConfigService {
     manager: Arc<RwLock<ConfigManager>>,
     runtime_ai_models: Arc<RwLock<BTreeMap<String, AIModelConfig>>>,
     local_changes: watch::Sender<()>,
+    #[cfg(feature = "agent-runtime")]
+    skin_media: skin_media::Transfers,
 }
 
 /// Configuration import/export format.
@@ -176,6 +182,8 @@ impl ConfigService {
             manager: Arc::new(RwLock::new(manager)),
             runtime_ai_models: Arc::new(RwLock::new(BTreeMap::new())),
             local_changes: watch::channel(()).0,
+            #[cfg(feature = "agent-runtime")]
+            skin_media: Default::default(),
         })
     }
 

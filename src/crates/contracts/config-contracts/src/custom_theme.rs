@@ -15,6 +15,7 @@ pub struct CustomTheme {
     pub is_light: bool,
     /// Older hosts omit this capability. It is never part of the saved seed.
     pub can_delete: bool,
+    pub can_set_media: bool,
     pub palette: BTreeMap<&'static str, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skin: Option<Skin>,
@@ -199,8 +200,31 @@ fn pattern_spacing() -> u8 {
     36
 }
 
+impl Media {
+    pub fn validate(&mut self) -> Result<(), String> {
+        let saved = match self.kind {
+            MediaKind::Image => skin_image_digest(&self.src),
+            MediaKind::Video => skin_video_digest(&self.src),
+        };
+        if saved.is_none() {
+            self.src = media_url(&self.src).ok_or(
+                "Use saved skin media or a public HTTPS media URL without credentials, query, fragment or custom port",
+            )?;
+        }
+        Ok(())
+    }
+}
+
 impl Skin {
     pub fn uses_image(&self, src: &str) -> bool {
+        self.uses_media(MediaKind::Image, src)
+    }
+
+    pub fn uses_video(&self, src: &str) -> bool {
+        self.uses_media(MediaKind::Video, src)
+    }
+
+    fn uses_media(&self, kind: MediaKind, src: &str) -> bool {
         [
             self.media.as_ref(),
             self.navigation
@@ -210,7 +234,7 @@ impl Skin {
         ]
         .into_iter()
         .flatten()
-        .any(|media| media.kind == MediaKind::Image && media.src == src)
+        .any(|media| media.kind == kind && media.src == src)
     }
 
     fn validated(mut self) -> Result<Self, String> {
@@ -240,20 +264,23 @@ impl Backdrop {
             *color = Rgb::parse("skin.gradient", color)?.hex();
         }
         if let Some(media) = media {
-            if media.kind != MediaKind::Image || skin_image_digest(&media.src).is_none() {
-                media.src = media_url(&media.src).ok_or(
-                    "Use a saved skin image or a public HTTPS media URL without credentials, query, fragment or custom port",
-                )?;
-            }
+            media.validate()?;
         }
         Ok(())
     }
 }
 
-/// A persisted image is addressed by its SHA-256 digest. Session attachment
+/// Persisted media is addressed by its SHA-256 digest. Session attachment
 /// references must be resolved by the executing host before configuration.
 pub fn skin_image_digest(src: &str) -> Option<&str> {
-    let digest = src.strip_prefix("skin-image:")?;
+    media_digest(src.strip_prefix("skin-image:")?)
+}
+
+pub fn skin_video_digest(src: &str) -> Option<&str> {
+    media_digest(src.strip_prefix("skin-video:")?)
+}
+
+fn media_digest(digest: &str) -> Option<&str> {
     (digest.len() == 64
         && digest
             .bytes()
@@ -494,6 +521,7 @@ impl CustomTheme {
             label: label.to_owned(),
             is_light,
             can_delete: true,
+            can_set_media: true,
             palette,
             skin,
         })
@@ -784,6 +812,55 @@ mod tests {
             seed["skin"]["navigation"] = invalid;
             assert!(CustomTheme::generate(&seed).is_err(), "{seed}");
         }
+    }
+
+    #[test]
+    fn background_edits_preserve_other_regions_and_the_current_selection() {
+        let seed = json!({"name":"Tide","scheme":"dark","background":"#101315","accent":"#ffdf33",
+            "skin":{"shape":"cut","navigation":{"pattern":"grid"}}});
+        let mut appearance = crate::AppearanceConfig::default();
+        appearance.save_custom_theme(&seed).unwrap();
+        let original = appearance.selection.clone();
+        let src = format!("skin-video:{}", "a".repeat(64));
+        let video = json!({"kind":"video","src":src});
+        let edited = appearance
+            .set_theme_media(&original, "auxiliary", Some(video.clone()))
+            .unwrap();
+        assert_ne!(edited, original);
+        assert_eq!(appearance.selection, edited);
+        let theme = appearance.custom_themes().next().unwrap();
+        assert!(theme.can_set_media && theme.skin.unwrap().uses_video(&src));
+        assert!(appearance
+            .set_theme_media(&original, "session", None)
+            .is_err());
+        assert!(appearance.set_theme_media(&edited, "other", None).is_err());
+        for invalid in [
+            json!({"kind":"image","src":src}),
+            json!({"kind":"video","src":"file:///user/video.mp4"}),
+            json!({"kind":"video","src":"skin-video:abcd"}),
+        ] {
+            assert!(appearance
+                .set_theme_media(&edited, "session", Some(invalid))
+                .is_err());
+        }
+        appearance.selection = "system".into();
+        assert_eq!(
+            appearance
+                .set_theme_media(&edited, "auxiliary", None)
+                .unwrap(),
+            original
+        );
+        assert_eq!(appearance.selection, "system");
+        assert_eq!(appearance.generated_themes, [seed]);
+        let updated = appearance
+            .set_theme_media(&original, "navigation", Some(video))
+            .unwrap();
+        assert_eq!(
+            appearance
+                .set_theme_media(&updated, "navigation", None)
+                .unwrap(),
+            original
+        );
     }
 
     #[test]

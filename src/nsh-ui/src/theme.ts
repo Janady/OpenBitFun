@@ -922,6 +922,7 @@ export interface CustomTheme {
   id: `custom-${string}`;
   label: string;
   canDelete?: boolean;
+  canSetMedia?: boolean;
   isLight: boolean;
   palette: Partial<Palette>;
   skin?: Skin;

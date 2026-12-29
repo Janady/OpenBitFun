@@ -6,7 +6,7 @@
 // `Tree`) and custom scrollbars synced across launches and live switches.
 
 import { Storage, effect, setColorScheme, untracked } from "nsh";
-import { deleteEntryTheme, getEntryConfig, setEntryConfig } from "./api";
+import { deleteEntryTheme, getEntryConfig, setEntryConfig, setEntryThemeMedia } from "./api";
 import { backendConnection, entryDeviceId } from "./bridge";
 import {
   APPEARANCE_ID_STORAGE_KEY,
@@ -22,6 +22,7 @@ import {
   type AppearanceId,
   type CustomTheme,
   type Skin,
+  type SkinRegion,
 } from "./theme";
 
 /**
@@ -81,6 +82,7 @@ function renderableSurface(skin: Skin): boolean {
   const { kind, src } = skin.media;
   if (typeof src !== "string" || (kind !== "image" && kind !== "video")) return false;
   if (kind === "image" && /^skin-image:[\da-f]{64}$/.test(src)) return true;
+  if (kind === "video" && /^skin-video:[\da-f]{64}$/.test(src)) return true;
   try {
     return src.startsWith("https://") && !!new URL(src).hostname;
   } catch {
@@ -104,12 +106,13 @@ export async function applyAppearanceEffect(selection: string, optionId?: string
   const revision = ++appearanceRevision;
   const custom = selection.startsWith("custom-");
   // A rolled-back creation can remove a theme while restoring a built-in or system.
-  if (custom || optionId === "custom-theme" || optionId === "delete-custom-theme") {
+  const refreshList = optionId === "delete-custom-theme" || optionId === "theme-media";
+  if (custom || optionId === "custom-theme" || refreshList) {
     const connection = backendConnection();
     const entry = entryDeviceId();
     // Restoring a built-in does not depend on the host serving the custom list.
     const themes = await readCustomThemes().catch(error => {
-      if (custom || optionId === "delete-custom-theme") throw error;
+      if (custom || refreshList) throw error;
       return undefined;
     });
     if (revision !== appearanceRevision || backendConnection() !== connection || (entry && entry !== entryDeviceId())) {
@@ -186,6 +189,27 @@ export async function deleteCustomTheme(theme: CustomTheme): Promise<void> {
   }
   if (!sameHost() || !customThemes() || customThemes()?.some(saved => saved.id === theme.id)) {
     throw new Error("Could not verify the updated theme list.");
+  }
+}
+
+export async function setCustomThemeMedia(
+  theme: CustomTheme, region: SkinRegion, file: File | null, progress?: (fraction: number) => void,
+): Promise<void> {
+  const connection = backendConnection();
+  const entry = entryDeviceId();
+  const sameHost = () => connection === backendConnection() && entry === entryDeviceId();
+  await waitForAppearanceWrite();
+  if (!sameHost() || !theme.canSetMedia || !customThemes()?.includes(theme)) {
+    throw new Error("The saved theme changed before the media edit.");
+  }
+  const result = await setEntryThemeMedia(theme.id, region, file, sameHost, progress);
+  const id = result?.effectiveValue?.themeId;
+  if (!sameHost() || !result?.configured || !id) {
+    throw new Error("The settings host did not confirm the media edit.");
+  }
+  if (!customThemes()?.some(saved => saved.id === id)) await syncAppearanceFromHost();
+  if (!sameHost() || !customThemes()?.some(saved => saved.id === id)) {
+    throw new Error("Could not verify the updated theme.");
   }
 }
 

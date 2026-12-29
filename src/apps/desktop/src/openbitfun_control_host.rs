@@ -290,6 +290,7 @@ fn changes_theme_catalog(option: &ProductCapabilityOption) -> bool {
         option.handler,
         ProductCapabilityOptionHandler::CustomTheme
             | ProductCapabilityOptionHandler::DeleteCustomTheme
+            | ProductCapabilityOptionHandler::ThemeMedia
     )
 }
 
@@ -307,8 +308,8 @@ fn presentation_effect<'a>(
     changed_path: &'a str,
     effective_value: &'a Value,
 ) -> (&'a str, &'a Value) {
-    // Even deleting an inactive theme must refresh the presenter's list. Keep
-    // the option ID and send the remaining selection, never the deleted ID.
+    // Even edits to an inactive theme refresh the presenter's list. Keep
+    // the option ID and send the resulting selection.
     if changes_theme_catalog(option) {
         ("appearance.selection", &effective_value["id"])
     } else {
@@ -1598,6 +1599,26 @@ mod tests {
             ids.push(created.effective_value["id"].clone());
         }
         let snapshot: Value = service.get_config(Some("appearance")).await.unwrap();
+        let media = option("theme-media");
+        assert!(option_requires_presentation_commit(media));
+        for id in &ids {
+            let edit = json!({"id":id, "region":"navigation", "media":{"kind":"video","src":"https://example.org/wave.mp4"}});
+            let applied = configure_config_backed_option(&service, media, &edit)
+                .await
+                .unwrap()
+                .unwrap();
+            let updated = &applied.effective_value["themeId"];
+            assert_ne!(updated, id);
+            let selection = if id == &ids[1] { updated } else { &ids[1] };
+            assert_eq!(
+                presentation_effect(media, &applied.changed_path, &applied.effective_value),
+                ("appearance.selection", selection)
+            );
+            assert_eq!(
+                restore_custom_theme(&service, &snapshot).await.unwrap(),
+                ids[1]
+            );
+        }
         for (id, selection) in [
             (&ids[0], ids[1].clone()),
             (&ids[1], json!("openbitfun-dark")),
