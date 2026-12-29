@@ -14,8 +14,34 @@ use openbitfun_core::service::{
     config::ConfigManagerSettings, token_usage::TokenUsageService, workspace,
 };
 
+#[test]
+fn ssh_mcp_admission_respects_the_actual_adapter_and_session_role() {
+    for id in builtin_client_ids() {
+        let mut client = AcpClientConnection::new(
+            "a".into(),
+            id.into(),
+            StartClientConfig::Configured {
+                remote_connection_id: Some("ssh".into()),
+                config: default_config_for_remote_client(id).unwrap(),
+            },
+        );
+        assert_eq!(
+            client.supports_delegation(false),
+            !matches!(id, "dsh" | "pi"),
+            "{id}"
+        );
+        client.launch = StartClientConfig::Configured {
+            remote_connection_id: Some("ssh".into()),
+            config: serde_json::from_value(json!({"command":"custom-provider"})).unwrap(),
+        };
+        assert!(client.supports_delegation(false));
+        client.model_discovery = true;
+        assert!(!client.supports_delegation(true));
+    }
+}
+
 #[tokio::test]
-async fn binding_requires_local_http_and_active_turn() {
+async fn binding_uses_local_http_or_ssh_stdio_and_requires_an_active_turn() {
     let bridge = Bridge::default();
     let config: AcpClientConfig = serde_json::from_value(json!({"command":"test"})).unwrap();
     let mut client = AcpClientConnection::new("a".into(), "a".into(), config.clone());
@@ -24,7 +50,8 @@ async fn binding_requires_local_http_and_active_turn() {
         remote_connection_id: Some("ssh".into()),
         config: config.clone(),
     };
-    assert!(!client.supports_delegation(true));
+    assert!(client.supports_delegation(true));
+    assert!(client.supports_delegation(false));
     client.launch = AcpClientConfig {
         readonly: true,
         ..config.clone()
@@ -34,7 +61,10 @@ async fn binding_requires_local_http_and_active_turn() {
     client.launch = config.into();
     assert!(client.supports_delegation(true));
     let binding = bridge.bind().await.unwrap();
-    assert!(bridge.sessions.contains_key(&binding.key));
+    let Transport::Http { key, .. } = &binding.transport else {
+        panic!("expected loopback")
+    };
+    assert!(bridge.sessions.contains_key(key));
     let request = |headers| {
         handle(
             State(bridge.sessions.clone()),
@@ -49,7 +79,7 @@ async fn binding_requires_local_http_and_active_turn() {
         request(headers.clone()).await.status(),
         StatusCode::FORBIDDEN
     );
-    headers.insert(HEADER, binding.key.parse().unwrap());
+    headers.insert(HEADER, key.parse().unwrap());
     let body = axum::body::to_bytes(request(headers.clone()).await.into_body(), 4096)
         .await
         .unwrap();

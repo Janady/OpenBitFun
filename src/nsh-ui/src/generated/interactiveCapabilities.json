@@ -1,5 +1,5 @@
 {
-  "digest": "ed4214fe21757662a74b89024438aae9e04ca1a2916a72ad1cff22a5b4fbfceb",
+  "digest": "fade3333113bfc4046817881f9b3bc057c3077e6bf394ce2e39ec7d722c67ebb",
   "capabilities": [
     {
       "id": "feature.home-search",
@@ -5058,8 +5058,8 @@
         "Probe CLI binary paths, versions, adapter cache status, and connection readiness",
         "一键安装受支持的外部智能体 CLI 或点击“预下载 ACP”缓存适配器",
         "Install supported external-agent CLIs or click Predownload ACP to cache adapters",
-        "在“SSH”页签探测远程工作区服务器上的可用 ACP 智能体并查看不支持原因",
-        "Detect available ACP agents on SSH remote hosts on the SSH tab with explicit unsupported reasons",
+        "在会话里选择 SSH 工作区的 ACP 智能体",
+        "Choose an ACP agent for an SSH workspace",
         "在“高级 JSON”页签直接查看、添加自定义命令与保存 ACP 配置",
         "View, add custom commands, and save raw ACP configuration on the Advanced JSON tab",
         "选择 ACP 会话模型和配置项，设置委派任务使用的模型",
@@ -5071,7 +5071,7 @@
         "打开 ACP 设置，我想把本地装好的 Claude Code 接进来",
         "带我看看当前 SSH 远程服务器上探测到了哪些 ACP 智能体",
         "Open ACP settings so I can connect Claude Code",
-        "Take me to the SSH tab in ACP settings to check remote agents"
+        "Show me the ACP agents for the current SSH workspace"
       ],
       "destination": {
         "kind": "settings",
@@ -5110,8 +5110,8 @@
         },
         {
           "id": "remote-detection",
-          "titleZh": "在“SSH”页签探测远程工作区服务器上的可用 ACP 智能体并查看不支持原因",
-          "titleEn": "Detect available ACP agents on SSH remote hosts on the SSH tab with explicit unsupported reasons",
+          "titleZh": "在会话里选择 SSH 工作区的 ACP 智能体",
+          "titleEn": "Choose an ACP agent for an SSH workspace",
           "destination": {
             "kind": "settings",
             "pageId": "tools.external-agents",

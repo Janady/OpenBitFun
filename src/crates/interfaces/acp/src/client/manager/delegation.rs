@@ -1,5 +1,6 @@
-//! Session-scoped MCP endpoint for eligible local ACP clients.
+//! Session-scoped MCP endpoints for eligible ACP clients.
 //! The prompt retains the protocol lock. A callback must never lock that session.
+mod ssh;
 use super::*;
 use agent_client_protocol::schema::{HttpHeader, McpServer, McpServerHttp};
 use axum::{
@@ -37,32 +38,72 @@ impl Drop for Bridge {
 }
 
 pub(super) struct Binding {
-    sessions: Sessions,
-    key: String,
-    url: String,
     slot: Arc<Slot>,
+    transport: Transport,
+}
+
+enum Transport {
+    Http {
+        sessions: Sessions,
+        key: String,
+        url: String,
+    },
+    Workspace(ssh::Relay),
 }
 
 impl Drop for Binding {
     fn drop(&mut self) {
-        self.sessions.remove(&self.key);
+        if let Transport::Http { sessions, key, .. } = &self.transport {
+            sessions.remove(key);
+        }
     }
 }
 
 impl Binding {
     pub(super) fn server(&self) -> McpServer {
-        McpServer::Http(
-            McpServerHttp::new("openbitfun", &self.url)
-                .headers(vec![HttpHeader::new(HEADER, &self.key)]),
-        )
+        match &self.transport {
+            Transport::Http { url, key, .. } => McpServer::Http(
+                McpServerHttp::new("openbitfun", url).headers(vec![HttpHeader::new(HEADER, key)]),
+            ),
+            Transport::Workspace(relay) => relay.server(),
+        }
+    }
+
+    pub(super) async fn for_workspace(connection: &str) -> OpenBitFunResult<Self> {
+        let slot = Arc::new(Slot::default());
+        let relay = ssh::Relay::start(connection, slot.clone()).await?;
+        Ok(Self {
+            slot,
+            transport: Transport::Workspace(relay),
+        })
     }
 }
 
 impl AcpClientConnection {
     pub(super) fn supports_delegation(&self, http: bool) -> bool {
-        http && matches!(&self.launch, StartClientConfig::Configured {
-            remote_connection_id: None, config
-        } if !config.readonly)
+        match &self.launch {
+            StartClientConfig::Configured {
+                remote_connection_id,
+                config,
+            } => {
+                // SSH uses ACP's stdio MCP transport. The host's HTTP listener
+                // cannot be reached from the remote process's loopback device.
+                if self.model_discovery || config.readonly {
+                    return false;
+                }
+                if remote_connection_id.is_none() {
+                    return http;
+                }
+                // The bundled DSH profile rejects arbitrary MCP servers. The
+                // pinned pi-acp accepts them but never passes them to Pi.
+                // A custom command under the same id may support stdio.
+                !builtin_acp_client_preset(&self.client_id).is_some_and(|preset| {
+                    (preset.id == "pi" || preset.bundled_profile.is_some())
+                        && preset.matches_launch(config)
+                }) && crate::client::builtin_clients::executable_name(&config.command) != "pi-acp"
+            }
+            StartClientConfig::Fleet(_) => false,
+        }
     }
 }
 
@@ -94,9 +135,11 @@ impl Bridge {
         let slot = Arc::new(Slot::default());
         self.sessions.insert(key.clone(), slot.clone());
         Ok(Binding {
-            sessions: self.sessions.clone(),
-            key,
-            url: url.clone(),
+            transport: Transport::Http {
+                sessions: self.sessions.clone(),
+                key,
+                url: url.clone(),
+            },
             slot,
         })
     }
@@ -121,6 +164,7 @@ impl Origin {
 }
 
 struct Turn {
+    remote_connection_id: Option<String>,
     model_choices: std::sync::OnceLock<openbitfun_agent_tools::AcpModelChoices>,
     workspace: String,
     depth: u8,
@@ -179,10 +223,11 @@ pub(super) async fn activate(
     let (Some(binding), Some(origin)) = (&session.delegation, origin) else {
         return Ok(None);
     };
-    if origin.depth >= 2 || resolved.client.launch.is_remote() {
+    if origin.depth >= 2 {
         return Ok(None);
     }
-    let configs = service.load_configs().await?;
+    let remote = resolved.client.launch.workspace_connection();
+    let configs = service.delegation_configs(remote).await?;
     if !configs
         .keys()
         .any(|id| authorized(&configs, &origin.chain, id).is_some())
@@ -192,14 +237,16 @@ pub(super) async fn activate(
     let coordinator = get_global_coordinator()
         .ok_or_else(|| OpenBitFunError::service("Delegation runtime unavailable".to_owned()))?;
     let cancel = CancellationToken::new();
-    let runtime = coordinator.external_delegation_turn(
+    let runtime = coordinator.external_delegation_turn_for_workspace(
         parent.into(),
         origin.turn,
         resolved.cwd.to_string_lossy().into_owned(),
+        remote.map(str::to_owned),
         origin.depth,
         cancel.clone(),
     )?;
     let turn = Arc::new(Turn {
+        remote_connection_id: remote.map(str::to_owned),
         model_choices: Default::default(),
         workspace: resolved.cwd.to_string_lossy().into_owned(),
         depth: origin.depth,
@@ -269,9 +316,14 @@ async fn handle(
     else {
         return StatusCode::FORBIDDEN.into_response();
     };
-    let Some(id) = req.get("id") else {
-        return StatusCode::ACCEPTED.into_response();
-    };
+    match dispatch(&slot, &req).await {
+        Some(reply) => Json(reply).into_response(),
+        None => StatusCode::ACCEPTED.into_response(),
+    }
+}
+
+async fn dispatch(slot: &Slot, req: &Value) -> Option<Value> {
+    let id = req.get("id")?;
     let params = &req["params"];
     let result = match req["method"].as_str() {
         Some("initialize") => {
@@ -298,16 +350,20 @@ async fn handle(
             };
             json!({"isError":error,"content":[{"type":"text","text":text}]})
         }
-        _ => return Json(
-            json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}}),
-        )
-        .into_response(),
+        _ => {
+            return Some(
+                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}}),
+            )
+        }
     };
-    Json(json!({"jsonrpc":"2.0","id":id,"result":result})).into_response()
+    Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
 }
 
 /// Use the same policy for the native tool, MCP setup, discovery, and execution.
-pub(super) fn has_targets(configs: &HashMap<String, AcpClientConfig>, caller_id: &str) -> bool {
+pub(in crate::client) fn has_targets(
+    configs: &HashMap<String, AcpClientConfig>,
+    caller_id: &str,
+) -> bool {
     let chain = [caller_id.to_owned()];
     configs
         .keys()
@@ -345,7 +401,7 @@ impl Turn {
         match params["name"].as_str() {
             Some("ListAvailableAgents") => {
                 let configs = service
-                    .load_configs()
+                    .delegation_configs(self.remote_connection_id.as_deref())
                     .await
                     .map_err(|_| "Cannot read ACP configuration")?;
                 let model_id = args
@@ -364,7 +420,12 @@ impl Turn {
                     authorized(&configs, &self.chain, id)
                         .ok_or("Target unavailable or not authorized")?;
                     let models = service
-                        .delegation_models_for(id, Some(&self.workspace), model_id)
+                        .delegation_models_in_workspace(
+                            id,
+                            Some(&self.workspace),
+                            self.remote_connection_id.as_deref(),
+                            model_id,
+                        )
                         .await
                         .map_err(|e| e.to_string())?;
                     let mut result = models.tool_catalog(model_id);
@@ -399,7 +460,7 @@ impl Turn {
                     .strip_prefix("acp:")
                     .ok_or("Expected an ACP target")?;
                 let configs = service
-                    .load_configs()
+                    .delegation_configs(self.remote_connection_id.as_deref())
                     .await
                     .map_err(|_| "Cannot read ACP configuration")?;
                 authorized(&configs, &self.chain, target)
@@ -479,6 +540,41 @@ impl ExternalSubagentExecutor for Child {
         prompt: String,
         cancel: CancellationToken,
     ) -> OpenBitFunResult<String> {
+        self.run(session, turn, workspace, prompt, cancel, None)
+            .await
+    }
+
+    async fn execute_remote(
+        &self,
+        session: String,
+        turn: String,
+        workspace: String,
+        prompt: String,
+        cancel: CancellationToken,
+        remote_connection_id: String,
+    ) -> OpenBitFunResult<String> {
+        self.run(
+            session,
+            turn,
+            workspace,
+            prompt,
+            cancel,
+            Some(remote_connection_id),
+        )
+        .await
+    }
+}
+
+impl Child {
+    async fn run(
+        &self,
+        session: String,
+        turn: String,
+        workspace: String,
+        prompt: String,
+        cancel: CancellationToken,
+        remote: Option<String>,
+    ) -> OpenBitFunResult<String> {
         let service = self
             .service
             .upgrade()
@@ -489,7 +585,7 @@ impl ExternalSubagentExecutor for Child {
             service.fleet_target(&self.target)?;
             self.selection.clone()
         } else {
-            let configs = service.load_configs().await?;
+            let configs = service.delegation_configs(remote.as_deref()).await?;
             let target = if self.chain.is_empty() {
                 // The native tool pipeline already authorized this exact client.
                 configs.get(&self.target).filter(|cfg| {
@@ -513,7 +609,7 @@ impl ExternalSubagentExecutor for Child {
             biased;
             _ = cancel.cancelled() => Err(OpenBitFunError::cancelled("Delegation cancelled")),
             result = service.prompt_with_origin(
-                &self.target, prompt, Some(workspace), None, child.id.clone(), None, None,
+                &self.target, prompt, Some(workspace), remote, child.id.clone(), None, None,
                 Some(Origin { turn, chain, depth: self.depth, native_parent: self.native_parent.clone() }), selection,
             ) => result,
         };

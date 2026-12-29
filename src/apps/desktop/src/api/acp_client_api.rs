@@ -11,6 +11,7 @@ use openbitfun_acp::client::{
     SetAcpClientDefaultModelRequest, SetAcpSessionConfigOptionRequest, SetAcpSessionModelRequest,
     SubmitAcpPermissionResponseRequest,
 };
+use openbitfun_acp::AcpClientService;
 use openbitfun_core::agentic::image_analysis::ImageContextData;
 use openbitfun_core::service::workspace::WorkspaceInfo;
 use openbitfun_runtime_ports::SessionStorePort;
@@ -31,6 +32,7 @@ struct AcpWorkspaceScope {
 
 impl AcpWorkspaceScope {
     async fn from_workspace(workspace: WorkspaceInfo) -> Result<Self, String> {
+        let remote_connection_id = AcpClientService::workspace_connection(&workspace)?;
         let session_storage_path =
             openbitfun_core::agentic::session::CoreSessionStorePort::default()
                 .resolve_workspace_storage(&workspace.id)
@@ -43,7 +45,7 @@ impl AcpWorkspaceScope {
             .and_then(|host| host.as_str())
             .map(str::to_string);
         Ok(Self {
-            remote_connection_id: workspace.remote_ssh_connection_id().map(str::to_string),
+            remote_connection_id,
             remote_ssh_host,
             workspace_path: workspace.root_path.to_string_lossy().into_owned(),
             workspace_id: workspace.id,
@@ -99,11 +101,12 @@ async fn resolve_optional_acp_workspace_scope(
     remote_connection_id: Option<&str>,
     remote_ssh_host: Option<&str>,
 ) -> Result<Option<AcpWorkspaceScope>, String> {
-    let has_id = workspace_id.map(str::trim).is_some_and(|id| !id.is_empty());
-    let has_path = workspace_path
-        .map(str::trim)
-        .is_some_and(|path| !path.is_empty());
-    if !has_id && !has_path {
+    if !AcpClientService::has_workspace_reference(
+        workspace_id,
+        workspace_path,
+        remote_connection_id,
+        remote_ssh_host,
+    ) {
         return Ok(None);
     }
     resolve_acp_workspace_scope(
@@ -343,8 +346,16 @@ pub async fn get_acp_clients(
         .acp_client_service
         .as_ref()
         .ok_or_else(|| "ACP client service not initialized".to_string())?;
+    let request = request.unwrap_or_default();
+    let connection = AcpClientService::catalog_connection(
+        &state.workspace_service,
+        request.workspace_id.as_deref(),
+        None,
+        None,
+    )
+    .await?;
     service
-        .client_listing(request.unwrap_or_default())
+        .client_listing_in_workspace(request, connection.as_deref())
         .await
         .map_err(|e| e.to_string())
 }
@@ -358,11 +369,12 @@ pub async fn get_acp_delegation_models(
         .acp_client_service
         .as_ref()
         .ok_or_else(|| "ACP client service not initialized".to_string())?;
-    let workspace_path = request.workspace_path(&state.workspace_service).await?;
+    let (workspace_path, connection) = request.workspace_scope(&state.workspace_service).await?;
     service
-        .delegation_models_for(
+        .delegation_models_in_workspace(
             &request.client_id,
             workspace_path.as_deref(),
+            connection.as_deref(),
             request.model_id.as_deref(),
         )
         .await

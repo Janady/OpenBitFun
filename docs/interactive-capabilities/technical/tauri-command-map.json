@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "ed4214fe21757662a74b89024438aae9e04ca1a2916a72ad1cff22a5b4fbfceb",
+  "catalogDigest": "fade3333113bfc4046817881f9b3bc057c3077e6bf394ce2e39ec7d722c67ebb",
   "commandCount": 761,
   "coverage": {
     "commandCount": 761,
@@ -1732,7 +1732,7 @@
       "rustPath": "create_acp_flow_session",
       "sourceFile": "src/apps/desktop/src/api/acp_client_api.rs",
       "signature": "fn create_acp_flow_session( state: State<'_, AppState>, app_handle: HostHandle, request: CreateAcpFlowSessionRequest, ) -> Result<CreateAcpFlowSessionResponse, String>",
-      "remoteWorkspacePolicy": "LegacyUnaudited"
+      "remoteWorkspacePolicy": "RemoteRouted"
     },
     {
       "id": "create_assistant_workspace",
@@ -3155,13 +3155,14 @@
         "setting.tools.acp"
       ],
       "documentedItemIds": [
-        "setting.tools.acp:probe"
+        "setting.tools.acp:probe",
+        "setting.tools.acp:remote-detection"
       ],
       "visibility": "documented",
       "rustPath": "get_acp_clients",
       "sourceFile": "src/apps/desktop/src/api/acp_client_api.rs",
       "signature": "fn get_acp_clients( state: State<'_, AppState>, request: Option<GetAcpClientsRequest>, ) -> Result<AcpClientListing, String>",
-      "remoteWorkspacePolicy": "LegacyUnaudited"
+      "remoteWorkspacePolicy": "RemoteRouted"
     },
     {
       "id": "get_acp_delegation_models",
@@ -3177,7 +3178,7 @@
       "rustPath": "get_acp_delegation_models",
       "sourceFile": "src/apps/desktop/src/api/acp_client_api.rs",
       "signature": "fn get_acp_delegation_models( state: State<'_, AppState>, request: GetAcpDelegationModelsRequest, ) -> Result<AcpDelegationModels, String>",
-      "remoteWorkspacePolicy": "RemoteUnsupported"
+      "remoteWorkspacePolicy": "RemoteRouted"
     },
     {
       "id": "get_acp_session_commands",
@@ -3193,7 +3194,7 @@
       "rustPath": "get_acp_session_commands",
       "sourceFile": "src/apps/desktop/src/api/acp_client_api.rs",
       "signature": "fn get_acp_session_commands( state: State<'_, AppState>, request: GetAcpSessionOptionsRequest, ) -> Result<Vec<AcpAvailableCommand>, String>",
-      "remoteWorkspacePolicy": "LegacyUnaudited"
+      "remoteWorkspacePolicy": "RemoteRouted"
     },
     {
       "id": "get_acp_session_options",
@@ -3209,7 +3210,7 @@
       "rustPath": "get_acp_session_options",
       "sourceFile": "src/apps/desktop/src/api/acp_client_api.rs",
       "signature": "fn get_acp_session_options( state: State<'_, AppState>, request: GetAcpSessionOptionsRequest, ) -> Result<AcpSessionOptions, String>",
-      "remoteWorkspacePolicy": "LegacyUnaudited"
+      "remoteWorkspacePolicy": "RemoteRouted"
     },
     {
       "id": "get_agent_profile_config",
@@ -5848,7 +5849,7 @@
       "rustPath": "install_acp_client_cli",
       "sourceFile": "src/apps/desktop/src/api/acp_client_api.rs",
       "signature": "fn install_acp_client_cli( state: State<'_, AppState>, request: AcpClientIdRequest, ) -> Result<(), String>",
-      "remoteWorkspacePolicy": "LegacyUnaudited"
+      "remoteWorkspacePolicy": "RemoteRouted"
     },
     {
       "id": "install_pending_update",
@@ -7641,13 +7642,14 @@
         "setting.tools.acp"
       ],
       "documentedItemIds": [
-        "setting.tools.acp:probe"
+        "setting.tools.acp:probe",
+        "setting.tools.acp:remote-detection"
       ],
       "visibility": "documented",
       "rustPath": "probe_acp_client_requirements",
       "sourceFile": "src/apps/desktop/src/api/acp_client_api.rs",
       "signature": "fn probe_acp_client_requirements( state: State<'_, AppState>, startup_trace: State<'_, DesktopStartupTrace>, request: ProbeAcpClientRequirementsRequest, ) -> Result<Vec<AcpClientRequirementProbe>, String>",
-      "remoteWorkspacePolicy": "LegacyUnaudited"
+      "remoteWorkspacePolicy": "RemoteRouted"
     },
     {
       "id": "probe_magpie_gateway",
@@ -9896,7 +9898,7 @@
       "rustPath": "set_acp_session_model",
       "sourceFile": "src/apps/desktop/src/api/acp_client_api.rs",
       "signature": "fn set_acp_session_model( state: State<'_, AppState>, request: SetAcpSessionModelRequest, ) -> Result<AcpSessionOptions, String>",
-      "remoteWorkspacePolicy": "LegacyUnaudited"
+      "remoteWorkspacePolicy": "RemoteRouted"
     },
     {
       "id": "set_active_workspace",
@@ -10906,7 +10908,7 @@
       "rustPath": "start_acp_dialog_turn",
       "sourceFile": "src/apps/desktop/src/api/acp_client_api.rs",
       "signature": "fn start_acp_dialog_turn( state: State<'_, AppState>, app_handle: HostHandle, request: StartAcpDialogTurnRequest, ) -> Result<(), String>",
-      "remoteWorkspacePolicy": "LegacyUnaudited"
+      "remoteWorkspacePolicy": "RemoteRouted"
     },
     {
       "id": "start_dialog_turn",

@@ -354,20 +354,25 @@ any of them can be the entry, there is no home device, and the user never picks 
   which is offline"; a stored reference this host cannot resolve fails the turn instead of running the
   primary model. Publishing the catalog is the negotiation: a device with a catalog runs a build whose relay
   admits other devices.
-- **External ACP agents across devices.** For a local project, the session host includes agents from online
+- **External ACP agents across devices.** For local and SSH projects, the session host includes agents from online
   desktop and CLI peers advertising `fleet_acp_v1` in `get_session_mode_catalog`. The private `fleet_acp`
   verb accepts only account-device connections. Catalog replies contain client IDs, names and a flag
   indicating whether the agent accepts delegation. A selection
   binds `acp:fleet:<deviceId>/<clientId>` to the session or its next ACP handoff. The session host owns
   the transcript, model selection, cancellation and permission mailbox. The peer launches its configured
-  agent with its own credentials in a separate working directory. SSH sessions retain their SSH catalog.
-  - **ACP mentions.** The session host answers `get_acp_clients({forDelegation: true})` with ready
+  agent with its own credentials in a separate working directory. SSH sessions also list agents detected on the SSH target.
+  - **ACP mentions.** The session host answers `get_acp_clients({forDelegation: true, workspaceId})` with ready
     delegation targets. Settings still read the configured clients on the selected device. Only peers
     advertising delegation for a client appear in mentions, so older peers retain main-session support.
     The native agent passes the complete `fleet:<deviceId>/<clientId>` reference to `acp__fleet_prompt`.
     The peer checks delegation access again at launch. Each child has its own ACP session and uses the
     parent turn's project and permission mailbox. Both ACP pickers show the device name. The composer
     and session list keep the selected agent's short name.
+  - **SSH workspaces.** Check the workspace owner's `ssh_acp_delegation_v1` capability before
+    requesting workspace-scoped mentions. Older owners may return device-local clients for an
+    unknown workspace field. The owner resolves the SSH connection and POSIX root from the workspace
+    record for discovery, model lookup and launch. It routes borrowed agents' project tools to that
+    same workspace. Only the owner needs the SSH connection ID.
   - **Conversation titles.** On first admission of a new ACP conversation the session host uses the
     visible request to name it. An explicit title model can generate the title when enabled. Otherwise
     the local title heuristic applies. Reopening history and later turns do not trigger this step.

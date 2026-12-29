@@ -239,12 +239,42 @@ fn npx_adapter_probe_item(package: &str) -> AcpRequirementProbeItem {
     }
 }
 
+/// A failed SSH channel is not evidence that a command is absent. Bound each
+/// check (including login shell startup) and propagate transport failures to
+/// the caller so the discovery cache can keep its last completed snapshot.
+async fn run_remote_probe(
+    ssh_manager: &SSHConnectionManager,
+    connection_id: &str,
+    command: &str,
+) -> OpenBitFunResult<(String, String, i32)> {
+    let result = ssh_manager
+        .execute_command_with_options(
+            connection_id,
+            command,
+            SSHCommandOptions {
+                timeout_ms: Some(10_000),
+                cancellation_token: None,
+            },
+        )
+        .await
+        .map_err(|error| {
+            OpenBitFunError::service(format!("Remote ACP discovery failed: {error}"))
+        })?;
+    if result.timed_out || result.interrupted || result.exit_code < 0 {
+        return Err(OpenBitFunError::service(
+            "Remote ACP discovery was interrupted. Check the SSH connection and retry.",
+        ));
+    }
+    Ok((result.stdout, result.stderr, result.exit_code))
+}
+
 pub(crate) async fn probe_remote_executable(
     ssh_manager: &SSHConnectionManager,
     connection_id: &str,
     command: &str,
     env: Option<&HashMap<String, String>>,
-) -> AcpRequirementProbeItem {
+    check_version: bool,
+) -> OpenBitFunResult<AcpRequirementProbeItem> {
     let mut item = AcpRequirementProbeItem {
         name: command.to_string(),
         installed: false,
@@ -256,11 +286,8 @@ pub(crate) async fn probe_remote_executable(
     let env_prefix = render_remote_env_prefix(env);
     let resolve_command =
         remote_user_shell_command(&format!("{env_prefix}command -v {}", shell_escape(command)));
-    match ssh_manager
-        .execute_command(connection_id, &resolve_command)
-        .await
-    {
-        Ok((stdout, _stderr, 0)) => {
+    match run_remote_probe(ssh_manager, connection_id, &resolve_command).await? {
+        (stdout, _stderr, 0) => {
             let resolved_path = stdout
                 .lines()
                 .map(str::trim)
@@ -269,38 +296,34 @@ pub(crate) async fn probe_remote_executable(
             item.installed = resolved_path.is_some();
             item.path = resolved_path;
         }
-        Ok((stdout, stderr, _)) => {
+        (stdout, stderr, 1) => {
             let summary = remote_command_error_summary(&stderr, &stdout);
             if !summary.is_empty() {
                 item.error = Some(summary);
             }
         }
-        Err(error) => {
-            item.error = Some(error.to_string());
+        (_, _, code) => {
+            return Err(OpenBitFunError::service(format!(
+                "Remote ACP command lookup failed with exit status {code}"
+            )));
         }
     }
 
-    if item.installed {
+    if check_version && item.installed {
         let version_command =
             remote_user_shell_command(&format!("{env_prefix}{} --version", shell_escape(command)));
-        match ssh_manager
-            .execute_command(connection_id, &version_command)
-            .await
-        {
-            Ok((stdout, stderr, 0)) => {
+        match run_remote_probe(ssh_manager, connection_id, &version_command).await? {
+            (stdout, stderr, 0) => {
                 item.version = parse_version_text(stdout.as_bytes())
                     .or_else(|| parse_version_text(stderr.as_bytes()));
             }
-            Ok((stdout, stderr, _)) => {
+            (stdout, stderr, _) => {
                 item.error = Some(remote_command_error_summary(&stderr, &stdout));
-            }
-            Err(error) => {
-                item.error = Some(error.to_string());
             }
         }
     }
 
-    item
+    Ok(item)
 }
 
 pub(crate) async fn probe_remote_npx_adapter(
@@ -308,44 +331,13 @@ pub(crate) async fn probe_remote_npx_adapter(
     connection_id: &str,
     package: &str,
     env: Option<&HashMap<String, String>>,
-) -> AcpRequirementProbeItem {
-    let mut item = AcpRequirementProbeItem {
-        name: package.to_string(),
-        installed: false,
-        version: None,
-        path: None,
-        error: None,
-    };
-
-    let env_prefix = render_remote_env_prefix(env);
-    let resolve_command = remote_user_shell_command(&format!("{env_prefix}command -v npx"));
-    match ssh_manager
-        .execute_command(connection_id, &resolve_command)
-        .await
-    {
-        Ok((stdout, _stderr, 0)) => {
-            item.installed = true;
-            item.path = stdout
-                .lines()
-                .map(str::trim)
-                .find(|line| !line.is_empty())
-                .map(ToString::to_string)
-                .or_else(|| Some("remote npx auto-install".to_string()));
-        }
-        Ok((stdout, stderr, _)) => {
-            let summary = remote_command_error_summary(&stderr, &stdout);
-            item.error = Some(if summary.is_empty() {
-                "npx is not available on remote PATH".to_string()
-            } else {
-                summary
-            });
-        }
-        Err(error) => {
-            item.error = Some(error.to_string());
-        }
+) -> OpenBitFunResult<AcpRequirementProbeItem> {
+    let mut item = probe_remote_executable(ssh_manager, connection_id, "npx", env, false).await?;
+    item.name = package.to_owned();
+    if !item.installed && item.error.is_none() {
+        item.error = Some("npx is not available on remote PATH".to_string());
     }
-
-    item
+    Ok(item)
 }
 
 pub(crate) async fn predownload_npm_adapter(package: &str, bin: &str) -> OpenBitFunResult<()> {
@@ -1163,6 +1155,22 @@ fn executable_file(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn offline_ssh_is_a_probe_error_not_a_missing_executable() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = SSHConnectionManager::new(dir.path().to_owned());
+        assert!(
+            probe_remote_executable(&manager, "offline", "pi", None, true)
+                .await
+                .is_err()
+        );
+        assert!(
+            probe_remote_npx_adapter(&manager, "offline", "adapter", None)
+                .await
+                .is_err()
+        );
+    }
 
     #[test]
     fn npm_adapter_argument_builders_preserve_cli_order() {

@@ -362,17 +362,19 @@ test("updating an installed ACP CLI runs and rechecks on the selected device", a
   expect(app.shows("text:Requires pi 0.81.0 or later")).toBe(false);
 });
 
-test("SSH ACP choices show the execution host instead of the device holding the connection", async () => {
-  const backend = createBackend({ agentModes: ACP_MODES });
+const sshSessions = [{ sessionId: "ssh-blank", workspaceId: "ws-ssh", sessionName: "New session",
+  agentType: "Standard", messageCount: 0, lastActiveAt: Date.now() }];
+
+async function openSshAcpPicker(backend: Backend, supported: boolean, connectionId = "ssh-dev") {
   const host = fleetObpHost(backend, {
     fleet: { protocol: 1, cursorState: {}, deviceId: "entry" },
     navigator: { revision: 1, full: true, removedDeviceIds: [], devices: [
       fleetDeviceRow("entry", "Controller", [], { isClientDevice: true }),
       fleetDeviceRow("owner", "Developer host", [{
         workspaceId: "ws-ssh", name: "Project", rootPath: "/srv/project", kind: "remote_ssh",
-        connectionId: "ssh-dev", connectionName: "Build server", sshHost: "build.example.com",
+        connectionId, connectionName: "Build server", sshHost: "build.example.com",
         sessions: [{ ...fleetSessionRow("owner", "ws-ssh", "ssh-blank", "New session"), messageCount: 0 }],
-      }]),
+      }], supported ? { hostCapabilities: ["acp_client_host_v1", "ssh_acp_delegation_v1"] } : {}),
     ] },
   });
   const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, platform: "web", host: { handlers: host.handlers } });
@@ -380,8 +382,69 @@ test("SSH ACP choices show the execution host instead of the device holding the 
   await app.press("agent-picker");
   await app.hover("label:agent-submenu-external");
   await app.waitFor("label:agent-option-acp:claude-code");
+  return { host, app };
+}
+
+test("SSH ACP choices show the execution host instead of the device holding the connection", async () => {
+  const { app } = await openSshAcpPicker(createBackend({ sessions: sshSessions, agentModes: ACP_MODES }), false);
   expect(app.shows("label:agent-option-acp:claude-code >> text:Build server")).toBe(true);
   expect(app.shows("label:agent-option-acp:claude-code >> text:Developer host")).toBe(false);
+  expect(app.shows("id:refresh-ssh-acp")).toBe(false);
+});
+
+test("SSH ACP refresh discovers new agents on the owner connection and preserves fleet identities", async () => {
+  const agentModes: Record<string, unknown>[] = [...ACP_MODES, FLEET_ACP];
+  const backend = createBackend({ sessions: sshSessions, agentModes });
+  Object.assign(backend.handlers, wrapInvoke(backend, {
+    probe_acp_client_requirements: () => {
+      agentModes.push({ id: "acp:codex", name: "Codex", runtimeKind: "acp", clientId: "codex", availability: "ready" });
+      return [];
+    },
+  }));
+  const { app, host } = await openSshAcpPicker(backend, true);
+  expect(app.shows("label:agent-option-acp:claude-code >> text:Build server")).toBe(true);
+  expect(app.shows("label:agent-option-" + FLEET_ACP.id + " >> text:Studio")).toBe(true);
+  expect(app.shows("agent-picker-manage-acp")).toBe(false);
+  expect(host.fleetCalls.some(call => call.command === "probe_acp_client_requirements")).toBe(false);
+  await app.press("id:refresh-ssh-acp");
+  await app.waitFor("label:agent-option-acp:codex >> text:Build server");
+  expect(host.fleetCalls.find(call => call.command === "probe_acp_client_requirements")).toMatchObject({
+    target: "owner", args: { request: { remoteConnectionId: "ssh-dev", forceRefresh: true } },
+  });
+  await app.press("label:agent-option-acp:codex");
+  await app.waitFor("label:agent-picker >> text:Codex");
+  expect(app.shows("label:agent-picker >> text:Build server")).toBe(false);
+  expect(backend.sessionModeWrites).toEqual([{ sessionId: "ssh-blank", workspaceId: "ws-ssh", modeId: "acp:codex" }]);
+});
+
+test("SSH ACP setup only installs on an explicit click and rechecks the same host", async () => {
+  const backend = createBackend({ sessions: sshSessions, agentModes: ACP_MODES, acpProbes: [
+    { id: "pi", cliInstallable: true, tool: { name: "pi", installed: false } },
+  ] });
+  const { app, host } = await openSshAcpPicker(backend, true);
+  await app.press("label:agent-option-acp:pi");
+  await app.waitFor("text:Set up Pi on Build server (SSH).");
+  await app.waitFor("id:install-ssh-acp");
+  expect(backend.acpInstalls).toHaveLength(0);
+  await app.press("id:install-ssh-acp");
+  await app.waitFor("id:install-ssh-acp", { state: "gone" });
+  expect(host.fleetCalls.find(call => call.command === "install_acp_client_cli")).toMatchObject({
+    target: "owner", args: { request: { clientId: "pi", remoteConnectionId: "ssh-dev" } },
+  });
+  expect(host.fleetCalls.filter(call => call.command === "probe_acp_client_requirements")
+    .map(call => [call.target, call.args.request])).toEqual([
+    ["owner", { remoteConnectionId: "ssh-dev", forceRefresh: false }],
+    ["owner", { remoteConnectionId: "ssh-dev", forceRefresh: true }],
+  ]);
+});
+
+test("SSH ACP without a usable connection id never falls back to device-local setup", async () => {
+  const { app, host } = await openSshAcpPicker(createBackend({ sessions: sshSessions, agentModes: ACP_MODES }), true, " ");
+  await app.press("label:agent-option-acp:pi");
+  expect(app.shows("agent-picker-manage-acp")).toBe(false);
+  expect(app.shows("id:refresh-ssh-acp")).toBe(false);
+  expect(app.shows("id:install-ssh-acp")).toBe(false);
+  expect(host.fleetCalls.some(call => ["probe_acp_client_requirements", "install_acp_client_cli"].includes(call.command))).toBe(false);
 });
 
 test("the owner refreshes its ACP choices and receives the full peer identity for binding and model settings", async () => {

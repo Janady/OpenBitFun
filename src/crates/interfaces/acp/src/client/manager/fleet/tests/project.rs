@@ -318,7 +318,8 @@ async fn check_project(mode: &str, test: &str) -> OpenBitFunResult<()> {
             host.initialize_all().await?;
             let delegates = json!(
                 host.client_listing(GetAcpClientsRequest {
-                    for_delegation: true
+                    for_delegation: true,
+                    workspace_id: None,
                 })
                 .await?
             );
@@ -461,3 +462,5 @@ async fn check_project(mode: &str, test: &str) -> OpenBitFunResult<()> {
     assert!(!wire.contains(crate::WORKSPACE_STDIO_COMMAND));
     Ok(())
 }
+
+mod ssh;

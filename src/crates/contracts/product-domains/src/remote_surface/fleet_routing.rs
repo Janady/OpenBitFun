@@ -368,7 +368,7 @@ const FLEET_ROUTES: &[FleetRouting] = &[
     target("generate_commit_message"),
     local("generate_insights"),
     owner("generate_session_title",                                    Session,   "request.sessionId"),
-    target("get_acp_clients"),
+    owner("get_acp_clients",                                           Workspace, "request.workspaceId"),
     owner("get_acp_delegation_models",                                 Workspace, "request.workspaceId"),
     owner("get_acp_session_commands",                                  Session,   "request.sessionId"),
     owner("get_acp_session_options",                                   Session,   "request.sessionId"),
