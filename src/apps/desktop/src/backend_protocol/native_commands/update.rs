@@ -859,7 +859,7 @@ async fn install(host: &NativeHost, version: String) -> Result<(), String> {
     let kind = package_kind()?;
     let dir = cache_dir(kind)?;
     #[cfg_attr(target_os = "macos", allow(unused_variables))]
-    tokio::task::spawn_blocking(move || {
+    let handoff = tokio::task::spawn_blocking(move || {
         let record =
             update_api::read_record_for_kind(&dir, &current, &update_api::platform(), kind)?
                 .ok_or_else(|| "No downloaded update is available".to_string())?;
