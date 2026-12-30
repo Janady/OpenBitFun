@@ -119,11 +119,11 @@ test('a partial or outdated web component is not reused, and explicit NSH_RUNTIM
 
 test('.gitattributes pins patch files and patches/ assets to LF', () => {
   const checked = [
-    `${PATCH_DIR}/web.patch`,
     `${PATCH_DIR}/macos.patch`,
     `${PATCH_DIR}/windows.patch`,
     `${PATCH_DIR}/linux.patch`,
     `${PATCH_DIR}/harmonyos.patch`,
+    `${PATCH_DIR}/android-manifest.rs`,
     'patches/@xterm__xterm@6.1.0-beta.141.patch',
   ];
   const output = execFileSync('git', ['check-attr', 'text', 'eol', '--', ...checked], {
@@ -254,20 +254,26 @@ test('NSH web repositions clipped bars after a slide, move or resize without a s
   const { document, navigator } = window;
   const staged = webRuntimeEnv(process.env, false).NSH_RUNTIME;
   const source = readFileSync(path.join(staged, 'web', 'nsh.js'), 'utf8');
-  const frames = [];
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  class DOMMatrix {
+    constructor(value) {
+      this.a = 1; this.b = 0; this.c = 0; this.d = 1; this.e = 0; this.f = 0;
+      const translate = /translate\(\s*([-\d.]+)px\s*,\s*([-\d.]+)px\s*\)/.exec(String(value ?? ''));
+      if (translate) { this.e = Number(translate[1]); this.f = Number(translate[2]); }
+    }
+  }
   const prototype = runInNewContext(source.replace(/^export /gm, '').replaceAll('import.meta.url', '""') +
     '\nPlayer.prototype', {
-      document, navigator, window, TextEncoder, TextDecoder,
-      requestAnimationFrame: fn => frames.push(fn),
+      document, navigator, window, TextEncoder, TextDecoder, DOMMatrix, setTimeout, clearTimeout,
     });
   const player = Object.assign(Object.create(prototype), {
-    root: document.body, views: new Map(), batchCount: 0, changedStacks: new Set(),
-    removals: [], appearing: [], disappearing: [],
+    root: document.body, views: new Map(), barred: new Set(), batchCount: 0,
+    changedStacks: new Set(), removals: [], appearing: [], disappearing: [],
   });
   const root = player.root;
   root._clips = true;
   root._id = 0;
-  root.getBoundingClientRect = () => ({ left: 0, top: 0, right: 200, bottom: 200 });
+  root._frame = [0, 0, 200, 200];
   player.op_c(['c', 1, 'view']);
   player.op_c(['c', 2, 'scroll']);
   player.op_c(['c', 3, 'view']);
@@ -275,31 +281,19 @@ test('NSH web repositions clipped bars after a slide, move or resize without a s
   root.append(pane);
   pane.append(list);
   list.append(bar);
-  // Supply the geometry jsdom cannot lay out. Both axes move equally.
-  let position = 120;
+  // NSH 0.12 (#8787) computes clipped bar positions from core frames and transforms without reading layout.
   let reads = 0;
-  Object.defineProperties(list, {
-    clientWidth: { get: () => list._frame[2] },
-    clientHeight: { get: () => list._frame[3] },
-  });
-  list.getBoundingClientRect = () => { reads++; return { left: position, top: position }; };
+  list.getBoundingClientRect = () => { reads++; return { left: 0, top: 0 }; };
   player.apply([
     ['f', 1, 0, 0, 200, 200], ['f', 2, 0, 0, 200, 200], ['f', 3, 190, 0, 10, 200],
     ['sticky', 2, [[3, 0, 2000, true]]], ['a', 1, 'transform', 'translate(120px,120px)'],
   ]);
+  // Bound transforms settle once the motion stops (`BAR_SETTLE`).
+  t.mock.timers.tick(250);
   assert.equal(bar.style.translate, '-120px 0px');
-  assert.equal(reads, 1);
-  pane.animate = () => ({ playState: 'running', cancel() {} });
-  player.apply([['w', 1, 0, 160, [{ transform: 'translate(120px,120px)' }, { transform: 'none' }]]]);
-  position = 40;
-  frames.shift()();
-  assert.equal(bar.style.translate, '-40px 0px');
-  position = 0;
-  pane._handoff.onfinish();
-  frames.shift()();
-  assert.equal(frames.length, 0);
+  player.apply([['a', 1, 'transform', '']]);
   assert.equal(bar.style.translate, '');
-  position = 60;
+  // Moving or resizing ancestors without scrolling repositions built-in bars immediately.
   player.apply([['f', 1, 60, 60, 200, 200]]);
   assert.equal(bar.style.translate, '-60px 0px');
   player.apply([['f', 2, 0, 0, 110, 110]]);
@@ -307,22 +301,9 @@ test('NSH web repositions clipped bars after a slide, move or resize without a s
   list._horizontal = true;
   player.apply([['f', 2, 0, 0, 200, 200]]);
   assert.equal(bar.style.translate, '0px -60px');
-  position = 0;
-  player.apply([['a', 1, 'transform', '']]);
+  player.apply([['f', 1, 0, 0, 200, 200]]);
   assert.equal(bar.style.translate, '');
-
-  // A hidden 0.11.1 screen skips layout. Its bars catch up when the screen wakes.
-  const beforeSleep = reads;
-  pane._asleep = true;
-  pane.classList.add('nsh-asleep');
-  position = 30;
-  player.apply([['f', 1, 30, 30, 200, 200]]);
-  player.scrolls.add(root);
-  assert.equal(player.readNestedBars(root), null);
-  assert.equal(reads, beforeSleep);
-  player.apply([['a', 1, 'opacity', '1']]);
-  assert.equal(reads, beforeSleep + 1);
-  assert.equal(bar.style.translate, '0px -30px');
+  assert.equal(reads, 0, 'bar placement never forces layout reads');
 });
 
 test('NSH web snapshots only idle pixel-aligned icons and redraws them on zoom', async t => {
