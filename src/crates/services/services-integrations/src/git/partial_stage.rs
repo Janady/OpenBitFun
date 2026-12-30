@@ -194,6 +194,56 @@ fn selected_lines(hunk: &Hunk, lines: Option<&[usize]>) -> Result<BTreeSet<usize
     Ok(selected)
 }
 
+/// Git groups removals before additions. In an equal-length replacement the
+/// caller can select matching pairs by position. Keep each unselected pair
+/// between its neighbours, even when applying the patch in reverse.
+fn append_change(
+    lines: &mut Vec<PatchLine>,
+    change: &[PatchLine],
+    selected: impl Fn(usize) -> bool,
+    start_side: LineKind,
+) {
+    let (old, new) = change.split_at(change.len() / 2);
+    let paired = old.len() == new.len()
+        && old.iter().all(|line| line.kind == LineKind::Removed)
+        && new.iter().all(|line| line.kind == LineKind::Added)
+        && (0..old.len()).all(|i| selected(i) == selected(old.len() + i));
+    if paired {
+        let source = if start_side == LineKind::Removed {
+            old
+        } else {
+            new
+        };
+        let mut first = 0;
+        for (i, line) in source.iter().enumerate() {
+            if !selected(i) {
+                lines.extend_from_slice(&old[first..i]);
+                lines.extend_from_slice(&new[first..i]);
+                lines.push(PatchLine {
+                    kind: LineKind::Context,
+                    ..line.clone()
+                });
+                first = i + 1;
+            }
+        }
+        lines.extend_from_slice(&old[first..]);
+        lines.extend_from_slice(&new[first..]);
+        return;
+    }
+
+    // Unequal replacements and one-sided picks select individual diff lines.
+    for (i, line) in change.iter().enumerate() {
+        if selected(i) {
+            lines.push(line.clone());
+        } else if line.kind == start_side {
+            lines.push(PatchLine {
+                kind: LineKind::Context,
+                ..line.clone()
+            });
+        }
+    }
+}
+
 /// Reduces `hunk` to the chosen changes. `None` when none is left.
 ///
 /// Staging starts from the old side, unstaging from the new one: a change left
@@ -205,15 +255,22 @@ fn reduce(hunk: &Hunk, chosen: &BTreeSet<usize>, unstage: bool) -> Option<Vec<Pa
         (LineKind::Removed, LineKind::Added)
     };
     let mut lines: Vec<PatchLine> = Vec::with_capacity(hunk.lines.len());
-    for (index, line) in hunk.lines.iter().enumerate() {
-        if line.kind == LineKind::Context || chosen.contains(&index) {
-            lines.push(line.clone());
-        } else if line.kind == start_side {
-            lines.push(PatchLine {
-                kind: LineKind::Context,
-                ..line.clone()
-            });
+    let mut offset = 0;
+    for run in hunk
+        .lines
+        .chunk_by(|a, b| (a.kind == LineKind::Context) == (b.kind == LineKind::Context))
+    {
+        if run[0].kind == LineKind::Context {
+            lines.extend_from_slice(run);
+        } else {
+            append_change(
+                &mut lines,
+                run,
+                |i| chosen.contains(&(offset + i)),
+                start_side,
+            );
         }
+        offset += run.len();
     }
     if lines.iter().all(|line| line.kind == LineKind::Context) {
         return None;
@@ -625,6 +682,53 @@ mod tests {
         // Shown: 0 " a", 1 "-b", 2 "+B", 3 " c", 4 "+d".
         repo.stage(true, &[(0, Some(&[1, 2]))]).await.unwrap();
         assert_eq!(repo.index().await, "a\nb\nc\nd\n");
+    }
+
+    #[tokio::test]
+    async fn adjacent_replacements_keep_their_positions_in_both_directions() {
+        let work = "head\na\nb\ntail\n";
+        // Shown: 0 " head", 1 "-A", 2 "-B", 3 "+a", 4 "+b", 5 " tail".
+        for (pair, staged, unstaged) in [
+            ([1, 3], "head\na\nB\ntail\n", "head\nA\nb\ntail\n"),
+            ([2, 4], "head\nA\nb\ntail\n", "head\na\nB\ntail\n"),
+        ] {
+            let repo = Fixture::new("head\nA\nB\ntail\n", work).await;
+            repo.stage(false, &[(0, Some(&pair))]).await.unwrap();
+            assert_eq!(repo.index().await, staged);
+            assert_eq!(repo.work(), work);
+            git(&repo.runner, &["add", "."]).await;
+            repo.stage(true, &[(0, Some(&pair))]).await.unwrap();
+            assert_eq!(repo.index().await, unstaged);
+            assert_eq!(repo.work(), work);
+        }
+    }
+
+    #[tokio::test]
+    async fn disjoint_replacement_pairs_preserve_an_unterminated_last_line() {
+        let work = "keep\na\nb\nc\nd";
+        let repo = Fixture::new("keep\nA\nB\nC\nD", work).await;
+        // Keep the third pair unchanged. The marker after -D occupies index 5.
+        let picks = &[(0, Some(&[1, 2, 4, 6, 7, 9][..]))];
+        repo.stage(false, picks).await.unwrap();
+        assert_eq!(repo.index().await, "keep\na\nb\nC\nd");
+        git(&repo.runner, &["add", "."]).await;
+        repo.stage(true, picks).await.unwrap();
+        assert_eq!(repo.index().await, "keep\nA\nB\nc\nD");
+        assert_eq!(repo.work(), work);
+    }
+
+    #[tokio::test]
+    async fn one_sided_selections_do_not_replace_the_opposite_line() {
+        for work in ["a\nb\n", "a\nb\nc\n"] {
+            let repo = Fixture::new("A\nB\n", work).await;
+            // Select just +a, then remove just +a from the fully staged file.
+            repo.stage(false, &[(0, Some(&[2]))]).await.unwrap();
+            assert_eq!(repo.index().await, "A\nB\na\n");
+            git(&repo.runner, &["add", "."]).await;
+            repo.stage(true, &[(0, Some(&[2]))]).await.unwrap();
+            assert_eq!(repo.index().await, &work[2..]);
+            assert_eq!(repo.work(), work);
+        }
     }
 
     #[tokio::test]
