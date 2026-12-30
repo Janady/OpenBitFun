@@ -152,6 +152,8 @@ test("the tree folds, filters, switches to a flat list and stages a directory", 
   await openToolScene(app, "git");
   await app.waitFor("git-directory-unstaged-src/app");
   expect(app.shows("+1.2K -1")).toBe(true);
+  expect(app.shows("+2 -2")).toBe(true);
+  expect(app.shows("+1.2K -3")).toBe(true);
 
   await app.press("git-directory-unstaged-src/app");
   await app.waitUntil(() => !app.shows("git-unstaged-src/app/main.ts"));
@@ -159,7 +161,13 @@ test("the tree folds, filters, switches to a flat list and stages a directory", 
   await app.type("git-filter-files", "main");
   await app.waitFor("git-unstaged-src/app/main.ts");
   expect(app.shows("git-unstaged-readme.md")).toBe(false);
+  // The host counted the whole directory and group, including hidden files.
+  expect(app.shows("+2 -2")).toBe(false);
+  expect(app.shows("+1.2K -3")).toBe(false);
+  expect(app.shows("+1 -1")).toBe(true);
   await app.press("Clear filter");
+  await app.waitFor("+2 -2");
+  expect(app.shows("+1.2K -3")).toBe(true);
   await app.press("git-view-flat");
   await app.waitFor("git-view-tree");
   expect(app.shows("git-directory-unstaged-src/app")).toBe(false);

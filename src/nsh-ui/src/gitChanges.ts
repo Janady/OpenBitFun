@@ -156,6 +156,8 @@ function overviewGroup(kind: ChangeGroupKind) {
 
 /** Lines added and deleted in a group, once the host counted them. */
 export function changeTotals(kind: ChangeGroupKind): { additions: number; deletions: number } | null {
+  // The overview describes the entire group, not the filtered selection.
+  if (workingFileFilter().trim()) return null;
   const group = overviewGroup(kind);
   return group && kind !== "conflicts" ? group : null;
 }
@@ -186,9 +188,12 @@ function rowsOf(kind: ChangeGroupKind): ChangeRow[] {
     while (open.length && open[open.length - 1].depth >= row.depth) open.pop();
     // A status newer than the tree already dropped this file.
     if (row.kind === "file" && !letters.has(row.path)) continue;
+    const showCounts = !filtering || row.kind === "file";
     const next: ChangeRow = {
       directory: row.kind === "directory", path: row.path, label: row.label, depth: row.depth,
-      letter: letters.get(row.path) ?? "", additions: row.additions, deletions: row.deletions,
+      letter: letters.get(row.path) ?? "",
+      additions: showCounts ? row.additions : undefined,
+      deletions: showCounts ? row.deletions : undefined,
       files: row.kind === "file" ? [row.path] : [],
       // A filter shows every match, whatever is folded.
       collapsed: row.kind === "directory" && !filtering && collapsed.has(`${kind}:${row.path}`),
