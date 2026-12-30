@@ -2119,6 +2119,25 @@ pub fn owner_definitions() -> Vec<ProductControlOwnerDefinition> {
             string(),
             Language,
         ),
+        operation(
+            "setting.application.appearance",
+            "capture-preview",
+            Read,
+            json!({
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "maxDimension": {
+                        "type": "integer",
+                        "minimum": 320,
+                        "maximum": 1920,
+                        "description": "Maximum width or height in pixels for the captured PNG preview (defaults to 1440)."
+                    }
+                }
+            }),
+            &[],
+            operation_provider("appearance-ui-preview", "capture"),
+        ),
         option(
             "setting.application.pet",
             "enabled",

@@ -78,7 +78,7 @@ Ask Claw to create a skin with custom colors and shapes for menus, pickers and t
 
 | 操作 / Action | 中文说明 | English description |
 | --- | --- | --- |
-| 打开对应界面 / Open the UI | 进入 OpenBitFun 中对应的功能界面。 | Open the matching feature in OpenBitFun. |
+| 静默捕获当前界面预览图 / Silently capture a preview of the current OpenBitFun UI | 从当前已附着的桌面主窗口静默抓取一张渲染后的 PNG 预览图，供助理核对主题配色、对比度、控件形状和壁纸实际效果。不启动电脑操作，不弹出悬浮窗，也无需系统录屏权限；在无桌面窗口的 CLI、远端无界面主机或窗口隐藏/最小化时明确返回不可用。 | Silently capture a rendered PNG snapshot of the attached OpenBitFun desktop main window so the assistant can inspect actual theme colors, contrast, control shapes, and wallpaper rendering. Does not launch Computer Use, shows no floating overlay, and requires no OS screen-recording permission; returns an explicit unavailable error on headless CLI hosts or when the main window is hidden or minimized. |
 
 ## 可配置选项 / Configurable options
 

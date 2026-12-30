@@ -489,6 +489,8 @@ fn claw_routes_theme_creation_and_selection_through_product_control() {
         "source_image_reference",
         "Theme choices, saved themes and assets stay on the executing device",
         "Verify selection separately from media playback",
+        "capture-preview",
+        "never invoke `ComputerUse` to screenshot or inspect OpenBitFun's own window for theme work",
     ] {
         assert!(
             prompt.contains(required),

@@ -30,6 +30,8 @@ export interface NshDesktopShellDeps {
    * standalone desktop MiniApp windows.
    */
   pickFileDialog?: (options: FileDialogOptions) => Promise<string | string[] | null>;
+  /** Silent in-process PNG capture of the visible main desktop window. */
+  captureWindow?: WindowShell["captureWindow"];
   /**
    * The menu-bar / tray icon (a template image). It is an asset of the app that
    * packages the shell (NSH keeps assets inside the app's directory), so the
@@ -375,6 +377,7 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
       if (!deps.pickFileDialog) throw new Error("unsupported_in_native_host: pickFileDialog");
       return deps.pickFileDialog(options);
     },
+    captureWindow: deps.captureWindow,
     textFileExport: deps.saveTextFile && { kind: "save", run: deps.saveTextFile },
     streamFileExport: deps.saveFileStream && (async ({ title, fileName, size, read }) => {
       const send = (message: object) => deps.saveFileStream!(JSON.stringify(message));
