@@ -199,12 +199,22 @@ pub(crate) fn start_native(app: &HostHandle) {
     }
 }
 
+#[derive(Debug, Clone)]
+pub(super) struct TrackedNormalTurn {
+    pub session_id: String,
+    pub turn_id: String,
+    pub subagent_sessions: HashSet<String>,
+    pub terminal_status: Option<String>,
+}
+
 #[derive(Default)]
 pub(crate) struct DesktopMiniApps {
     pub channel: ipc::HostChannel,
     pub instances: MiniAppInstances,
     shells: Mutex<HashMap<String, ShellLease>>,
     sessions: Mutex<HashMap<String, HashSet<String>>>,
+    normal_sessions: Mutex<HashMap<String, HashSet<String>>>,
+    normal_turns: Mutex<HashMap<String, Vec<TrackedNormalTurn>>>,
     confirmed_transfers: Mutex<HashSet<String>>,
     launches: tokio::sync::Mutex<()>,
     operations: Mutex<HashMap<String, Arc<tokio::sync::RwLock<()>>>>,
@@ -1065,6 +1075,14 @@ async fn stop_instance(app: &HostHandle, instance_id: &str) -> Result<(), String
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .remove(instance_id);
+    host.normal_sessions
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .remove(instance_id);
+    host.normal_turns
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .remove(instance_id);
     host.instances.retire(instance_id);
     host.operations
         .lock()
@@ -1298,13 +1316,21 @@ async fn dispatch(app: &HostHandle, method: &str, params: Value) -> Result<Value
             Ok(json!(Ticket { instance, view }))
         }
         "permissions" => {
-            let sessions = host
+            let mut sessions = host
                 .sessions
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .get(&instance_id)
                 .cloned()
                 .unwrap_or_default();
+            if let Some(normal) = host
+                .normal_sessions
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .get(&instance_id)
+            {
+                sessions.extend(normal.iter().cloned());
+            }
             let pending = crate::api::agentic_api::list_pending_permission_requests(
                 crate::host::State::from(app.state()),
             )?;
