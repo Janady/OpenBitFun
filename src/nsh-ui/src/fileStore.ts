@@ -1482,6 +1482,7 @@ export async function removeSelected(target: string): Promise<void> {
 }
 
 export async function refreshDirectory(path: string): Promise<void> {
+  for (const handler of [...directoryChangeSubscribers]) handler([path]);
   const cached = dirChildren()[path];
   if (!cached) return;
   await loadDirectory(path);
@@ -2073,6 +2074,19 @@ export function subscribeWorkspaceFileChanges(handler: (structureChanged: boolea
   };
 }
 
+const directoryChangeSubscribers = new Set<(directories: readonly string[]) => void>();
+
+/**
+ * Hears which directories gained, lost or renamed an entry, those the tree has
+ * not listed included: from the watcher, and from a refresh after an own change.
+ */
+export function subscribeDirectoryChanges(handler: (directories: readonly string[]) => void): () => void {
+  directoryChangeSubscribers.add(handler);
+  return () => {
+    directoryChangeSubscribers.delete(handler);
+  };
+}
+
 interface FsEventRecord {
   path?: unknown;
   kind?: unknown;
@@ -2123,6 +2137,7 @@ async function flushFileSystemChanges(): Promise<void> {
   const loaded = dirChildren();
   void loadDirectories(directories.filter(directory => loaded[directory] !== undefined));
   void loadGitStatus({ quiet: true });
+  if (structureChanged) for (const handler of [...directoryChangeSubscribers]) handler(directories);
   for (const handler of [...workspaceChangeSubscribers]) {
     try {
       handler(structureChanged);

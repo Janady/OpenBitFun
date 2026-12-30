@@ -1,0 +1,195 @@
+// The Files explorer on a host that reports folder chains, outlines and search
+// trees, and the same explorer on a host that predates them.
+import { expect, open, test } from "nsh/test";
+import { createBackend, openToolScene } from "./support";
+
+type Row = Record<string, unknown>;
+interface Node { name: string; path: string; isDirectory: boolean; children?: Node[] }
+const file = (path: string): Node => ({ name: path.slice(path.lastIndexOf("/") + 1), path, isDirectory: false });
+const folder = (path: string, children: Node[]): Node => ({ ...file(path), isDirectory: true, children });
+
+const CODE = ["class Panel {", "  open() {}", "  close() {}", "}", "function main() {}"].join("\n");
+const FILES = [
+  folder("/repo/src", [folder("/repo/src/main", [folder("/repo/src/main/java", [
+    file("/repo/src/main/java/App.ts"), file("/repo/src/main/java/View.ts"),
+  ])])]),
+  folder("/repo/lib", [
+    folder("/repo/lib/deep", Array.from({ length: 60 }, (_, i) => file(`/repo/lib/deep/item-${String(i).padStart(2, "0")}.ts`))),
+    file("/repo/lib/z.ts"),
+  ]),
+  file("/repo/panel.ts"),
+];
+const CHAIN = ["/repo/src/main", "/repo/src/main/java"];
+
+function filesHost(options: { legacy?: boolean; kind?: string } = {}) {
+  const backend = createBackend({
+    openedWorkspaces: [{ id: "workspace-1", name: "OpenBitFun", rootPath: "/repo", workspaceKind: options.kind ?? "local" }],
+    files: FILES,
+    fileContent: { "/repo/panel.ts": CODE, "/repo/src/main/java/App.ts": "panel one\npanel two", "/repo/lib/z.ts": "panel three" },
+  });
+  const calls: { action: string; request: Row }[] = [];
+  const base = backend.handlers["openbitfun.invoke"];
+  const state = { chain: CHAIN };
+  backend.handlers["openbitfun.invoke"] = data => {
+    const { action, request, raw } = data as { action: string; request?: Row; raw?: Row };
+    const req = request ?? raw ?? {};
+    const answer = (value: unknown) => ({ ok: true, value, transport: "dev" });
+    calls.push({ action, request: req });
+    if (options.legacy) return base(data);
+    switch (action) {
+      case "get_directory_chains":
+        return answer((req.paths as string[]).map(path => ({ path, directories: path === "/repo/src" ? state.chain : [] })));
+      case "get_document_outline":
+        return answer({ truncated: false, symbols: String(req.content).startsWith("class") ? [
+          { name: "Panel", kind: "type", line: 1, depth: 0 },
+          { name: "open", kind: "method", line: 2, depth: 1, container: "Panel" },
+          { name: "close", kind: "method", line: 3, depth: 1, container: "Panel" },
+          { name: "main", kind: "function", line: 5, depth: 0 },
+        ] : [] });
+      case "build_search_tree": {
+        const files = req.files as { path: string; matches: number }[];
+        const at = files.findIndex(entry => entry.path.endsWith("App.ts"));
+        const rest = files.map((entry, index) => ({ entry, index })).filter(({ index }) => index !== at);
+        return answer([
+          ...(at < 0 ? [] : [
+            { path: "/repo/src/main/java", label: "src/main/java", depth: 0, matches: files[at].matches },
+            { path: files[at].path, label: "App.ts", depth: 1, file: at, matches: files[at].matches },
+          ]),
+          ...rest.map(({ entry, index }) => ({ path: entry.path, label: entry.path.slice(6), depth: 0, file: index, matches: entry.matches })),
+        ]);
+      }
+      default: return base(data);
+    }
+  };
+  return {
+    handlers: backend.handlers, state,
+    requests: (name: string) => calls.filter(call => call.action === name).map(call => call.request),
+  };
+}
+
+const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
+const openFiles = async (host: ReturnType<typeof filesHost>) => {
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: host.handlers } });
+  await openToolScene(app, "files");
+  await app.waitFor("explorer-row-panel.ts");
+  return app;
+};
+
+test("single-child folders share a row that opens, closes and splits up again", async () => {
+  const host = filesHost();
+  const app = await openFiles(host);
+  await app.waitFor("explorer-row-src/main/java");
+  await app.press("explorer-row-src/main/java");
+  await app.waitFor("explorer-row-App.ts");
+  await app.press("explorer-row-src/main/java");
+  await app.waitUntil(() => !app.shows("explorer-row-App.ts"));
+  // Closed means every folder of the row: a refresh must not open it again.
+  await app.press("Refresh");
+  await app.wait(100);
+  expect(app.shows("explorer-row-App.ts")).toBe(false);
+  await app.press("explorer-row-src/main/java");
+  await app.waitFor("explorer-row-App.ts");
+
+  await app.press("file-actions-menu");
+  await app.press("toggle-compact-folders");
+  await app.waitFor("explorer-row-java");
+  expect(app.shows("explorer-row-src/main/java")).toBe(false);
+  expect(app.shows("explorer-row-App.ts")).toBe(true);
+  await app.press("file-actions-menu");
+  await app.press("toggle-compact-folders");
+  await app.waitFor("explorer-row-src/main/java");
+  // A second entry in the chain splits the row at the next refresh.
+  host.state.chain = ["/repo/src/main"];
+  await app.press("Refresh");
+  await app.waitFor("explorer-row-src/main");
+});
+
+test("the folders around the first visible row stay pinned and lead back to their row", async () => {
+  const app = await openFiles(filesHost());
+  await app.press("explorer-row-lib");
+  await app.waitFor("explorer-row-deep");
+  await app.press("explorer-row-deep");
+  await app.waitFor("explorer-row-item-05.ts");
+  expect(app.shows("sticky-row-lib")).toBe(false);
+  await app.wheel("explorer-row-item-05.ts", { y: 400 });
+  await app.waitFor("sticky-row-deep");
+  const lib = app.layout("sticky-row-lib")!;
+  const deep = app.layout("sticky-row-deep")!;
+  expect(deep.y).toBe(lib.y + lib.height);
+  expect(app.shows("sticky-row-src/main/java")).toBe(false);
+  await app.press("sticky-row-lib");
+  await app.waitUntil(() => !app.shows("sticky-row-lib"));
+  expect(app.shows("explorer-row-lib")).toBe(true);
+});
+
+test("the outline lists, folds and opens the symbols of the open file", async () => {
+  const host = filesHost();
+  const app = await openFiles(host);
+  // Closed, it asks the host for nothing.
+  await app.press("explorer-row-panel.ts");
+  await app.waitFor("file-tab-panel.ts");
+  expect(host.requests("get_document_outline")).toHaveLength(0);
+  await app.press("outline-toggle");
+  await app.waitFor("outline-close");
+  expect(host.requests("get_document_outline")[0]).toEqual({ path: "/repo/panel.ts", content: CODE });
+  await app.press("outline-fold-Panel");
+  await app.waitUntil(() => !app.shows("outline-close"));
+  expect(app.shows("outline-main")).toBe(true);
+  await app.press("outline-fold-all");
+  await app.waitFor("outline-close");
+  await app.press("outline-main");
+  await app.waitUntil(() => /5/.test(JSON.stringify(app.texts().filter(text => /Ln|Line/.test(text)))));
+});
+
+test("content matches show as a tree that folds, and as a list by file", async () => {
+  const host = filesHost();
+  const app = await openFiles(host);
+  await app.press("search-mode-content");
+  await app.type("file-search", "panel");
+  await app.waitFor("search-directory-src/main/java");
+  await app.waitFor("search-hit-App.ts:2");
+  await app.press("search-fold-App.ts");
+  await app.waitUntil(() => !app.shows("search-hit-App.ts:2"));
+  expect(app.shows("search-file-App.ts")).toBe(true);
+  await app.press("search-directory-src/main/java");
+  await app.waitUntil(() => !app.shows("search-file-App.ts"));
+  await app.press("search-view-list");
+  await app.waitFor("search-file-App.ts");
+  expect(app.shows("search-directory-src/main/java")).toBe(false);
+  await app.press("search-file-App.ts");
+  await app.waitFor("file-tab-App.ts");
+});
+
+test("an older host, local or SSH, keeps plain rows and says what needs an update", async () => {
+  for (const kind of ["local", "remote"]) {
+    const app = await openFiles(filesHost({ legacy: true, kind }));
+    expect(app.shows("explorer-row-src")).toBe(true);
+    await app.press("file-actions-menu");
+    await app.waitFor("Merge single-child folders (update OpenBitFun on the workspace device)");
+    await app.press("file-actions-menu");
+    await app.press("explorer-row-panel.ts");
+    await app.waitFor("file-tab-panel.ts");
+    await app.press("outline-toggle");
+    await app.waitFor("Update OpenBitFun on the connected device to see the outline.");
+    await app.press("search-mode-content");
+    await app.type("file-search", "panel");
+    await app.waitFor("search-file-App.ts");
+    expect(app.shows("search-directory-src/main/java")).toBe(false);
+  }
+});
+
+test("a phone keeps the outline and the search tree within touch reach", async () => {
+  const app = await open("../App.tsx", { width: 390, height: 844, platform: "ios", host: { handlers: filesHost().handlers } });
+  await app.waitFor("label:NSH skeleton");
+  await app.press("label:NSH skeleton");
+  await app.waitFor("id:session-tools-toggle");
+  await app.press("id:session-tools-toggle");
+  await app.waitFor("aux-tab-files");
+  await app.press("aux-tab-files");
+  await app.waitFor("explorer-row-src/main/java");
+  expect(app.layout("explorer-row-src/main/java")!.height).toBeGreaterThanOrEqual(44);
+  await app.press("search-mode-content");
+  await app.type("file-search", "panel");
+  await app.waitFor("search-directory-src/main/java");
+  expect(app.layout("search-directory-src/main/java")!.height).toBeGreaterThanOrEqual(44);
+});
