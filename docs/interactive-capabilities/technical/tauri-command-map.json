@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "0d93c09e807c1091295296432ee0b1c9be2e0613446bb71dcb752f9d7dcd26c8",
+  "catalogDigest": "dcf42c594320e131bf341be32bd6febc9a6c2390549eddddbd2b6a772116aa33",
   "commandCount": 761,
   "coverage": {
     "commandCount": 761,

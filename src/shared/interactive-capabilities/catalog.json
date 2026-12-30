@@ -8761,7 +8761,9 @@
           "descriptionEn": "Style menus and menu items, pickers and options, tab bars and tabs, dialogs, fields, badges, tooltips, toasts and toolbars separately. Choose cut corners, outlines, glow, glass, grids, hazard stripes or motion. Use an uploaded or public HTTPS image or video as the background.",
           "control": {
             "kind": "direct",
-            "operations": [],
+            "operations": [
+              "capture-preview"
+            ],
             "options": [
               {
                 "id": "custom-theme"
@@ -8961,7 +8963,15 @@
         "kind": "settings",
         "pageId": "application.appearance"
       },
-      "operations": [],
+      "operations": [
+        {
+          "id": "capture-preview",
+          "titleZh": "静默捕获当前界面预览图",
+          "titleEn": "Silently capture a preview of the current OpenBitFun UI",
+          "descriptionZh": "从当前已附着的桌面主窗口静默抓取一张渲染后的 PNG 预览图，供助理核对主题配色、对比度、控件形状和壁纸实际效果。不启动电脑操作，不弹出悬浮窗，也无需系统录屏权限；在无桌面窗口的 CLI、远端无界面主机或窗口隐藏/最小化时明确返回不可用。",
+          "descriptionEn": "Silently capture a rendered PNG snapshot of the attached OpenBitFun desktop main window so the assistant can inspect actual theme colors, contrast, control shapes, and wallpaper rendering. Does not launch Computer Use, shows no floating overlay, and requires no OS screen-recording permission; returns an explicit unavailable error on headless CLI hosts or when the main window is hidden or minimized."
+        }
+      ],
       "options": [
         {
           "id": "theme",

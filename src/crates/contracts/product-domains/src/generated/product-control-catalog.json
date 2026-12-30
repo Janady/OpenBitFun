@@ -4,8 +4,8 @@
   "title": "OpenBitFun Playbook",
   "origin": "https://playbook.openbitfun.com",
   "source": "src/shared/interactive-capabilities/catalog.json",
-  "digest": "0d93c09e807c1091295296432ee0b1c9be2e0613446bb71dcb752f9d7dcd26c8",
-  "ownerDigest": "5c81347132208d18a596b094443864cd53e03238ae93819c757839e7d533c77f",
+  "digest": "dcf42c594320e131bf341be32bd6febc9a6c2390549eddddbd2b6a772116aa33",
+  "ownerDigest": "2ffa6325fb00682579056836fa4fdc8bf6755e76e97656675d921915117d555f",
   "searchAcceptance": [
     {
       "id": "native-office-generation",
@@ -18817,6 +18817,63 @@
       },
       "valueSource": {
         "kind": "localeCatalog"
+      },
+      "presentationTarget": {
+        "kind": "settings",
+        "pageId": "application.appearance"
+      }
+    },
+    {
+      "id": "setting.application.appearance:operation:capture-preview",
+      "capabilityId": "setting.application.appearance",
+      "itemIds": [
+        "custom-theme"
+      ],
+      "kind": "operation",
+      "risk": "read",
+      "executionHost": "productHost",
+      "availability": {
+        "desktop": {
+          "available": true
+        },
+        "cli": {
+          "available": false,
+          "reason": "This command requires a native product-host provider"
+        },
+        "peer": {
+          "available": true,
+          "requiredCapabilities": [
+            "product_control_v1",
+            "product_control_native_v1"
+          ]
+        },
+        "remoteControl": {
+          "available": true
+        },
+        "detachedDispatch": {
+          "available": false,
+          "reason": "This command requires a native product-host provider"
+        }
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "maxDimension": {
+            "description": "Maximum width or height in pixels for the captured PNG preview (defaults to 1440).",
+            "maximum": 1920,
+            "minimum": 320,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "valueSource": {
+        "kind": "provider",
+        "providerId": "appearance-ui-preview"
       },
       "presentationTarget": {
         "kind": "settings",
@@ -39708,7 +39765,9 @@
           "titleEn": "Create and apply a custom theme or skin with Claw",
           "control": {
             "kind": "direct",
-            "operations": [],
+            "operations": [
+              "capture-preview"
+            ],
             "options": [
               {
                 "id": "custom-theme"
@@ -39847,7 +39906,33 @@
         "kind": "settings",
         "pageId": "application.appearance"
       },
-      "operations": [],
+      "operations": [
+        {
+          "id": "capture-preview",
+          "titleZh": "静默捕获当前界面预览图",
+          "titleEn": "Silently capture a preview of the current OpenBitFun UI",
+          "descriptionZh": "从当前已附着的桌面主窗口静默抓取一张渲染后的 PNG 预览图，供助理核对主题配色、对比度、控件形状和壁纸实际效果。不启动电脑操作，不弹出悬浮窗，也无需系统录屏权限；在无桌面窗口的 CLI、远端无界面主机或窗口隐藏/最小化时明确返回不可用。",
+          "descriptionEn": "Silently capture a rendered PNG snapshot of the attached OpenBitFun desktop main window so the assistant can inspect actual theme colors, contrast, control shapes, and wallpaper rendering. Does not launch Computer Use, shows no floating overlay, and requires no OS screen-recording permission; returns an explicit unavailable error on headless CLI hosts or when the main window is hidden or minimized.",
+          "risk": "read",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "maxDimension": {
+                "description": "Maximum width or height in pixels for the captured PNG preview (defaults to 1440).",
+                "maximum": 1920,
+                "minimum": 320,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "handler": {
+            "kind": "provider",
+            "providerId": "appearance-ui-preview",
+            "operationId": "capture"
+          }
+        }
+      ],
       "options": [
         {
           "id": "theme",
