@@ -172,6 +172,7 @@ export interface BrowserPageEvents {
   load(facts: BrowserNavigationFacts): void;
   error(error: { message: string; code?: string }): void;
   navigationState(facts: BrowserNavigationFacts): void;
+  message(data: string): void;
 }
 
 /**
@@ -222,7 +223,7 @@ export const browserViewport = signal<BrowserRect | null>(null);
 export const browserOccluded = signal(false);
 /** The scene's own error line (a refused command, an older host). */
 export const browserNotice = signal<string | null>(null);
-/** What the address field holds. */
+/** The current address. The toolbar keeps unsubmitted edits locally. */
 export const browserAddress = signal<string>("");
 export const browserAvailability = signal<BrowserAvailability>("checking");
 
@@ -397,9 +398,81 @@ function reportPageLoad(label: string, event: "started" | "finished" | "failed",
   });
 }
 
+const LOCATION_CHANGED = "openbitfun:location-change";
+
+// NSH's native load events can miss same-document navigations. Prefer the
+// Navigation API so pages keep their own History methods where possible.
+export const BROWSER_LOCATION_OBSERVER = `(() => {
+  if (window !== window.top) return;
+  let last = location.href;
+  const changed = () => {
+    if (last === location.href) return;
+    last = location.href;
+    try { window.nsh.postMessage(${JSON.stringify(LOCATION_CHANGED)}); } catch {}
+  };
+  if (window.navigation?.addEventListener) {
+    window.navigation.addEventListener("currententrychange", changed);
+  } else {
+    for (const name of ["pushState", "replaceState"]) {
+      const original = history[name];
+      history[name] = function (...args) {
+        const result = Reflect.apply(original, this, args);
+        changed();
+        return result;
+      };
+    }
+  }
+  window.addEventListener("popstate", changed);
+  window.addEventListener("hashchange", changed);
+})();`;
+
 /** The events of one page's web view. */
 export function browserPageEvents(label: string): BrowserPageEvents {
+  // Page messages are untrusted hints. Read the top frame ourselves and
+  // leave changes of origin or credentials to native navigation events.
+  let readingLocation = false;
+  let readAgain = false;
+  async function refreshLocation(): Promise<void> {
+    if (readingLocation) {
+      readAgain = true;
+      return;
+    }
+    const handle = handles.get(label);
+    const page = pageOf(label);
+    if (!handle || !page || page.loading) return;
+    readingLocation = true;
+    readAgain = false;
+    try {
+      const { value } = await handle.evaluate("window.location.href", { timeout: 2000 });
+      if (readAgain || handles.get(label) !== handle) return;
+      if (pageOf(label) !== page) {
+        // A new load invalidates this read. A resize can also replace the
+        // page object, so check again if the view is still idle.
+        readAgain = true;
+        return;
+      }
+      if (typeof value !== "string" || value === page.url) return;
+      const current = new URL(page.url);
+      const next = new URL(value);
+      if (
+        (next.protocol !== "http:" && next.protocol !== "https:") ||
+        next.origin !== current.origin ||
+        next.username !== current.username ||
+        next.password !== current.password
+      ) return;
+      updatePage(label, { url: next.href });
+      if (presentedLabel() === label) browserAddress.set(next.href);
+    } catch {
+      // A document navigation or closing the view can abort the read.
+    } finally {
+      readingLocation = false;
+      if (readAgain) void refreshLocation();
+    }
+  }
   return {
+    message: data => {
+      if (data === LOCATION_CHANGED) void refreshLocation();
+    },
     loadStart: facts => {
       abortEvaluations(label, "the page navigated before the script answered");
       updatePage(label, { url: facts.url || pageOf(label)?.url || "", loading: true, error: null });

@@ -382,7 +382,7 @@ import { PhoneMaterial } from "./src/ui/phone/PhoneMaterial";
 import { PhoneNavigationBar } from "./src/ui/phone/PhoneNavigationBar";
 import { edgeBackLanding, PhoneEdgeBackGesture } from "./src/ui/phone/PhoneEdgeBackGesture";
 import { WhiteboardRenderer } from "./src/ui/WhiteboardRenderer";
-import { BrowserPageLayer, BrowserScene } from "./src/scenes/BrowserScene";
+import { browserHasInteractiveView, BrowserPageLayer, BrowserScene } from "./src/scenes/BrowserScene";
 import type { SettingsPageId } from "./src/settingsStore";
 import { ensureSettingsModule, openSettingsPage as openSettingsPageLazy, popSettingsCompactSubpage, settingsCompactSubpageTitle, settingsModule } from "./src/settingsNav";
 
@@ -4382,7 +4382,10 @@ function App() {
   return (
     <SessionKeyboardRoot
       style={{ flex: 1, minHeight: 0, flexDirection: "column" }}
-      suspendTyping={auxPaneOpen() && (auxPaneTab() === "terminal" || auxPaneTab() === "whiteboard")}
+      suspendTyping={auxPaneOpen() && (
+        auxPaneTab() === "terminal" || auxPaneTab() === "whiteboard" ||
+        (auxPaneTab() === "browser" && browserHasInteractiveView())
+      )}
     >
       <If when={hasWindowsTitleBar()}>
         <WindowsTitleBar />
