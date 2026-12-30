@@ -581,6 +581,12 @@ async fn configure_option_transaction(
         )
         .await
     };
+    if changes_theme_catalog(option) {
+        state
+            .config_service
+            .prune_unreferenced_skin_assets(&previous_value)
+            .await;
+    }
     let revision = commit_revision();
     Ok(json!({
         "catalogDigest": openbitfun_product_domains::product_control::catalog()?.digest.clone(),

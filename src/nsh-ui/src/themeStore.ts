@@ -8,7 +8,7 @@
 import { Storage, batch, effect, setColorScheme, signal, untracked } from "nsh";
 import { retryFailedSkinIcons } from "./skinIcons";
 import { reuseRows, sameRecord } from "./rowReuse";
-import { deleteEntryTheme, getEntryConfig, setEntryConfig, setEntryThemeIcon, setEntryThemeMedia } from "./api";
+import { deleteEntryTheme, getEntryConfig, setEntryConfig, setEntryThemeMedia } from "./api";
 import { backendConnection, entryDeviceId, localDesktopSettingsAvailable, windowShellId } from "./bridge";
 import { controllerPort } from "./controller/controllerPort";
 import {
@@ -26,7 +26,6 @@ import {
   type CustomTheme,
   type Skin,
   type SkinMediaRegion,
-  type SkinRegion,
   resolvedAppearanceId,
 } from "./theme";
 
@@ -257,22 +256,6 @@ export function canImportLocalThemeMedia(theme: CustomTheme): boolean {
 export function useLocalSkinMedia(): boolean {
   const theme = customThemes()?.find(item => item.id === resolvedAppearanceId());
   return !!theme && canImportLocalThemeMedia(theme);
-}
-
-export async function setCustomThemeIcon(theme: CustomTheme, region: SkinRegion, name: string, path: string | null): Promise<void> {
-  const connection = backendConnection();
-  const entry = entryDeviceId();
-  const sameHost = () => connection === backendConnection() && entry === entryDeviceId();
-  await waitForAppearanceWrite();
-  if (!sameHost() || !theme.canSetIcons || !canImportLocalThemeMedia(theme) || !customThemes()?.includes(theme)) {
-    throw new Error("The saved theme changed before the icon edit.");
-  }
-  const result = await setEntryThemeIcon(theme.id, region, name, path, sameHost);
-  const id = result?.effectiveValue?.themeId;
-  if (!sameHost() || !result?.configured || !id) throw new Error("The settings host did not confirm the icon edit.");
-  if (!customThemes()?.some(item => item.id === id)) await syncAppearanceFromHost();
-  if (!sameHost() || !customThemes()?.some(item => item.id === id)) throw new Error("Could not verify the updated theme.");
-  if (path && id === theme.id) retryFailedSkinIcons();
 }
 
 export async function setCustomThemeMedia(

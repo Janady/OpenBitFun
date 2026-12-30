@@ -1,6 +1,6 @@
 import { Text, View, effect, signal, type Align, type JSX, type Placement, type ViewProps } from "nsh";
 import { Tooltip } from "nsh/base";
-import { sizeToken, surfacePaint, token, useAppearance, type UiAppearance } from "./appearance";
+import { sizeToken, SurfaceInk, surfacePaint, token, useAppearance, type UiAppearance } from "./appearance";
 import { createPopupFade, MOTION_DURATION, MOTION_LINEAR } from "./motion";
 import { keyHintTokenGap, splitKeyHintTokens } from "./selection";
 
@@ -199,7 +199,7 @@ export function TooltipBubble(props: TooltipBubbleProps) {
             </View>
           }
         >
-          {props.children}
+          <SurfaceInk.Provider value={() => paint().ink}>{props.children}</SurfaceInk.Provider>
         </If>
       </View>
     </Tooltip>

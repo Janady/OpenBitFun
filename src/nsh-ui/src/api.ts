@@ -5,7 +5,7 @@
 // `workspaceId`. Keep those names as they are; they are the host contract.
 
 import { Buffer } from "buffer";
-import type { SkinMediaRegion, SkinRegion } from "./theme";
+import type { SkinMediaRegion } from "./theme";
 import {
   backendConnection,
   entryDeviceId,
@@ -586,28 +586,6 @@ export function deleteEntryTheme(id: string) {
     action: "configure", capabilityId: "setting.application.appearance",
     optionId: "delete-custom-theme", value: id, source: "gui",
   }, route));
-}
-
-/** Ask the entry for the names it can edit only when the icon picker opens. */
-export async function entryThemeIconNames(): Promise<string[]> {
-  const result = await withEntryConfig(route => invokeCommand<{
-    capability: { options: Array<{ id: string; valueSchema?: { properties?: { name?: { enum?: string[] } } } }> };
-  }>("product_control_invoke", {
-    action: "get", capabilityId: "setting.application.appearance", source: "gui",
-  }, route));
-  return result.capability.options.find(option => option.id === "theme-icon")?.valueSchema?.properties?.name?.enum ?? [];
-}
-
-export function setEntryThemeIcon(id: string, region: SkinRegion, name: string, path: string | null, sameHost: () => boolean) {
-  return withEntryConfig(async route => {
-    if (!sameHost()) throw new Error("The settings connection changed.");
-    const src = path === null ? null : await invokeLocalThemeMedia<string>(backendConnection(), { action: "importIcon", path });
-    if (!sameHost() || (path !== null && !src)) throw new Error("The selected icon could not be imported on this host.");
-    return invokeCommand<{ configured: boolean; effectiveValue?: { id: string; themeId: string } }>("product_control_invoke", {
-      action: "configure", capabilityId: "setting.application.appearance", optionId: "theme-icon",
-      value: src ? { id, region, name, icon: { src } } : { id, region, name, clear: true }, source: "gui",
-    }, route);
-  });
 }
 
 const localMediaOwners = new Map<string, ReturnType<typeof backendConnection>>();
