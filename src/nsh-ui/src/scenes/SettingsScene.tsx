@@ -1401,6 +1401,29 @@ function appearancePresetLabel(preset: AppearancePreset): string {
   return key ? tr(key) : preset.label;
 }
 
+function appearanceThemeOptions(): ReadonlyArray<SelectDropdownOption<string>> {
+  const custom: SelectDropdownOption<string>[] = [];
+  const builtin: SelectDropdownOption<string>[] = [];
+  for (const preset of appearancePresets()) {
+    const option: SelectDropdownOption<string> = {
+      value: preset.id,
+      label: appearancePresetLabel(preset),
+      accessibilityLabel: `appearance-theme-${preset.id}`,
+    };
+    (preset.id.startsWith("custom-") ? custom : builtin).push(option);
+  }
+  return [
+    ...custom,
+    {
+      value: "system",
+      label: tr("settings.appearance.systemTheme"),
+      separator: custom.length > 0,
+      accessibilityLabel: "appearance-theme-system",
+    },
+    ...builtin,
+  ];
+}
+
 const FONT_LEVEL_KEYS: Record<FontLevel, MessageKey> = {
   compact: "settings.appearance.fontCompact",
   small: "settings.appearance.fontSmall",
@@ -6738,14 +6761,7 @@ function AppearanceSection() {
                   <SelectDropdown size="sm" align="end" fullWidth
                     value={currentAppearanceSelection()} testID="appearance-builtin-theme-select"
                     accessibilityLabel={tr("settings.appearance.chooseTheme")}
-                    options={[
-                      { value: "system", label: tr("settings.appearance.systemTheme"), accessibilityLabel: "appearance-theme-system" },
-                      ...appearancePresets().map(preset => ({
-                        value: preset.id,
-                        label: appearancePresetLabel(preset),
-                        accessibilityLabel: `appearance-theme-${preset.id}`,
-                      })),
-                    ]}
+                    options={appearanceThemeOptions()}
                     onChange={value => {
                       if (value === "system") applyAppearance(value);
                       else if (isAppearanceId(value)) chooseAppearancePreset(value);
