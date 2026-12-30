@@ -5282,12 +5282,36 @@ impl SSHConnectionManager {
         command: &str,
         options: SSHCommandOptions,
     ) -> anyhow::Result<SSHCommandResult> {
+        self.run_workspace_command(connection_id, command, None, options)
+            .await
+    }
+
+    /// Execute a command on the remote server with `input` as its whole
+    /// standard input. The same deadline covers reconnect, setup and execution.
+    pub async fn execute_command_with_input(
+        &self,
+        connection_id: &str,
+        command: &str,
+        input: Vec<u8>,
+        options: SSHCommandOptions,
+    ) -> anyhow::Result<SSHCommandResult> {
+        self.run_workspace_command(connection_id, command, Some(input), options)
+            .await
+    }
+
+    async fn run_workspace_command(
+        &self,
+        connection_id: &str,
+        command: &str,
+        input: Option<Vec<u8>>,
+        options: SSHCommandOptions,
+    ) -> anyhow::Result<SSHCommandResult> {
         let manager = self.clone();
         let owned_connection_id = connection_id.to_string();
         let command = command.to_string();
         let result = supervise_ssh_command(options, move |options| async move {
             manager
-                .execute_workspace_command_owned(&owned_connection_id, &command, options)
+                .execute_workspace_command_owned(&owned_connection_id, &command, input, options)
                 .await
         })
         .await;
@@ -5299,30 +5323,11 @@ impl SSHConnectionManager {
         result
     }
 
-    /// Execute a command on the remote server with `input` as its whole
-    /// standard input.
-    pub async fn execute_command_with_input(
-        &self,
-        connection_id: &str,
-        command: &str,
-        input: Vec<u8>,
-        options: SSHCommandOptions,
-    ) -> anyhow::Result<SSHCommandResult> {
-        self.ensure_alive_or_reconnect(connection_id).await?;
-        let transport = self.open_workspace_stdio(connection_id, command).await?;
-        let output = collect_workspace_command_result(transport, input, options).await?;
-        if output.result.timed_out {
-            self.mark_connection_suspect(connection_id).await;
-        } else if !output.exit_status_received && !output.result.interrupted {
-            anyhow::bail!("SSH connection closed before the command reported its exit status");
-        }
-        Ok(output.result)
-    }
-
     async fn execute_workspace_command_owned(
         &self,
         connection_id: &str,
         command: &str,
+        input: Option<Vec<u8>>,
         options: SSHCommandOptions,
     ) -> anyhow::Result<SshCommandOutput> {
         self.ensure_alive_or_reconnect(connection_id).await?;
@@ -5344,7 +5349,7 @@ impl SSHConnectionManager {
             )
         };
 
-        if config.uses_shell_filesystem() {
+        if input.is_some() || config.uses_shell_filesystem() {
             let mut setup_options = self.workspace_setup_options(connection_id).await;
             setup_options.timeout_ms = match (setup_options.timeout_ms, options.timeout_ms) {
                 (Some(setup), Some(command)) => Some(setup.min(command)),
@@ -5354,7 +5359,18 @@ impl SSHConnectionManager {
             let transport = self
                 .open_workspace_stdio_with_options(connection_id, command, setup_options)
                 .await?;
-            return collect_workspace_command_result(transport, Vec::new(), options).await;
+            let with_input = input.is_some();
+            let output =
+                collect_workspace_command_result(transport, input.unwrap_or_default(), options)
+                    .await?;
+            if with_input
+                && !output.exit_status_received
+                && !output.result.timed_out
+                && !output.result.interrupted
+            {
+                anyhow::bail!("SSH connection closed before the command reported its exit status");
+            }
+            return Ok(output);
         }
         let handle =
             handle.ok_or_else(|| anyhow!("SSH handle is unavailable for {}", connection_id))?;
