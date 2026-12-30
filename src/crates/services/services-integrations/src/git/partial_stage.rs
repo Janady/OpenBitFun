@@ -222,12 +222,10 @@ fn reduce(hunk: &Hunk, chosen: &BTreeSet<usize>, unstage: bool) -> Option<Vec<Pa
     // A line that ended the file may now be followed by others on the side the
     // patch produces: it gains a line break there, or the two would be joined.
     let mut out: Vec<PatchLine> = Vec::with_capacity(lines.len() + 1);
-    for (index, line) in lines.iter().enumerate() {
-        let followed = lines[index + 1..]
-            .iter()
-            .any(|next| next.kind != start_side);
-        if !line.no_newline || !followed || line.kind == start_side {
-            out.push(line.clone());
+    let last_produced = lines.iter().rposition(|line| line.kind != start_side);
+    for (index, line) in lines.into_iter().enumerate() {
+        if !line.no_newline || line.kind == start_side || Some(index) == last_produced {
+            out.push(line);
             continue;
         }
         let ended = PatchLine {
@@ -238,7 +236,7 @@ fn reduce(hunk: &Hunk, chosen: &BTreeSet<usize>, unstage: bool) -> Option<Vec<Pa
         if line.kind == LineKind::Context {
             let started = PatchLine {
                 kind: start_side,
-                ..line.clone()
+                ..line
             };
             // Removed lines come before added ones within a change.
             if unstage {
@@ -438,7 +436,8 @@ pub async fn stage_lines(
         return Err(GitError::CommandFailed("No lines selected".to_string()));
     }
 
-    let mut command = args(["diff", "--no-color", "--no-ext-diff"]);
+    // A textconv driver produces display-only text. Never write it to the index.
+    let mut command = args(["diff", "--no-color", "--no-ext-diff", "--no-textconv"]);
     if params.unstage {
         command.push("--cached".to_string());
     }
@@ -699,6 +698,46 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(git(&runner, &["show", ":new.txt"]).await, "3\n");
+    }
+
+    #[tokio::test]
+    async fn untracked_paths_retain_leading_spaces() {
+        let (dir, runner) = init_repository().await;
+        std::fs::write(dir.path().join(" a.txt"), "wanted\nsecond\n").unwrap();
+        std::fs::write(dir.path().join("a.txt"), "other\n").unwrap();
+        let path = " a.txt".to_string();
+        let patch = untracked_file_patches(&runner, std::slice::from_ref(&path))
+            .await
+            .unwrap();
+        stage_lines(
+            &runner,
+            GitStageLinesParams {
+                path,
+                selections: vec![GitHunkSelection {
+                    hunk: shown_hunks(&patch).remove(0),
+                    lines: Some(vec![0]),
+                }],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(git(&runner, &["show", ": a.txt"]).await, "wanted\n");
+        assert!(git(&runner, &["ls-files", "--", "a.txt"]).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn refuses_a_display_only_textconv_diff() {
+        let repo = Fixture::new("old\n", "new\n").await;
+        std::fs::write(repo.root().join(".gitattributes"), "*.txt diff=display\n").unwrap();
+        git(
+            &repo.runner,
+            &["config", "diff.display.textconv", "git hash-object"],
+        )
+        .await;
+        let error = repo.stage(false, &[(0, None)]).await.unwrap_err();
+        assert!(error.to_string().contains("GIT_DIFF_STALE"), "{error}");
+        assert_eq!(repo.index().await, "old\n");
     }
 
     #[tokio::test]

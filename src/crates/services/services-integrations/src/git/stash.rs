@@ -231,6 +231,11 @@ pub async fn stash_push(
         command.extend(["-m".to_string(), message.to_string()]);
     }
     let files = clean_paths(&params.files);
+    if !params.files.is_empty() && files.is_empty() {
+        return Err(GitError::CommandFailed(
+            "No files selected to stash".to_string(),
+        ));
+    }
     if !files.is_empty() {
         command.push("--".to_string());
         command.extend(files.iter().map(|path| literal_pathspec(path)));
@@ -321,6 +326,24 @@ mod tests {
             include_untracked: true,
             files: Vec::new(),
         }
+    }
+
+    #[tokio::test]
+    async fn selected_paths_never_expand_to_other_files() {
+        let (dir, runner) = init_repository().await;
+        git(&runner, &["commit", "--allow-empty", "-q", "-m", "init"]).await;
+        for path in [" a.txt", "a.txt"] {
+            std::fs::write(dir.path().join(path), path).unwrap();
+        }
+        let only = |path: &str| GitStashPushParams {
+            files: vec![path.into()],
+            ..params("selected")
+        };
+        assert!(stash_push(&runner, only("")).await.is_err());
+        assert!(list_stashes(&runner).await.unwrap().is_empty());
+        stash_push(&runner, only(" a.txt")).await.unwrap();
+        assert!(!dir.path().join(" a.txt").exists());
+        assert!(dir.path().join("a.txt").exists());
     }
 
     #[tokio::test]

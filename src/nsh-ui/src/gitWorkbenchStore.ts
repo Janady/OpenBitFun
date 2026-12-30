@@ -1119,7 +1119,9 @@ export async function commitStagedChanges(): Promise<void> {
  */
 export async function commitAndPushStagedChanges(): Promise<void> {
   const ws = activeWorkspace();
-  const message = gitCommitMessage().trim();
+  const draft = gitCommitMessage();
+  const message = draft.trim();
+  const amend = gitCommitAmend();
   if (!ws || !message || gitActionBusy()) return;
   const scope = draftKey();
   gitActionBusy.set(true);
@@ -1128,10 +1130,10 @@ export async function commitAndPushStagedChanges(): Promise<void> {
   try {
     const res = await invokeCommand<GitOpResult & {
       data?: { committed?: boolean; pushed?: boolean; published?: boolean; remote?: string; branch?: string };
-    }>("git_commit_and_push", { ...gitTarget(ws), message, amend: gitCommitAmend(), noVerify: false });
+    }>("git_commit_and_push", { ...gitTarget(ws), message, amend, noVerify: false });
     const committed = res?.data?.committed === true;
     if (scope !== draftKey()) {
-      if (committed && drafts.get(scope)?.trim() === message) drafts.delete(scope);
+      if (committed && drafts.get(scope) === draft) drafts.delete(scope);
       return;
     }
     const failure = res?.success === false ? res.error || res.message || "" : "";
@@ -1139,9 +1141,13 @@ export async function commitAndPushStagedChanges(): Promise<void> {
       gitError.set(failure || tr("git.commitPush.failed"));
       return;
     }
-    gitCommitMessage.set("");
-    gitCommitAmend.set(false);
+    // A slow push can finish while the user is composing their next commit.
+    if (gitCommitMessage() === draft && gitCommitAmend() === amend) {
+      gitCommitMessage.set("");
+      gitCommitAmend.set(false);
+    }
     await refreshGitAll(ws, probeTicket);
+    if (scope !== draftKey()) return;
     if (res?.success === false) {
       gitError.set(tr("git.commitPush.pushFailed", { reason: failure || tr("git.push.failed") }));
     } else {

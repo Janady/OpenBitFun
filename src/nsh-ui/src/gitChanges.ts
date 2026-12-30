@@ -93,7 +93,7 @@ export function setChangeViewMode(view: "tree" | "flat"): void {
 
 // ── Directory trees and line counts ─────────────────────────────────────────
 
-const overview = signal<GitChangeOverview | null>(null);
+const overview = signal<{ status: GitStatus; details: GitChangeOverview } | null>(null);
 /** Why the list has no directories or counts; empty when it does. */
 export const changeOverviewNote = signal("");
 const collapsedDirectories = signal<ReadonlySet<string>>(new Set());
@@ -109,11 +109,13 @@ export function toggleChangeDirectory(kind: ChangeGroupKind, path: string): void
 }
 
 async function loadOverview(ws: WorkspaceRecord, scope: string): Promise<void> {
+  const status = gitStatus();
+  if (!status) return;
   const ticket = ++overviewTicket;
   try {
     const next = await invokeGitCommand<GitChangeOverview>("git_get_change_overview", gitTarget(ws));
     if (ticket !== overviewTicket || scope !== repositoryScope()) return;
-    overview.set(Array.isArray(next?.groups) ? next : null);
+    overview.set(Array.isArray(next?.groups) ? { status, details: next } : null);
     changeOverviewNote.set("");
   } catch (error) {
     if (ticket !== overviewTicket || scope !== repositoryScope()) return;
@@ -142,7 +144,15 @@ export function changedFiles(kind: ChangeGroupKind): { path: string; letter: str
   return needle ? files.filter(file => displayRepoFilePath(file.path).toLowerCase().includes(needle)) : files;
 }
 
-const overviewGroup = (kind: ChangeGroupKind) => overview()?.groups.find(group => group.kind === kind);
+// While a new tree is in flight, the status already knows which files exist.
+// A host without fingerprints can still match the exact read that started it.
+function overviewGroup(kind: ChangeGroupKind) {
+  const status = gitStatus();
+  const tree = overview();
+  if (!status || !tree) return;
+  if (status.fingerprint ? status.fingerprint !== tree.details.fingerprint : status !== tree.status) return;
+  return tree.details.groups.find(group => group.kind === kind);
+}
 
 /** Lines added and deleted in a group, once the host counted them. */
 export function changeTotals(kind: ChangeGroupKind): { additions: number; deletions: number } | null {
@@ -315,7 +325,9 @@ function partialStageFailure(error: unknown): string {
 /** Stages the picked lines, or takes them out of the index when `staged`. */
 export async function stagePickedLines(picks: ReadonlyArray<PatchPick>, staged: boolean): Promise<boolean> {
   const ws = toolWorkspace();
-  if (!ws || !picks.length || gitActionBusy()) return false;
+  const scope = repositoryScope();
+  if (!ws || !scope || !picks.length || gitActionBusy()) return false;
+  const target = gitTarget(ws);
   gitActionBusy.set(true);
   gitError.set("");
   gitNotice.set("");
@@ -324,14 +336,17 @@ export async function stagePickedLines(picks: ReadonlyArray<PatchPick>, staged: 
     for (const { path, selections } of picks) {
       const request: { path: string; unstage: boolean; selections: HunkSelection[] } =
         { path, unstage: staged, selections };
-      const result = await invokeGitCommand<GitOpResult>("git_stage_lines", { ...gitTarget(ws), ...request });
+      const result = await invokeGitCommand<GitOpResult>("git_stage_lines", { ...target, ...request });
+      // The next file must never follow a switch to a different device or checkout.
+      if (scope !== repositoryScope()) break;
       if (result?.success === false) throw new Error(failureOf(result));
     }
-    gitNotice.set(tr(staged ? "git.partial.unstaged" : "git.partial.staged"));
+    if (scope === repositoryScope()) gitNotice.set(tr(staged ? "git.partial.unstaged" : "git.partial.staged"));
   } catch (error) {
     failure = partialStageFailure(error);
   }
   try {
+    if (scope !== repositoryScope()) return false;
     // Also after a failure: a stale diff is replaced by the current one.
     await refreshAfterFileAction(ws);
   } catch (error) {
@@ -339,6 +354,7 @@ export async function stagePickedLines(picks: ReadonlyArray<PatchPick>, staged: 
   } finally {
     gitActionBusy.set(false);
   }
+  if (scope !== repositoryScope()) return false;
   if (failure) gitError.set(failure);
   return !failure;
 }
@@ -463,7 +479,8 @@ async function runStashAction(
   command: string, request: Record<string, unknown>, done: () => string,
 ): Promise<boolean> {
   const ws = toolWorkspace();
-  if (!ws || gitActionBusy()) return false;
+  const scope = repositoryScope();
+  if (!ws || !scope || gitActionBusy()) return false;
   gitActionBusy.set(true);
   gitError.set("");
   gitNotice.set("");
@@ -473,27 +490,30 @@ async function runStashAction(
       command, { ...gitTarget(ws), ...request });
     if (result?.success === false) {
       failure = result.data?.conflicts ? tr("git.stash.conflicts") : failureOf(result);
-    } else gitNotice.set(done());
+    } else if (scope === repositoryScope()) gitNotice.set(done());
   } catch (error) {
     failure = stashFailure(error, command);
   }
   try {
-    await Promise.all([refreshAfterFileAction(ws), loadStashes(ws, repositoryScope())]);
+    if (scope !== repositoryScope()) return false;
+    await Promise.all([refreshAfterFileAction(ws), loadStashes(ws, scope)]);
   } catch (error) {
     failure ||= localizeHostError(error);
   } finally {
     gitActionBusy.set(false);
   }
+  if (scope !== repositoryScope()) return false;
   if (failure) gitError.set(failure);
   return !failure;
 }
 
 export async function stashChanges(): Promise<void> {
+  const message = stashMessage();
   const pushed = await runStashAction("git_stash_push", {
-    message: stashMessage().trim() || undefined,
+    message: message.trim() || undefined,
     includeUntracked: stashIncludeUntracked(),
   }, () => tr("git.stash.pushed"));
-  if (!pushed) return;
+  if (!pushed || message !== stashMessage()) return;
   stashMessage.set("");
   stashFormOpen.set(false);
 }

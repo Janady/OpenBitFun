@@ -50,6 +50,19 @@ test("patch lines map onto the hunks the host stages", () => {
   expect(pickLines(files, null)).toEqual([]);
 });
 
+test("selecting a long replacement pairs both sides and stops at context and newline markers", () => {
+  const count = 4096;
+  const patch = `@@ -1,${count + 2} +1,${count + 2} @@\n` +
+    "-before\n".repeat(count) + "+after\n".repeat(count) +
+    " same\n-old\n\\ No newline at end of file\n+new\n";
+  const files = parsePatch(patch);
+  const first = pickLines(files, { side: "new", start: 0, end: count - 1 })[0];
+  expect(first.count).toBe(2 * count);
+  expect(first.selections[0].lines.at(-1)).toBe(2 * count - 1);
+  const last = pickLines(files, { side: "old", start: count + 1, end: count + 1 })[0];
+  expect(last.selections[0].lines).toEqual([2 * count + 1, 2 * count + 3]);
+});
+
 type Row = Record<string, unknown>;
 const file = (path: string, label: string, depth: number, additions: number, deletions: number): Row =>
   ({ kind: "file", path, label, depth, fileCount: 1, status: "M", additions, deletions });
@@ -197,6 +210,27 @@ test("all changes read as one diff per side, and a change there stages in its ow
   await app.waitUntil(() => !app.shows("git-all-changes"));
 });
 
+test("All Changes includes files added while the host still returns the older tree", async () => {
+  const host = gitHost();
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: host.handlers } });
+  await openToolScene(app, "git");
+  await app.waitFor("git-directory-unstaged-src/app");
+  await app.press("git-all-open");
+  await app.waitFor("git-stage-hunk-1");
+  await app.host.send("openbitfun.event", {
+    event: "git://status-changed", payload: {
+      workspaceId: "workspace-1", repositoryPath: "/repo", revision: 2,
+      status: {
+        current_branch: "main", fingerprint: "newer", staged: [], untracked: [], conflicts: [],
+        unstaged: ["src/app/main.ts", "new.ts"].map(path => ({ path, status: "M" })),
+      },
+    },
+  });
+  await app.waitFor("git-unstaged-new.ts");
+  await app.waitUntil(() => host.requests("git_get_diff").some(req =>
+    ((req.params as Row).files as string[]).includes("new.ts")));
+});
+
 test("stashes list their files, keep a conflicting stash, and drop only after confirming", async () => {
   const host = gitHost();
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: host.handlers } });
@@ -250,5 +284,66 @@ test("an older host, local or SSH, keeps the flat list and says what needs an up
     await app.press("git-commit-push");
     await app.waitFor("Update OpenBitFun on this device, or commit and push separately.");
     expect(app.value("label:git-commit-message")).toBe("Keep me");
+  }
+});
+
+test("in-flight mutations keep their original workspace and leave newer drafts intact", async () => {
+  const { backendConnection, installBackendConnection } = await import("../src/bridge");
+  const { activeWorkspaceKey, workspaces } = await import("../src/state");
+  const { stagePickedLines, stashChanges, stashMessage } = await import("../src/gitChanges");
+  const { gitRepoState, gitNotice, gitCommitMessage, commitAndPushStagedChanges } = await import("../src/gitWorkbenchStore");
+  const previous = backendConnection();
+  const previousKey = activeWorkspaceKey();
+  const previousWorkspaces = workspaces();
+  const previousState = gitRepoState();
+  const commands: string[] = [];
+  const switchTo = (workspaceId: string) => activeWorkspaceKey.set({ deviceId: "", workspaceId });
+  installBackendConnection({
+    kind: "websocket",
+    async invoke(command) {
+      commands.push(command);
+      if (command === "git_commit_and_push") return { success: true, data: { committed: true, pushed: true } };
+      if (command === "git_get_status") return null;
+      if (command.startsWith("git_get_") || command.startsWith("git_list_")) return [];
+      return { success: true };
+    },
+    subscribe: () => () => {},
+    ready: async () => ({ version: "9.9.9", platform: "linux", dataDir: null }),
+    state: () => "connected", error: () => "", lastSeq: () => null, fleet: () => null,
+  });
+  try {
+    workspaces.set([{ id: "one", rootPath: "/one" }, { id: "two", rootPath: "/two" }]);
+    switchTo("one");
+    gitRepoState.set("trusted");
+    const files = parsePatch(PATCH);
+    const stage = stagePickedLines(pickLines(files, { side: "new", start: 1, end: 7 }), false);
+    switchTo("two");
+    expect(await stage).toBe(false);
+    expect(commands).toEqual(["git_stage_lines"]);
+    expect(gitNotice()).toBe("");
+
+    stashMessage.set("Save in two");
+    const stash = stashChanges();
+    switchTo("one");
+    stashMessage.set("Draft in one");
+    await stash;
+    expect(commands).toEqual(["git_stage_lines", "git_stash_push"]);
+    expect(stashMessage()).toBe("Draft in one");
+    expect(gitNotice()).toBe("");
+
+    gitCommitMessage.set("First commit");
+    const push = commitAndPushStagedChanges();
+    gitCommitMessage.set("Next commit");
+    await push;
+    expect(commands.includes("git_commit_and_push")).toBe(true);
+    expect(gitCommitMessage()).toBe("Next commit");
+  } finally {
+    gitNotice.set("");
+    gitCommitMessage.set("");
+    stashMessage.set("");
+    gitRepoState.set(previousState);
+    workspaces.set(previousWorkspaces);
+    activeWorkspaceKey.set(previousKey);
+    installBackendConnection(previous);
   }
 });

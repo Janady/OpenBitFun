@@ -110,12 +110,13 @@ pub fn literal_pathspec(path: &str) -> String {
 }
 
 pub(super) fn clean_paths(files: &[String]) -> Vec<String> {
+    // Paths come from Git. Whitespace at either end can distinguish two files.
     let mut seen = std::collections::BTreeSet::new();
     files
         .iter()
-        .map(|file| file.trim())
+        .map(String::as_str)
         .filter(|file| !file.is_empty())
-        .filter(|file| seen.insert(file.to_string()))
+        .filter(|file| seen.insert(*file))
         .map(str::to_string)
         .collect()
 }

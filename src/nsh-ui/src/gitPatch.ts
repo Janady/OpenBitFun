@@ -14,12 +14,12 @@ interface SideLine {
   /** Index among the lines after the hunk's header. */
   line: number;
   changed: boolean;
+  /** The matching line of a one-for-one replacement, when present. */
+  counterpart?: number;
 }
 
 interface PatchHunk {
   text: string;
-  /** Per line after the header: "-", "+", " " or "\\" (no newline marker). */
-  kinds: string[];
 }
 
 export interface PatchFile {
@@ -65,6 +65,18 @@ function headerPath(raw: string): string {
   return text.replace(/^[ab]\//, "");
 }
 
+/** Pair a replacement once when it ends, avoiding a scan per selected line. */
+function pairReplacement(file: PatchFile, oldStart: number, newStart: number): void {
+  const count = file.old.length - oldStart;
+  if (count !== file.new.length - newStart) return;
+  for (let i = 0; i < count; i++) {
+    const oldLine = file.old[oldStart + i];
+    const newLine = file.new[newStart + i];
+    oldLine.counterpart = newLine.line;
+    newLine.counterpart = oldLine.line;
+  }
+}
+
 /** The files of a unified diff, in order, with the changed lines of each side. */
 export function parsePatch(patch: string): PatchFile[] {
   const files: PatchFile[] = [];
@@ -94,15 +106,20 @@ export function parsePatch(patch: string): PatchFile[] {
     let oldLeft = Number(header[1] ?? 1);
     let newLeft = Number(header[2] ?? 1);
     const hunk = file.hunks.length;
-    const kinds: string[] = [];
+    let oldStart = file.old.length;
+    let newStart = file.new.length;
     const start = at;
     // The counts say where the hunk ends: a removed line may itself read `-- a/x`.
     while (at + 1 < lines.length && (oldLeft > 0 || newLeft > 0 || lines[at + 1].startsWith("\\"))) {
       at++;
       const kind = lines[at][0] ?? " ";
-      const index = kinds.length;
-      kinds.push(kind);
+      const index = at - start - 1;
       if (kind === "\\") continue;
+      if (kind === " ") {
+        pairReplacement(file, oldStart, newStart);
+        oldStart = file.old.length + 1;
+        newStart = file.new.length + 1;
+      }
       if (kind !== "+") {
         oldLeft--;
         file.old.push({ hunk, line: index, changed: kind === "-" });
@@ -112,17 +129,19 @@ export function parsePatch(patch: string): PatchFile[] {
         file.new.push({ hunk, line: index, changed: kind === "+" });
       }
     }
-    file.hunks.push({ text: lines.slice(start, at + 1).join("\n") + "\n", kinds });
+    pairReplacement(file, oldStart, newStart);
+    file.hunks.push({ text: lines.slice(start, at + 1).join("\n") + "\n" });
   }
   return files;
 }
 
-function pick(file: PatchFile, lines: ReadonlyArray<SideLine>): PatchPick | null {
+function pick(file: PatchFile, lines: ReadonlyArray<SideLine>, includeCounterparts = false): PatchPick | null {
   const byHunk = new Map<number, Set<number>>();
-  for (const { hunk, line, changed } of lines) {
+  for (const { hunk, line, changed, counterpart } of lines) {
     if (!changed) continue;
     if (!byHunk.has(hunk)) byHunk.set(hunk, new Set());
     byHunk.get(hunk)!.add(line);
+    if (includeCounterparts && counterpart !== undefined) byHunk.get(hunk)!.add(counterpart);
   }
   if (!byHunk.size) return null;
   const selections = [...byHunk].map(([hunk, picked]) => ({
@@ -142,30 +161,6 @@ export function pickChange(files: ReadonlyArray<PatchFile>, change: DiffHunk): P
   ]);
 }
 
-/**
- * Adds the other half of a line-for-line replacement. Taking only the new half
- * would leave the old line beside it, which is never what the selection shows.
- */
-function withCounterparts(file: PatchFile, lines: SideLine[]): SideLine[] {
-  const out = [...lines];
-  for (const { hunk, line, changed } of lines) {
-    if (!changed) continue;
-    const kinds = file.hunks[hunk].kinds;
-    const kind = kinds[line];
-    let start = line;
-    while (start > 0 && kinds[start - 1] !== " ") start--;
-    let end = line;
-    while (end + 1 < kinds.length && kinds[end + 1] !== " ") end++;
-    const run = Array.from({ length: end - start + 1 }, (_, i) => start + i);
-    const removed = run.filter(i => kinds[i] === "-");
-    const added = run.filter(i => kinds[i] === "+");
-    if (removed.length !== added.length) continue;
-    const other = kind === "-" ? added[removed.indexOf(line)] : removed[added.indexOf(line)];
-    out.push({ hunk, line: other, changed: true });
-  }
-  return out;
-}
-
 /** The changed lines among the selected line numbers, one entry per file. */
 export function pickLines(files: ReadonlyArray<PatchFile>, range: DiffLineRange | null): PatchPick[] {
   if (!range) return [];
@@ -175,7 +170,7 @@ export function pickLines(files: ReadonlyArray<PatchFile>, range: DiffLineRange 
     const side = range.side === "old" ? file.old : file.new;
     const lines = side.slice(Math.max(0, range.start - offset), Math.max(0, range.end + 1 - offset));
     offset += side.length;
-    const picked = lines.length ? pick(file, withCounterparts(file, lines)) : null;
+    const picked = lines.length ? pick(file, lines, true) : null;
     if (picked) picks.push(picked);
   }
   return picks;
