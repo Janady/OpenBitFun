@@ -90,11 +90,16 @@ const output = (app: App, id: string, data: string) => app.host.send("openbitfun
 });
 
 /** `answers` replace the simulated host's for these commands. */
-async function openTerminals(answers: Record<string, unknown> = {}, storage?: Record<string, string>) {
-  const backend = createBackend();
+async function openTerminals(
+  answers: Record<string, unknown> = {}, storage?: Record<string, string>, options?: Parameters<typeof createBackend>[0],
+) {
+  const backend = createBackend(options);
   const invoke = backend.handlers["openbitfun.invoke"]!;
   const handlers = { ...backend.handlers, "openbitfun.invoke": (data: unknown) => {
     const action = (data as { action?: string }).action ?? "";
+    if (action === "terminal_get" && !(data as { raw?: { sessionId?: string } }).raw?.sessionId) {
+      return { ok: false, error: "terminal_get requires a positional sessionId" };
+    }
     return Object.hasOwn(answers, action) ? { ok: true, value: answers[action] } : invoke(data);
   } };
   const app = await open("../App.tsx", { platform: "windows", width: 1440, height: 900, host: { handlers }, storage });
@@ -262,4 +267,18 @@ test("a split starts where the shell is, and a restarted terminal keeps its plac
   await app.waitUntil(() => !app.shows("id:terminal-pane-terminal-1"));
   await app.waitFor("id:terminal-pane-terminal-2");
   await app.waitFor("id:terminal-tab-panes-2");
+});
+
+test("an SSH split only inherits directories on the same SSH connection", async () => {
+  for (const connectionId of [undefined, "ssh-other", "ssh-a"]) {
+    const { app, backend } = await openTerminals({
+      terminal_get: { id: "terminal-1", connectionId, cwd: "/private/nested" },
+    }, undefined, {
+      openedWorkspaces: [{ id: "workspace-1", name: "SSH", rootPath: "/srv/project", workspaceKind: "remote", connectionId: "ssh-a" }],
+    });
+    await app.press("terminal-split-1");
+    await app.waitFor("terminal-2 %");
+    const next = requests<{ workingDirectory?: string }>(backend, "terminal_create").at(-1);
+    expect(next?.workingDirectory).toBe(connectionId === "ssh-a" ? "/private/nested" : undefined);
+  }
 });

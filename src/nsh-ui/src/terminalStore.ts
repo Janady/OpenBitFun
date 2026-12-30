@@ -14,7 +14,7 @@ import {
   writeTerminal,
   type TerminalShell,
 } from "./api";
-import { backendConnection, fleetActive, invokeCommand, listenEvent, setFleetOwnerLookup } from "./bridge";
+import { backendConnection, fleetActive, invokeCommand, invokeRawCommand, listenEvent, setFleetOwnerLookup } from "./bridge";
 import { fleetDeviceById } from "./fleetStore";
 import { Storage } from "nsh";
 import { isDeviceOnThisMachine } from "./shared/deviceScope";
@@ -604,11 +604,18 @@ export async function openProfile(
   await invokeCommand<unknown>("terminal_send_command", { sessionId: opened, command }, route);
 }
 
-/** The directory a shell is in, as far as its host knows. */
-async function terminalDirectory(id: string, device: string): Promise<string | undefined> {
+/** Only inherit a directory on the same filesystem as the new shell. */
+async function terminalDirectory(id: string, device: string, isCurrent: () => boolean): Promise<string | undefined> {
+  const workspace = activeWorkspace();
+  if (!workspace || (isRemoteWorkspace(workspace) && !workspace.connectionId)) return undefined;
   try {
-    const session = await invokeCommand<{ cwd?: string } | null>("terminal_get", { sessionId: id }, toolFleetRoute(device));
-    return typeof session?.cwd === "string" && session.cwd.trim() ? session.cwd : undefined;
+    const session = await invokeRawCommand<{
+      id: string; cwd?: string; workspaceId?: string; connectionId?: string;
+    } | null>("terminal_get", { sessionId: id }, { target: device, requireFleet: true, isCurrent });
+    // A host-only sign-in shell can be listed alongside an SSH workspace's shells.
+    if (session?.id !== id || (session.workspaceId && session.workspaceId !== workspace.id)
+      || (session.connectionId || "") !== (workspace.connectionId || "")) return undefined;
+    return typeof session.cwd === "string" && session.cwd.trim() ? session.cwd : undefined;
   } catch {
     // The workspace's own directory is a fine place to start.
     return undefined;
@@ -623,8 +630,9 @@ export function splitTerminalPane(id: string): Promise<string | null> {
 /** A new shell in place of one that ended: where that one was if it shared a tab, otherwise as a tab of its own. */
 export async function restartTerminal(id: string): Promise<void> {
   const shared = (stackOf(terminalLayout(), id)?.panes.length ?? 0) > 1;
+  const previous = shared ? prepareTerminalClose([id]) : null;
   const opened = await openTerminal(activeWorkspaceId(), shared ? { beside: id } : { group: id });
-  if (opened && shared) await closeTerminalTab(id);
+  if (opened) await previous?.close();
 }
 
 /** Opens one more shell for the workspace and puts it on screen. */
@@ -640,6 +648,7 @@ export async function openTerminal(
   },
 ): Promise<string | null> {
   const host = override?.hostWorkspace;
+  const connection = backendConnection();
   const device = host?.deviceId ?? deviceContext();
   const launchKey = JSON.stringify([device, workspaceId, Boolean(host)]);
   if (startingWorkspaces.has(launchKey) || (host && (!workspaceId || !host.isCurrent()))) return null;
@@ -648,8 +657,9 @@ export async function openTerminal(
   const index = visibleTerminalTabs().length + 1;
   const workspace = activeWorkspace();
   const remote = !host && workspace?.id === workspaceId && isRemoteWorkspace(workspace);
-  const isCurrent = () => host ? host.isCurrent()
-    : device === deviceContext() && (!workspaceId || workspaceId === activeWorkspaceId());
+  const isCurrent = () => connection === backendConnection() && (host ? host.isCurrent()
+    : device === deviceContext() && (!workspaceId || workspaceId === activeWorkspaceId())
+      && (!override?.beside || workspace?.connectionId === activeWorkspace()?.connectionId));
   try {
     await Promise.all([loadTerminalLayouts(), ...(!host && !remote ? [loadTerminalShells(), loadTerminalPreferences()] : [])]);
     if (!isCurrent()) return null;
@@ -657,12 +667,12 @@ export async function openTerminal(
     const shell = host || remote ? undefined
       : findShell(chosen ?? null)
         ?? (override?.shellType ? undefined : findConfiguredTerminalShell(terminalPreferences()?.defaultShell ?? ""));
-    // Only an explicit "Open terminal here" overrides the owner's workspace root.
-    // Older peers still need their path from the navigator.
+    // A split can reuse the shell's directory. Older peers still need the
+    // workspace root from the navigator if no override is available.
     const needsLegacyPath = !host && fleetActive() && workspace?.id === workspaceId
       && !fleetDeviceById(device)?.hostCapabilities?.includes("workspace_id_references_v1");
     const workingDirectory = override?.workingDirectory
-      ?? (override?.beside ? await terminalDirectory(override.beside, device) : undefined)
+      ?? (override?.beside ? await terminalDirectory(override.beside, device, isCurrent) : undefined)
       ?? (needsLegacyPath ? workspace?.rootPath : undefined);
     if (!isCurrent()) return null;
     const session = await createTerminal({
@@ -675,7 +685,8 @@ export async function openTerminal(
       ...(!remote && !shell && override?.shellType ? { shellType: override.shellType } : {}),
       cols: lastSize.cols,
       rows: lastSize.rows,
-    }, device ? { target: device, requireFleet: true } : undefined);
+    }, { target: device, requireFleet: true, isCurrent });
+    if (connection !== backendConnection()) return null;
     terminalTabs.update(current => [
       ...current,
       {
@@ -975,20 +986,40 @@ const pendingTerminalInput = new Map<string, string[]>();
 let lastSize = { cols: 120, rows: 32 };
 let lastSizeKnown = false;
 
+/** A confirmation or a restart can outlive its workspace. Terminal ids repeat across devices. */
+export function prepareTerminalClose(ids: readonly string[]) {
+  const connection = backendConnection();
+  const device = deviceContext();
+  const workspace = activeWorkspaceId();
+  const isCurrent = () => connection === backendConnection() && device === deviceContext() && workspace === activeWorkspaceId();
+  return {
+    count: ids.length,
+    isCurrent,
+    async close() {
+      for (const id of ids) {
+        if (!isCurrent()) return;
+        if (visibleTerminalTabs().some(tab => tab.id === id)) await closeTerminalTab(id);
+      }
+    },
+  };
+}
+
 export async function closeTerminalTab(id: string): Promise<void> {
+  const connection = backendConnection();
   const tabDevice = deviceContext();
   const key = terminalTabKey(tabDevice, id);
   if (!findTab(id, tabDevice) || closingTerminals.has(key)) return;
   closingTerminals.add(key);
   terminalMessage.set("");
   try {
-    await closeTerminal(id, toolFleetRoute(tabDevice));
+    await closeTerminal(id, { target: tabDevice, requireFleet: true, isCurrent: () => connection === backendConnection() });
   } catch (error) {
     if (deviceContext() === tabDevice) terminalMessage.set(errorMessageOf(error));
     return;
   } finally {
     closingTerminals.delete(key);
   }
+  if (connection !== backendConnection()) return;
   pendingPtyData.delete(key);
   scrollbackRings.delete(key);
   resyncAgain.delete(key);

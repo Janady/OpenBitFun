@@ -36,6 +36,7 @@ import {
   loadTerminalShells,
   openProfile,
   openTerminal,
+  prepareTerminalClose,
   selectedShellId,
   selectTerminal,
   sendTerminalInput,
@@ -859,7 +860,11 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
   // the rest as tabs. The arrangement stays for when there is room.
   const shown = computed(() => arranged() ? terminalLayout() : flatLayout(terminalLayout(), terminalId()));
   /** Terminals of the tab that is about to close. */
-  const closing = signal<string[] | null>(null);
+  const closing = signal<ReturnType<typeof prepareTerminalClose> | null>(null);
+  effect(() => {
+    const pending = closing();
+    if (pending && !pending.isCurrent()) closing.set(null);
+  });
   const pasters = new Map<() => Promise<void>, () => string | null>();
   const pasteIntoActive = () => {
     for (const [paste, id] of pasters) if (id() === terminalId()) return void paste();
@@ -905,12 +910,13 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
     if (id && canSplit(id)) void splitTerminalPane(id);
   };
   const closeStack = (stack: TerminalStack) => {
-    if (stack.panes.length > 1) closing.set(stack.panes.map(pane => pane.id));
+    if (stack.panes.length > 1) closing.set(prepareTerminalClose(stack.panes.map(pane => pane.id)));
     else void closeTerminalTab(stack.active);
   };
-  const closeAll = async (ids: readonly string[]) => {
+  const closeAll = () => {
+    const pending = closing();
     closing.set(null);
-    for (const id of ids) await closeTerminalTab(id);
+    void pending?.close();
   };
   bindShortcutById("terminal.split", () => split(terminalId()), { active: () => terminalId() !== null, overFocused: true });
   bindShortcutById("terminal.nextPane", () => cycleTerminalPane(1), { active: () => terminalId() !== null, overFocused: true });
@@ -1659,11 +1665,11 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
             <Button label={tr("common.cancel")} variant="secondary" size="sm" accessibilityLabel="terminal-close-tab-cancel"
               onPress={() => closing.set(null)} />
             <Button label={tr("terminal.closeTab")} variant="danger" size="sm" accessibilityLabel="terminal-close-tab-confirm"
-              onPress={() => void closeAll(closing() ?? [])} />
+              onPress={closeAll} />
           </View>
         }
       >
-        <Text style={textStyle("body")}>{tr("terminal.closeTabConfirm", { count: formatCount(closing()?.length ?? 0) })}</Text>
+        <Text style={textStyle("body")}>{tr("terminal.closeTabConfirm", { count: formatCount(closing()?.count ?? 0) })}</Text>
       </ModalDialog>
 
       <If when={terminalMessage()}>
