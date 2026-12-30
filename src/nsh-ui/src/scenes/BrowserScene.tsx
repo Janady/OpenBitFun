@@ -27,6 +27,7 @@ import {
   Text,
   View,
   WebView,
+  type InputRef,
   type ViewRef,
   type WebViewNavigation,
   type WebViewRef,
@@ -37,6 +38,7 @@ import { sideQuestionOpen } from "../btwStore";
 // Installs the browser's session hooks (inspector, composer, HTML preview).
 import "../browserSession";
 import {
+  BROWSER_LOCATION_OBSERVER,
   browserAddress,
   browserAvailability,
   browserGoBack,
@@ -271,6 +273,8 @@ function BrowserPageView(props: { page: () => BrowserPage }) {
         src={initialUrl}
         style={{ flex: 1, backgroundColor: palette().canvas, pointerEvents: splitDragging() ? "none" : "auto" }}
         desktop={{ allowsBackForwardNavigationGestures: true }}
+        injectedJavaScriptBeforeContentLoaded={BROWSER_LOCATION_OBSERVER}
+        onMessage={event => events.message(event.data)}
         onLoadStart={event => events.loadStart(facts(event))}
         onLoad={event => events.load(facts(event))}
         onError={event => events.error(event)}
@@ -364,6 +368,13 @@ function moreMenuItems(): DropdownMenuItem[] {
 }
 
 function BrowserToolbar() {
+  // A page may update its route while the user is typing another address.
+  let addressInput: InputRef | undefined;
+  const draft = signal<{ label: string | null; text: string } | null>(null);
+  const address = () => {
+    const edit = draft();
+    return edit && edit.label === presentedLabel() ? edit.text : browserAddress();
+  };
   const pagesMenuOpen = signal(false);
   const moreMenuOpen = signal(false);
   const pagesMenuAnchor = signal<ViewRef | null>(null);
@@ -418,9 +429,18 @@ function BrowserToolbar() {
         onPress={() => void (loading() ? stopBrowserLoading() : reloadBrowserPage())}
       />
       <TextField
-        value={browserAddress()}
-        onChange={value => browserAddress.set(value)}
-        onSubmit={text => void loadBrowserUrl(text)}
+        inputRef={node => { addressInput = node; }}
+        value={address()}
+        onChange={text => {
+          // The clear button can start an edit outside the text field.
+          if (!text) addressInput?.focus();
+          draft.set({ label: presentedLabel(), text });
+        }}
+        onBlur={() => draft.set(null)}
+        onSubmit={text => {
+          draft.set(null);
+          void loadBrowserUrl(text);
+        }}
         placeholder={tr("pane.browser.placeholder")}
         leadingIcon="globe"
         clearable

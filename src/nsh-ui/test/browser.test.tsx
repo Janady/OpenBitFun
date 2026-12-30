@@ -213,6 +213,54 @@ test("the Browser scene opens its page through the backend and the shell actuate
   expect(String(invalid.error)).toContain("invalid browser webview label");
 });
 
+test("the address and browser.state follow in-page navigation without a new page load", async () => {
+  const wire = browserBackendHost();
+  const app = await open("./fixtures/browserApp.tsx", { ...DESKTOP, host: { handlers: wire.handlers } });
+  await openSession(app, "NSH skeleton");
+  await openToolScene(app, "browser");
+  await app.waitUntil(() => wire.invokes.some(call => call.command === "browser_webview_create"));
+  await pump(app, wire);
+  const label = "embedded-browser-view-1";
+  await app.waitUntil(() => reports(wire, label).some(report => report.event === "finished"));
+  const location = (url: string, target = label) =>
+    app.host.send("openbitfun.fakeLocation", { label: target, url });
+  const state = async (target = label) =>
+    (await ask(app, wire, [{ op: "browser.state", args: { label: target } }]))[0].value;
+
+  const article = "https://openbitfun.com/articles/1?lang=en#details";
+  await location(article);
+  await app.waitUntil(() => app.value("browser-address") === article);
+  expect(await state()).toMatchObject({ url: article, loading: false });
+  expect(reports(wire, label).map(report => report.event)).toEqual(["started", "finished"]);
+  expect(wire.invokes.some(call => call.command === "browser_webview_navigate")).toBe(false);
+
+  // Only a native navigation can change the origin shown in the address field.
+  await location("https://other.example/");
+  expect(await state()).toMatchObject({ url: article });
+
+  const hidden = "embedded-browser-panel-view-hidden";
+  await ask(app, wire, [{ op: "browser.create", args: { label: hidden, url: "https://example.org/" } }]);
+  await app.waitUntil(() => reports(wire, hidden).some(report => report.event === "finished"));
+  await location("https://example.org/#section", hidden);
+  expect(await state(hidden)).toMatchObject({ url: "https://example.org/#section", presented: false });
+  expect(app.value("browser-address")).toBe(article);
+
+  // A route change during an edit updates the page, leaving the draft intact.
+  await app.press("Clear address");
+  await app.type("browser-address", "draft.example");
+  const next = "https://openbitfun.com/articles/2";
+  await location(next);
+  expect(await state()).toMatchObject({ url: next });
+  expect(app.value("browser-address")).toBe("draft.example");
+  await app.keyboard.press("Tab");
+  await app.waitUntil(() => app.value("browser-address") === next);
+
+  await app.press("Clear address");
+  await app.press("browser-more");
+  await location(article);
+  await app.waitUntil(() => app.value("browser-address") === article);
+});
+
 test("an agent's page lives hidden, takes DOM input instead of trusted input, and can be presented", async () => {
   const wire = browserBackendHost();
   const app = await open("./fixtures/browserApp.tsx", { ...DESKTOP, host: { handlers: wire.handlers } });

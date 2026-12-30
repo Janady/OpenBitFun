@@ -27,6 +27,12 @@ installBrowserViewDriver({
     };
     const report = (action: string, data: Record<string, unknown> = {}) =>
       host.post("openbitfun.fakeBrowser", { label, action, ...data });
+    // A page can change its own location without starting another load.
+    host.on<{ label: string; url: string }>("openbitfun.fakeLocation", change => {
+      if (change.label !== label) return;
+      history[index] = change.url;
+      events.message("openbitfun:location-change");
+    });
     setTimeout(visit, 0);
     return {
       load: ({ src }) => {
@@ -50,6 +56,7 @@ installBrowserViewDriver({
       stopLoading: () => report("stop"),
       evaluate: async (script, options) => {
         report("evaluate", { script, timeout: options?.timeout });
+        if (script === "window.location.href") return { value: history[index] };
         if (script.includes("__openbitfunPicker")) {
           return { value: { tagName: "button", path: "main > button.primary", text: "Sign in", url: history[index] } };
         }
