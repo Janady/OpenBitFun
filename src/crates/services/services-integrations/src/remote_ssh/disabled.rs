@@ -704,6 +704,14 @@ impl RemoteFileService {
         Err(unsupported())
     }
 
+    pub async fn directory_chains(
+        &self,
+        _connection_id: &str,
+        _paths: &[String],
+    ) -> anyhow::Result<Vec<openbitfun_services_core::filesystem::DirectoryChain>> {
+        Err(unsupported())
+    }
+
     pub async fn read_dir_bounded(
         &self,
         _connection_id: &str,

@@ -1,4 +1,5 @@
 use super::error::{FileSystemError, FileSystemResult};
+use super::tree::DirectoryChain;
 use super::{
     FileContentSearchOptions, FileInfo, FileNameSearchOptions, FileOperationOptions,
     FileOperationService, FileReadResult, FileSearchOutcome, FileSearchProgressSink,
@@ -125,6 +126,17 @@ impl FileSystemService {
     ) -> FileSystemResult<Vec<FileTreeNode>> {
         self.file_tree_service
             .get_directory_contents_with_remote_hint(path, preferred_remote_connection_id)
+            .await
+            .map_err(FileSystemError::service)
+    }
+
+    /// The chains of only-child directories below `paths`, by the rules of a listing.
+    pub async fn get_directory_chains(
+        &self,
+        paths: Vec<String>,
+    ) -> FileSystemResult<Vec<DirectoryChain>> {
+        self.file_tree_service
+            .get_directory_chains(paths)
             .await
             .map_err(FileSystemError::service)
     }
