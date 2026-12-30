@@ -495,7 +495,7 @@ export function focusPane(pane: 0 | 1): void {
 }
 
 /**
- * The shell's own layout (sidebar open and width, aux pane width and side,
+ * The shell's own layout (sidebar open and width, aux pane width, side, tab and whether it is open,
  * session grouping, folded workspaces), kept in this surface's storage. The
  * document is read tolerantly: a missing or malformed field keeps its default,
  * so an older or newer build's document never resets the others.
@@ -504,6 +504,24 @@ export const SHELL_LAYOUT_STORAGE_KEY = "openbitfun.nsh.shell-layout.v1";
 const PANE_DISPLAY_MODE_KEY = "openbitfun:sessionPaneDisplayMode";
 const PANE_OVERLAY_WIDTH_KEY = "openbitfun:sessionOverlayWidth";
 let shellLayoutLoaded = false;
+const AUX_PANE_TABS: readonly AuxPaneTab[] = ["git", "files", "terminal", "browser", "whiteboard", "space"];
+/**
+ * Whether the tools pane was open beside the content. On a phone it is a page
+ * over the conversation, which says nothing about the wide layout and must not
+ * cover the next launch.
+ */
+let auxPaneOpenWhenWide = false;
+/** A stored open pane, until the window is known to be wide enough to show it. */
+export const auxPaneRestorePending = signal(false);
+
+/** Opens the pane that was open when the app was last used; call it once the layout is wide. */
+export function restoreAuxPane(): void {
+  if (!auxPaneRestorePending()) return;
+  batch(() => {
+    auxPaneRestorePending.set(false);
+    auxPaneOpen.set(true);
+  });
+}
 
 export async function loadShellLayout(): Promise<void> {
   try {
@@ -525,6 +543,13 @@ export async function loadShellLayout(): Promise<void> {
       }
       if (doc.auxPaneSide === "left" || doc.auxPaneSide === "right" || doc.auxPaneSide === "bottom") {
         auxPaneSide.set(doc.auxPaneSide);
+      }
+      // A pane opened while this was read is the newer choice.
+      if (!auxPaneOpen()) {
+        const tab = AUX_PANE_TABS.find(value => value === doc.auxPaneTab);
+        if (tab) auxPaneTab.set(tab);
+        auxPaneOpenWhenWide = doc.auxPaneOpen === true;
+        auxPaneRestorePending.set(auxPaneOpenWhenWide);
       }
       const sort = workspaceSortOptions.find(value => value === doc.workspaceSort);
       if (sort && sort !== workspaceSort()) {
@@ -568,12 +593,16 @@ let shellLayoutWrites = Promise.resolve();
  * every field it stores. `flushShellLayout` writes a pending layout at once.
  */
 export function persistShellLayout(): void {
+  const open = auxPaneOpen();
+  if (!compactLayout() && !auxPaneRestorePending() && shellLayoutLoaded) auxPaneOpenWhenWide = open;
   const geometry = {
     drawerOpen: drawerOpen(),
     navWidth: navWidth(),
     auxPaneWidth: auxPaneWidth(),
     auxPaneHeight: auxPaneHeight(),
     auxPaneSide: auxPaneSide(),
+    auxPaneTab: auxPaneTab(),
+    auxPaneOpen: auxPaneOpenWhenWide,
     sessionGrouping: sessionGrouping(),
     workspaceSort: workspaceSort(),
     collapsedWorkspaces: collapsedWorkspaces(),

@@ -381,6 +381,7 @@ export const enUSMessages = {
   "nav.dockRight": "Dock panel on right",
   "nav.dockLeft": "Dock panel on left",
   "nav.dragToDock": "Drag header to dock left, right, or bottom",
+  "nav.moreTools": "More tools",
   "sessions.referenceFile": "Add reference (@)",
   "sessions.mentionFiles": "Files",
   "sessions.mentionWorkspaces": "Workspaces",

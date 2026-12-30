@@ -380,6 +380,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "nav.dockRight": "停靠到右侧",
   "nav.dockLeft": "停靠到左侧",
   "nav.dragToDock": "拖拽标题栏可停靠到左侧、右侧或底部",
+  "nav.moreTools": "更多工具",
   "sessions.referenceFile": "添加引用 (@)",
   "sessions.mentionFiles": "文件",
   "sessions.mentionWorkspaces": "工作区",

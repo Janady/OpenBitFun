@@ -380,6 +380,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "nav.dockRight": "停靠至右側",
   "nav.dockLeft": "停靠至左側",
   "nav.dragToDock": "拖曳標題列可停靠至左側、右側或底部",
+  "nav.moreTools": "更多工具",
   "sessions.referenceFile": "新增引用 (@)",
   "sessions.mentionFiles": "檔案",
   "sessions.mentionWorkspaces": "工作區",
