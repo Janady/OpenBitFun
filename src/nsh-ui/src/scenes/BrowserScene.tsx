@@ -29,6 +29,7 @@ import {
   WebView,
   type InputRef,
   type ViewRef,
+  type WebViewDownload,
   type WebViewNavigation,
   type WebViewRef,
 } from "nsh";
@@ -219,6 +220,23 @@ function pageTitle(page: BrowserPage): string {
   return tr("browser.untitledPage");
 }
 
+function notifyBrowserDownload(download: WebViewDownload): void {
+  const name = download.filename || tr("browser.downloadFallbackName");
+  if (download.state === "started") {
+    pushToast(tr("browser.downloadStarted", { name }), "info");
+  } else if (download.state === "finished") {
+    pushToast(tr("browser.downloadFinished", { name }), "success");
+  } else if (download.state === "failed") {
+    pushToast(
+      tr("browser.downloadFailed", {
+        name,
+        error: download.message || tr("browser.loadFailed"),
+      }),
+      "danger",
+    );
+  }
+}
+
 /** One page's web view, placed over the scene's viewport while presented. */
 function BrowserPageView(props: { page: () => BrowserPage }) {
   // Rows are keyed by label and a page's first URL never changes: later
@@ -277,14 +295,16 @@ function BrowserPageView(props: { page: () => BrowserPage }) {
           registerBrowserHandle(label, node ?? null);
         }}
         src={initialUrl}
+        zoomable
         style={{ flex: 1, backgroundColor: palette().canvas, pointerEvents: splitDragging() ? "none" : "auto" }}
         desktop={{ allowsBackForwardNavigationGestures: true }}
         injectedJavaScriptBeforeContentLoaded={BROWSER_LOCATION_OBSERVER}
         onMessage={event => events.message(event.data)}
         onLoadStart={event => events.loadStart(facts(event))}
         onLoad={event => events.load(facts(event))}
-        onError={event => events.error(event)}
+        onError={event => events.error(event as { message: string; code?: string; url?: string })}
         onNavigationStateChange={event => events.navigationState(facts(event))}
+        onDownload={notifyBrowserDownload}
       />
     </View>
   );

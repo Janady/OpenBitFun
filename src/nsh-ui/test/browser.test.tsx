@@ -7,6 +7,7 @@
 // none.
 
 import { expect, open, test } from "nsh/test";
+import { BROWSER_LOCATION_OBSERVER } from "../src/browserStore";
 import { composerValue, createBackend, fleetDeviceRow, fleetObpHost, fleetSessionRow, openSession, openSessionToolTab, openToolScene } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
@@ -175,14 +176,13 @@ test("the Browser scene opens its page through the backend and the shell actuate
   await app.waitUntil(() => wire.fake.some(item => item.action === "load" && item.src === "https://example.com"));
   await app.waitUntil(() => reports(wire, label).filter(report => report.event === "finished").length === 2);
 
-  // Back goes through `browser_webview_eval`, as in React.
+  // Back and forward drive the native WebView handle directly.
   await app.press("browser-back");
-  await app.waitUntil(() => wire.invokes.some(call => call.command === "browser_webview_eval"));
-  expect((wire.invokes.find(call => call.command === "browser_webview_eval")?.args.request as { script: string }).script).toBe(
-    "history.back()",
-  );
-  await pump(app, wire);
-  await app.waitUntil(() => wire.fake.some(item => item.action === "inject"));
+  await app.waitUntil(() => wire.fake.some(item => item.action === "goBack"));
+  await app.waitUntil(() => reports(wire, label).filter(report => report.event === "finished").length === 3);
+  await app.press("browser-forward");
+  await app.waitUntil(() => wire.fake.some(item => item.action === "goForward"));
+  await app.waitUntil(() => reports(wire, label).filter(report => report.event === "finished").length === 4);
 
   // An agent-style sequence, as `native_browser.rs` drives it: navigate,
   // read the title, click, read the page state.
@@ -259,6 +259,21 @@ test("the address and browser.state follow in-page navigation without a new page
   await app.press("browser-more");
   await location(article);
   await app.waitUntil(() => app.value("browser-address") === article);
+
+  // An in-page route change unlocks the Back button and updates the title.
+  expect(app.enabled("browser-back")).toBe(true);
+
+  // Clicking a blocked external-scheme link (e.g. bilibili://) on an already-loaded
+  // page shows a notice instead of marking the healthy page as failed.
+  await app.host.send("openbitfun.fakeError", {
+    label,
+    code: "ERR_ACCESS_DENIED",
+    message: "navigation to bilibili://video/BV1 is not granted",
+    url: "bilibili://video/BV1",
+  });
+  await app.waitFor("browser-notice");
+  expect(app.shows("browser-page-error")).toBe(false);
+  expect(reports(wire, label).some(report => report.event === "failed")).toBe(false);
 });
 
 test("an agent's page lives hidden, takes DOM input instead of trusted input, and can be presented", async () => {
@@ -910,4 +925,28 @@ test("medium-width inspector sheet browser edge handle resizes wider and narrowe
   await app.waitUntil(() => readWidth() < widened - 140);
   expect(app.shows("aux-pane-sheet")).toBe(true);
   expect(app.shows(`browser-page-${create.label}`)).toBe(true);
+});
+
+test("stop loading drives the native WebView handle and bootstrap script includes window.open shim", async () => {
+  expect(BROWSER_LOCATION_OBSERVER).toContain("window.open");
+  expect(BROWSER_LOCATION_OBSERVER).toContain("about:blank");
+  expect(BROWSER_LOCATION_OBSERVER).toContain("openbitfun:location-change");
+
+  const wire = browserBackendHost();
+  const app = await open("./fixtures/browserApp.tsx", { ...DESKTOP, host: { handlers: wire.handlers } });
+  await openSession(app, "NSH skeleton");
+  await openToolScene(app, "browser");
+  await app.waitUntil(() => wire.invokes.some(call => call.command === "browser_webview_create"));
+  await pump(app, wire);
+  const label = "embedded-browser-view-1";
+  await app.waitUntil(() => reports(wire, label).some(report => report.event === "finished"));
+
+  // Start a navigation (kept in flight before pumping), then press Stop.
+  await app.press("Clear address");
+  await app.type("browser-address", "https://example.com/slow");
+  await app.keyboard.press("Enter");
+  await app.waitFor("browser-stop");
+  await app.press("browser-stop");
+  await app.waitUntil(() => wire.fake.some(item => item.action === "stop"));
+  await app.waitFor("browser-reload");
 });

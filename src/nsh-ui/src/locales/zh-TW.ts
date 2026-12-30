@@ -4100,6 +4100,10 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "browser.noPage": "沒有開啟的頁面",
   "browser.openHome": "開啟頁面",
   "browser.clearAddress": "清除網址",
+  "browser.downloadFallbackName": "檔案",
+  "browser.downloadStarted": "正在下載 {{name}}…",
+  "browser.downloadFinished": "已下載 {{name}}",
+  "browser.downloadFailed": "下載 {{name}} 失敗：{{error}}",
   // use on phone or in a browser (wave 8)
   "phone.intro": "用手機掃描，或開啟 {{url}}",
   "phone.copy": "複製",

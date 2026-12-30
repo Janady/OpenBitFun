@@ -407,3 +407,67 @@ test('NSH web snapshots only idle pixel-aligned icons and redraws them on zoom',
   assert.equal(slow.firstChild.tagName, 'IMG');
   assert.equal(next.firstChild.tagName, 'IMG');
 });
+
+test('embedded browser bootstrap script routes direct and deferred window.open calls in place', () => {
+  const source = readFileSync(path.join(ROOT, 'src/nsh-ui/src/browserStore.ts'), 'utf8');
+  const match = /export const BROWSER_LOCATION_OBSERVER = `([\s\S]*?)`;/.exec(source);
+  assert.ok(match, 'BROWSER_LOCATION_OBSERVER template literal found');
+  const script = match[1].replaceAll('${JSON.stringify(LOCATION_CHANGED)}', '"openbitfun:location-change"');
+
+  const assigned = [];
+  const replaced = [];
+  const fallbackOpens = [];
+  const messages = [];
+  const loc = {
+    href: 'https://www.bilibili.com/',
+    assign(next) {
+      assigned.push(next);
+      this.href = next;
+    },
+    replace(next) {
+      replaced.push(next);
+      this.href = next;
+    },
+  };
+  const history = {
+    pushState(_s, _t, url) {
+      if (url) loc.href = new URL(url, loc.href).href;
+    },
+    replaceState(_s, _t, url) {
+      if (url) loc.href = new URL(url, loc.href).href;
+    },
+  };
+  const fakeWindow = {
+    location: loc,
+    history,
+    nsh: { postMessage: msg => messages.push(msg) },
+    addEventListener() {},
+    open(...args) {
+      fallbackOpens.push(args);
+      return null;
+    },
+  };
+  fakeWindow.top = fakeWindow;
+
+  runInNewContext(script, { window: fakeWindow, location: loc, history, URL });
+
+  assert.equal(fakeWindow.open('/video/BV1xx', '_blank'), fakeWindow);
+  assert.equal(assigned.at(-1), 'https://www.bilibili.com/video/BV1xx');
+
+  const deferred = fakeWindow.open('', '_blank');
+  assert.ok(deferred);
+  deferred.location.href = 'https://www.bilibili.com/video/BV2yy';
+  assert.equal(assigned.at(-1), 'https://www.bilibili.com/video/BV2yy');
+  deferred.location.replace('/video/BV3zz');
+  assert.equal(replaced.at(-1), 'https://www.bilibili.com/video/BV3zz');
+
+  const deferredAssign = fakeWindow.open('about:blank', '_blank');
+  deferredAssign.location = 'https://example.com/landing';
+  assert.equal(assigned.at(-1), 'https://example.com/landing');
+
+  fakeWindow.open('javascript:alert(1)', '_blank');
+  assert.equal(fallbackOpens.length, 1);
+
+  history.pushState({}, '', '/spa-route');
+  assert.ok(messages.includes('openbitfun:location-change'));
+});

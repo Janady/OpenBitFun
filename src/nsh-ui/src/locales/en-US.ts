@@ -4101,6 +4101,10 @@ export const enUSMessages = {
   "browser.noPage": "No page is open",
   "browser.openHome": "Open a page",
   "browser.clearAddress": "Clear address",
+  "browser.downloadFallbackName": "file",
+  "browser.downloadStarted": "Downloading {{name}}…",
+  "browser.downloadFinished": "Downloaded {{name}}",
+  "browser.downloadFailed": "Download failed for {{name}}: {{error}}",
   // use on phone or in a browser (wave 8)
   "phone.intro": "Scan with your phone, or open {{url}}",
   "phone.copy": "Copy",

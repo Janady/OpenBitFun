@@ -4100,6 +4100,10 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "browser.noPage": "没有打开的页面",
   "browser.openHome": "打开页面",
   "browser.clearAddress": "清除地址",
+  "browser.downloadFallbackName": "文件",
+  "browser.downloadStarted": "正在下载 {{name}}…",
+  "browser.downloadFinished": "已下载 {{name}}",
+  "browser.downloadFailed": "下载 {{name}} 失败：{{error}}",
   // use on phone or in a browser (wave 8)
   "phone.intro": "用手机扫码，或打开 {{url}}",
   "phone.copy": "复制",

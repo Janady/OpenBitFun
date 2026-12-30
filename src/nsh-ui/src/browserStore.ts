@@ -170,7 +170,7 @@ export interface BrowserNavigationFacts {
 export interface BrowserPageEvents {
   loadStart(facts: BrowserNavigationFacts): void;
   load(facts: BrowserNavigationFacts): void;
-  error(error: { message: string; code?: string }): void;
+  error(error: { message: string; code?: string; url?: string }): void;
   navigationState(facts: BrowserNavigationFacts): void;
   message(data: string): void;
 }
@@ -399,9 +399,17 @@ function reportPageLoad(label: string, event: "started" | "finished" | "failed",
 }
 
 const LOCATION_CHANGED = "openbitfun:location-change";
+const LOCATION_READ_SCRIPT = `({
+  href: window.location.href,
+  title: document.title || "",
+  canGoBack: typeof window.navigation?.canGoBack === "boolean" ? window.navigation.canGoBack : null,
+  canGoForward: typeof window.navigation?.canGoForward === "boolean" ? window.navigation.canGoForward : null,
+})`;
 
-// NSH's native load events can miss same-document navigations. Prefer the
-// Navigation API so pages keep their own History methods where possible.
+// NSH's native load events can miss same-document navigations, and JS callers
+// frequently open links via `window.open(url)` or `const w = window.open("");
+// fetch(...).then(u => w.location.href = u)`. Observe in-page route changes
+// and route top-frame `window.open` HTTP(S) targets into the current view.
 export const BROWSER_LOCATION_OBSERVER = `(() => {
   if (window !== window.top) return;
   let last = location.href;
@@ -424,7 +432,58 @@ export const BROWSER_LOCATION_OBSERVER = `(() => {
   }
   window.addEventListener("popstate", changed);
   window.addEventListener("hashchange", changed);
+  const navigateHttp = (raw, replace) => {
+    if (raw == null || raw === "") return false;
+    try {
+      const next = new URL(String(raw), location.href);
+      if (next.protocol === "http:" || next.protocol === "https:") {
+        if (replace) location.replace(next.href);
+        else location.assign(next.href);
+        return true;
+      }
+    } catch {}
+    return false;
+  };
+  try {
+    const nativeOpen = window.open;
+    const openShim = function (url) {
+      const raw = url == null ? "" : String(url).trim();
+      if (!raw || raw.toLowerCase() === "about:blank") {
+        let current = "about:blank";
+        const loc = {
+          get href() { return current; },
+          set href(next) { current = String(next ?? ""); navigateHttp(current, false); },
+          assign(next) { current = String(next ?? ""); navigateHttp(current, false); },
+          replace(next) { current = String(next ?? ""); navigateHttp(current, true); },
+          toString() { return current; },
+        };
+        const stub = {
+          closed: false,
+          opener: window,
+          focus() {},
+          blur() {},
+          close() { this.closed = true; },
+          postMessage() {},
+        };
+        Object.defineProperty(stub, "location", {
+          get() { return loc; },
+          set(next) { loc.href = next; },
+          configurable: true,
+        });
+        return stub;
+      }
+      if (navigateHttp(raw, false)) return window;
+      return typeof nativeOpen === "function" ? Reflect.apply(nativeOpen, this, arguments) : null;
+    };
+    Object.defineProperty(window, "open", { value: openShim, writable: true, configurable: true });
+  } catch {}
 })();`;
+
+function blockedNavigationUrl(error: { message: string; url?: string }): string {
+  if (typeof error.url === "string" && error.url.trim()) return error.url.trim();
+  const match = /^navigation to (\S+) is not granted$/i.exec(error.message.trim());
+  return match?.[1] ?? "";
+}
 
 /** The events of one page's web view. */
 export function browserPageEvents(label: string): BrowserPageEvents {
@@ -443,7 +502,7 @@ export function browserPageEvents(label: string): BrowserPageEvents {
     readingLocation = true;
     readAgain = false;
     try {
-      const { value } = await handle.evaluate("window.location.href", { timeout: 2000 });
+      const { value } = await handle.evaluate(LOCATION_READ_SCRIPT, { timeout: 2000 });
       if (readAgain || handles.get(label) !== handle) return;
       if (pageOf(label) !== page) {
         // A new load invalidates this read. A resize can also replace the
@@ -451,17 +510,38 @@ export function browserPageEvents(label: string): BrowserPageEvents {
         readAgain = true;
         return;
       }
-      if (typeof value !== "string" || value === page.url) return;
+      const snapshot =
+        typeof value === "string"
+          ? { href: value, title: "", canGoBack: null, canGoForward: null }
+          : value && typeof value === "object"
+            ? (value as { href?: unknown; title?: unknown; canGoBack?: unknown; canGoForward?: unknown })
+            : null;
+      const href = typeof snapshot?.href === "string" ? snapshot.href : "";
+      if (!href) return;
       const current = new URL(page.url);
-      const next = new URL(value);
+      const next = new URL(href);
       if (
         (next.protocol !== "http:" && next.protocol !== "https:") ||
         next.origin !== current.origin ||
         next.username !== current.username ||
         next.password !== current.password
       ) return;
-      updatePage(label, { url: next.href });
-      if (presentedLabel() === label) browserAddress.set(next.href);
+      const urlChanged = next.href !== page.url;
+      const title = typeof snapshot?.title === "string" && snapshot.title ? snapshot.title : page.title;
+      const canGoBack =
+        typeof snapshot?.canGoBack === "boolean"
+          ? snapshot.canGoBack
+          : page.canGoBack || urlChanged;
+      const canGoForward =
+        typeof snapshot?.canGoForward === "boolean" ? snapshot.canGoForward : page.canGoForward;
+      if (
+        !urlChanged &&
+        title === page.title &&
+        canGoBack === page.canGoBack &&
+        canGoForward === page.canGoForward
+      ) return;
+      updatePage(label, { url: next.href, title, canGoBack, canGoForward });
+      if (presentedLabel() === label && urlChanged) browserAddress.set(next.href);
     } catch {
       // A document navigation or closing the view can abort the read.
     } finally {
@@ -491,9 +571,21 @@ export function browserPageEvents(label: string): BrowserPageEvents {
       reportPageLoad(label, "finished", { url: facts.url, title: facts.title });
     },
     error: error => {
+      const page = pageOf(label);
+      if (error.code === "ERR_ACCESS_DENIED" && page && !page.loading) {
+        const blocked = blockedNavigationUrl(error);
+        if (/^mailto:/i.test(blocked)) {
+          void openUrl(blocked).catch(() => {
+            if (presentedLabel() === label) browserNotice.set(tr("browser.unsupportedScheme"));
+          });
+          return;
+        }
+        if (presentedLabel() === label) browserNotice.set(tr("browser.unsupportedScheme"));
+        return;
+      }
       const message = error.message || error.code || tr("browser.loadFailed");
       updatePage(label, { loading: false, error: message });
-      reportPageLoad(label, "failed", { url: pageOf(label)?.url ?? "", error: message });
+      reportPageLoad(label, "failed", { url: page?.url ?? "", error: message });
     },
     navigationState: facts => {
       updatePage(label, {
@@ -759,17 +851,43 @@ export function reloadBrowserPage(): Promise<void> {
 }
 
 export function browserGoBack(): Promise<void> {
+  const page = presentedPage();
+  if (!page) return Promise.resolve();
+  browserNotice.set(null);
+  const handle = handles.get(page.label);
+  if (handle) {
+    touchBrowserPage(page.label);
+    handle.goBack();
+    return Promise.resolve();
+  }
   return runOnPresented("browser_webview_eval", label => ({ label, script: "history.back()" }));
 }
 
 export function browserGoForward(): Promise<void> {
+  const page = presentedPage();
+  if (!page) return Promise.resolve();
+  browserNotice.set(null);
+  const handle = handles.get(page.label);
+  if (handle) {
+    touchBrowserPage(page.label);
+    handle.goForward();
+    return Promise.resolve();
+  }
   return runOnPresented("browser_webview_eval", label => ({ label, script: "history.forward()" }));
 }
 
 export async function stopBrowserLoading(): Promise<void> {
   const page = presentedPage();
-  await runOnPresented("browser_webview_eval", label => ({ label, script: "window.stop()" }));
-  if (page) updatePage(page.label, { loading: false });
+  if (!page) return;
+  browserNotice.set(null);
+  const handle = handles.get(page.label);
+  if (handle) {
+    touchBrowserPage(page.label);
+    handle.stopLoading();
+  } else {
+    await runOnPresented("browser_webview_eval", label => ({ label, script: "window.stop()" }));
+  }
+  updatePage(page.label, { loading: false });
 }
 
 /** Shows another page (an agent's) in the scene and makes it the agent's target. */
