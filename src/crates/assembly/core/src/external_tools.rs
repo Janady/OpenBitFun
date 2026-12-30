@@ -2473,7 +2473,6 @@ pub(super) fn merge_tool_state(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agentic::tools::tool_context_runtime::BuildToolDescriptionContextParams;
 
     #[test]
     fn external_tools_use_provider_qualified_v2_identity() {
@@ -2553,8 +2552,10 @@ mod tests {
 
     #[cfg(feature = "opencode-plugin-host")]
     fn local_tool_context(workspace_root: &Path, runtime_agent_key: &str) -> ToolUseContext {
-        crate::agentic::tools::tool_context_runtime::build_tool_description_context(
-            BuildToolDescriptionContextParams {
+        use crate::agentic::tools::tool_context_runtime;
+
+        tool_context_runtime::build_tool_description_context(
+            tool_context_runtime::BuildToolDescriptionContextParams {
                 agent_type: runtime_agent_key,
                 workspace: Some(&crate::agentic::WorkspaceBinding::new(
                     Some("test-workspace".into()),

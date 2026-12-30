@@ -5,7 +5,6 @@ use super::super::test_support::{
 };
 use crate::agentic::core::{SessionConfig, SessionKind};
 use crate::agentic::events::AgenticEvent;
-use crate::agentic::tools::tool_context_runtime::BuildToolDescriptionContextParams;
 use crate::service::session::SessionStatus;
 use openbitfun_runtime_ports::{
     AgentSessionArchiveRequest, AgentSessionCreateRequest, AgentSessionManagementPort,
@@ -615,7 +614,7 @@ async fn workspace_blank_session_binds_tool_presentation_at_first_submission() {
             let mut vars = std::collections::HashMap::new();
             tool_context_runtime::set_tool_presentation_context(&mut vars, mode);
             let context = tool_context_runtime::build_tool_description_context(
-                BuildToolDescriptionContextParams {
+                tool_context_runtime::BuildToolDescriptionContextParams {
                     agent_type: "Standard",
                     workspace: None,
                     workspace_services: None,
