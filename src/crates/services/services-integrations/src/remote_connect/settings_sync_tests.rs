@@ -4,11 +4,14 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex as StdMutex;
 
+/// Wall clock, counter and device of a write.
+type Hlc = (u64, u32, String);
+
 /// A device's replica: last writer wins per key by `(wall, counter, device)`,
 /// the order of the real replica (obp `fleet::replica`).
 struct FakeReplica {
     device: &'static str,
-    records: StdMutex<BTreeMap<String, (Option<Value>, (u64, u32, String))>>,
+    records: StdMutex<BTreeMap<String, (Option<Value>, Hlc)>>,
     clock: AtomicU64,
     changes: watch::Sender<u64>,
     online: AtomicBool,
@@ -16,7 +19,7 @@ struct FakeReplica {
     peers: usize,
 }
 
-fn stamp((wall, counter, device): &(u64, u32, String)) -> String {
+fn stamp((wall, counter, device): &Hlc) -> String {
     format!("{wall:016x}-{counter:08x}-{device}")
 }
 
@@ -33,7 +36,7 @@ impl FakeReplica {
         })
     }
 
-    fn write(&self, key: &str, value: Value, hlc: (u64, u32, String)) -> Option<String> {
+    fn write(&self, key: &str, value: Value, hlc: Hlc) -> Option<String> {
         let mut records = self.records.lock().unwrap();
         if records
             .get(key)

@@ -628,7 +628,7 @@ impl ConfigService {
         src: &str,
         offset: u64,
     ) -> OpenBitFunResult<(&'static str, String, Option<u64>, u64)> {
-        if offset % CHUNK as u64 != 0 {
+        if !offset.is_multiple_of(CHUNK as u64) {
             return Err(OpenBitFunError::validation(INVALID_OFFSET));
         }
         let path = self.selected_path(src).await?;
@@ -862,6 +862,27 @@ fn video_mime(reader: &mut (impl Read + Seek), len: u64) -> OpenBitFunResult<&'s
         return Ok("video/webm");
     }
     Err(OpenBitFunError::validation(INVALID_VIDEO))
+}
+
+fn collect_skin_asset_refs(value: &Value, refs: &mut BTreeSet<(StoredMedia, String)>) {
+    match value {
+        Value::String(text) => {
+            if let Ok((kind, digest)) = StoredMedia::parse(text) {
+                refs.insert((kind, digest.to_owned()));
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_skin_asset_refs(item, refs);
+            }
+        }
+        Value::Object(map) => {
+            for entry in map.values() {
+                collect_skin_asset_refs(entry, refs);
+            }
+        }
+        _ => {}
+    }
 }
 
 #[cfg(test)]
@@ -1235,26 +1256,5 @@ mod tests {
         assert!(service.require_skin_video(&shared_video).await.is_ok());
         assert!(service.require_skin_video(&future_video).await.is_ok());
         assert!(service.require_skin_video(&staged_video).await.is_ok());
-    }
-}
-
-fn collect_skin_asset_refs(value: &Value, refs: &mut BTreeSet<(StoredMedia, String)>) {
-    match value {
-        Value::String(text) => {
-            if let Ok((kind, digest)) = StoredMedia::parse(text) {
-                refs.insert((kind, digest.to_owned()));
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                collect_skin_asset_refs(item, refs);
-            }
-        }
-        Value::Object(map) => {
-            for entry in map.values() {
-                collect_skin_asset_refs(entry, refs);
-            }
-        }
-        _ => {}
     }
 }

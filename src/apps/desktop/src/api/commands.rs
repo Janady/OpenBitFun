@@ -2983,7 +2983,7 @@ pub async fn list_agent_companion_pets(
 pub(crate) async fn list_agent_companion_pets_impl(
     state: &AppState,
 ) -> Result<ListAgentCompanionPetsResponse, String> {
-    let pets = scan_pet_package_dirs(&companion_user_packages_dir(&state), "user");
+    let pets = scan_pet_package_dirs(&companion_user_packages_dir(state), "user");
     Ok(ListAgentCompanionPetsResponse {
         pets,
         import_operations_version: 1,
@@ -3022,7 +3022,7 @@ fn import_pet_request(
             }
         })?;
         return openbitfun_services_core::pet_packages::import_bytes(
-            &root,
+            root,
             &format!("codex:builtin:{id}"),
             &source.manifest,
             source.image,
@@ -3032,7 +3032,7 @@ fn import_pet_request(
     if let Some(archive) = request.archive_base64.as_deref() {
         let staged = stage_pet_archive(archive, request.archive_name.as_deref())?;
         let imported = openbitfun_services_core::pet_packages::import(
-            &root,
+            root,
             &staged,
             request.expected_fingerprint.as_deref(),
         );
@@ -3042,7 +3042,7 @@ fn import_pet_request(
         return imported;
     }
     openbitfun_services_core::pet_packages::import(
-        &root,
+        root,
         Path::new(&request.path),
         request.expected_fingerprint.as_deref(),
     )
@@ -3101,7 +3101,7 @@ pub(crate) async fn delete_agent_companion_pet_package_impl(
     state: &AppState,
     package_path: &str,
 ) -> Result<(), String> {
-    let root = companion_user_packages_dir(&state);
+    let root = companion_user_packages_dir(state);
     if !root.exists() {
         return Err("Agent companion packages directory does not exist".to_string());
     }

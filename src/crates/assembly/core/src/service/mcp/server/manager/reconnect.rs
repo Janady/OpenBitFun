@@ -74,11 +74,11 @@ impl MCPServerManager {
                         needs_retry = true;
                         break;
                     }
-                    MCPServerStatus::Failed => {
-                        if !self.runtime.is_reconnect_exhausted(&server_id).await {
-                            needs_retry = true;
-                            break;
-                        }
+                    MCPServerStatus::Failed
+                        if !self.runtime.is_reconnect_exhausted(&server_id).await =>
+                    {
+                        needs_retry = true;
+                        break;
                     }
                     _ => {}
                 }

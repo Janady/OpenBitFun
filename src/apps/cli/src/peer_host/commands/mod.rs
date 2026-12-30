@@ -207,7 +207,7 @@ pub(crate) fn dispatch<'a>(
         "get_configs" => Box::pin(config::get_configs(args)),
         "get_image_generation_providers" => Box::pin(config::get_image_generation_providers()),
         "test_image_generation_service" => Box::pin(config::test_image_generation_service(args)),
-        "set_config" => Box::pin(config::set_config(state, args)),
+        "set_config" => Box::pin(config::set_config(args)),
         "export_config" => Box::pin(config::export_config()),
         "import_config" => Box::pin(config::import_config(args)),
         "get_global_config_status" => Box::pin(config::get_global_config_status()),
@@ -384,7 +384,7 @@ pub(crate) fn dispatch<'a>(
         | "bot_channel_import_handoff"
         | "bot_channel_run_turn" => Box::pin(bots::dispatch(command, args)),
         "terminal_execute" => Box::pin(terminal::execute(args)),
-        "terminal_create" => Box::pin(terminal::create(state, args)),
+        "terminal_create" => Box::pin(terminal::create(args)),
         "terminal_write" => Box::pin(terminal::write(args)),
         "terminal_resize" => Box::pin(terminal::resize(args)),
         "terminal_close" => Box::pin(terminal::close(args)),

@@ -784,10 +784,13 @@ impl Tool for ExternalToolMux {
 
 struct ExternalToolRouter {
     muxes: StdMutex<BTreeMap<String, Arc<ExternalToolMux>>>,
-    live_candidates:
-        StdMutex<HashMap<String, BTreeMap<String, BTreeMap<String, LiveExternalToolCandidate>>>>,
+    live_candidates: StdMutex<LiveToolCandidates>,
     mutation_gate: Mutex<()>,
 }
+
+/// Candidates by workspace, then by tool name, then by candidate id.
+type LiveToolCandidates =
+    HashMap<String, BTreeMap<String, BTreeMap<String, LiveExternalToolCandidate>>>;
 
 #[derive(Clone)]
 struct LiveExternalToolCandidate {
@@ -2470,6 +2473,7 @@ pub(super) fn merge_tool_state(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agentic::tools::tool_context_runtime::BuildToolDescriptionContextParams;
 
     #[test]
     fn external_tools_use_provider_qualified_v2_identity() {
@@ -2550,18 +2554,20 @@ mod tests {
     #[cfg(feature = "opencode-plugin-host")]
     fn local_tool_context(workspace_root: &Path, runtime_agent_key: &str) -> ToolUseContext {
         crate::agentic::tools::tool_context_runtime::build_tool_description_context(
-            runtime_agent_key,
-            Some(&crate::agentic::WorkspaceBinding::new(
-                Some("test-workspace".into()),
-                workspace_root.to_path_buf(),
-            )),
-            None,
-            None,
-            None,
-            None,
-            None,
-            &Default::default(),
-            &Default::default(),
+            BuildToolDescriptionContextParams {
+                agent_type: runtime_agent_key,
+                workspace: Some(&crate::agentic::WorkspaceBinding::new(
+                    Some("test-workspace".into()),
+                    workspace_root.to_path_buf(),
+                )),
+                workspace_services: None,
+                session_id: None,
+                terminal_port: None,
+                remote_exec_port: None,
+                primary_model_facts: None,
+                context_vars: &Default::default(),
+                runtime_tool_restrictions: &Default::default(),
+            },
         )
     }
 
@@ -3220,7 +3226,12 @@ mod tests {
             .insert(tool_name.clone(), mux.clone());
 
         router
-            .withdraw_failed_target(workspace_key, runtime_target_id, 7, &[tool_name.clone()])
+            .withdraw_failed_target(
+                workspace_key,
+                runtime_target_id,
+                7,
+                std::slice::from_ref(&tool_name),
+            )
             .await;
 
         assert!(matches!(
@@ -3255,7 +3266,12 @@ mod tests {
             },
         );
         router
-            .withdraw_failed_target(workspace_key, runtime_target_id, 7, &[tool_name.clone()])
+            .withdraw_failed_target(
+                workspace_key,
+                runtime_target_id,
+                7,
+                std::slice::from_ref(&tool_name),
+            )
             .await;
         assert!(matches!(
             router.workspace_routes(workspace_key).get(&tool_name),

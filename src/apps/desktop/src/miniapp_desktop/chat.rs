@@ -285,7 +285,7 @@ fn prune_old_context_dirs(context_root: &std::path::Path, keep: usize) {
     if dirs.len() <= keep {
         return;
     }
-    dirs.sort_by(|a, b| b.0.cmp(&a.0));
+    dirs.sort_by_key(|dir| std::cmp::Reverse(dir.0));
     for (_, old_dir) in dirs.into_iter().skip(keep) {
         let _ = std::fs::remove_dir_all(old_dir);
     }
@@ -540,13 +540,11 @@ fn derive_session_name(
     title: Option<&str>,
     fallback: &str,
 ) -> String {
-    for candidate in [explicit_name, display_text, title] {
-        if let Some(raw) = candidate {
-            let single_line = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-            if !single_line.is_empty() {
-                let clipped: String = single_line.chars().take(48).collect();
-                return clipped;
-            }
+    for raw in [explicit_name, display_text, title].into_iter().flatten() {
+        let single_line = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !single_line.is_empty() {
+            let clipped: String = single_line.chars().take(48).collect();
+            return clipped;
         }
     }
     fallback.to_string()
@@ -1020,11 +1018,11 @@ pub(super) async fn submit_normal_turn(
     register_normal_turn(&host, &instance.instance_id, &session_id, &turn_id);
 
     let submit_result = submit_user_message(
-        crate::host::State::from(app.state::<AppState>()),
+        app.state::<AppState>(),
         app.clone(),
-        crate::host::State::from(app.state::<DesktopRuntimeContext>()),
-        crate::host::State::from(app.state::<Arc<ConversationCoordinator>>()),
-        crate::host::State::from(app.state::<Arc<DialogScheduler>>()),
+        app.state::<DesktopRuntimeContext>(),
+        app.state::<Arc<ConversationCoordinator>>(),
+        app.state::<Arc<DialogScheduler>>(),
         SubmitUserMessageRequest {
             session_id: session_id.clone(),
             workspace_id: Some(workspace_id.clone()),
@@ -1105,9 +1103,9 @@ pub(super) async fn cancel_normal_turn(
     }
 
     let response = stop_dialog_turn(
-        crate::host::State::from(app.state::<DesktopRuntimeContext>()),
-        crate::host::State::from(app.state::<AppState>()),
-        crate::host::State::from(app.state::<Arc<DialogScheduler>>()),
+        app.state::<DesktopRuntimeContext>(),
+        app.state::<AppState>(),
+        app.state::<Arc<DialogScheduler>>(),
         StopDialogTurnRequest {
             session_id: session_id.clone(),
             dialog_turn_id: turn_id.clone(),
