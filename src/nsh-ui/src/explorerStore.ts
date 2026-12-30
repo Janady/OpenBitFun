@@ -529,7 +529,8 @@ const searchFiles = computed(() => {
   }
   return [...groups].map(([path, hits]) => {
     const matches = hits.filter(hit => hit.line !== undefined);
-    return { path, first: hits[0]!, matches };
+    // A file-name hit may precede the content hits for this file.
+    return { path, first: matches[0] ?? hits[0]!, matches };
   });
 });
 

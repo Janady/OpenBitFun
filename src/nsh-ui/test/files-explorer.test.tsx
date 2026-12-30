@@ -21,11 +21,11 @@ const FILES = [
 ];
 const CHAIN = ["/repo/src/main", "/repo/src/main/java"];
 
-function filesHost(options: { legacy?: boolean; kind?: string; outline?: Row[] } = {}) {
+function filesHost(options: { legacy?: boolean; kind?: string; outline?: Row[]; searchResults?: Row[] } = {}) {
   const backend = createBackend({
     openedWorkspaces: [{ id: "workspace-1", name: "OpenBitFun", rootPath: "/repo", workspaceKind: options.kind ?? "local" }],
     files: FILES,
-    fileContent: { "/repo/panel.ts": CODE, "/repo/src/main/java/App.ts": "panel one\npanel two", "/repo/lib/z.ts": "panel three" },
+    fileContent: { "/repo/panel.ts": CODE, "/repo/src/main/java/App.ts": "\npanel one\npanel two", "/repo/lib/z.ts": "panel three" },
   });
   const calls: { action: string; request: Row }[] = [];
   const base = backend.handlers["openbitfun.invoke"];
@@ -37,6 +37,8 @@ function filesHost(options: { legacy?: boolean; kind?: string; outline?: Row[] }
     calls.push({ action, request: req });
     if (options.legacy) return base(data);
     switch (action) {
+      case "search_files":
+        return options.searchResults ? answer(options.searchResults) : base(data);
       case "get_directory_chains":
         return answer((req.paths as string[]).map(path => ({ path, directories: path === "/repo/src" ? state.chain : [] })));
       case "get_document_outline":
@@ -253,7 +255,36 @@ test("repeated headings with the same parent fold independently", async () => {
   expect(app.shows("outline-Two")).toBe(true);
 });
 
-test("content matches show as a tree that folds, and as a list by file", async () => {
+test("OBP search preserves line previews and opens the first content hit even after a name match", async () => {
+  const path = "/repo/src/main/java/App.ts";
+  const app = await openFiles(filesHost({ searchResults: [
+    { path, matchType: "fileName", lineNumber: null },
+    { path, matchType: "content", lineNumber: 2, matchedContent: "panel one", previewInside: null },
+    { path, matchType: "content", lineNumber: 3, matchedContent: "panel two",
+      previewBefore: "p", previewInside: "a", previewAfter: "nel two" },
+    { path: "/repo/lib/z.ts", matchType: "content", lineNumber: 1, matchedContent: "panel three" },
+  ] }));
+  await app.press("search-mode-content");
+  await app.type("file-search", "a");
+  await app.waitFor("4 matches in 2 files");
+  await app.waitFor("search-hit-App.ts:2");
+  await app.waitFor("search-hit-App.ts:3");
+  expect(app.texts()).toContain("panel one");
+  expect(app.texts()).toContain("panel two");
+  const preview = "label:search-hit-App.ts:3 >> text:";
+  expect(app.spanStyle(preview + "a").backgroundColor).toBeTruthy();
+  expect(app.spanStyle(preview + "p").backgroundColor).toBeFalsy();
+  expect(app.spanStyle(preview + "nel two").backgroundColor).toBeFalsy();
+  await app.press("search-fold-App.ts");
+  await app.waitUntil(() => !app.shows("search-hit-App.ts:3"));
+  await app.press("search-file-App.ts");
+  await app.waitFor("Ln 2, Col 1");
+  await app.press("search-fold-App.ts");
+  await app.press("search-hit-App.ts:3");
+  await app.waitFor("Ln 3, Col 1");
+});
+
+test("legacy content matches show as a tree that folds, and as a list by file", async () => {
   const host = filesHost();
   const app = await openFiles(host);
   await app.press("search-mode-content");

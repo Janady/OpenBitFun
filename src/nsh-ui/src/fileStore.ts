@@ -1560,11 +1560,12 @@ export async function runFileSearch(): Promise<void> {
       const raw = record.path ?? record.filePath ?? record.file ?? record.name;
       if (typeof raw !== "string" || !raw) continue;
       const path = raw.startsWith("/") || /^[A-Za-z]:[\\/]/.test(raw) ? raw : joinPath(root, raw);
-      const line = typeof record.line_number === "number" ? record.line_number : undefined;
-      const previewSource = record.preview_inside ?? record.matched_content;
-      const preview = typeof previewSource === "string" ? previewSource : undefined;
-      const before = typeof record.preview_before === "string" ? record.preview_before : undefined;
-      const after = typeof record.preview_after === "string" ? record.preview_after : undefined;
+      // OBP projects camelCase fields. Older hosts may send the raw snake_case result.
+      const lineNumber = record.lineNumber ?? record.line_number;
+      const line = typeof lineNumber === "number" ? lineNumber : undefined;
+      const preview = record.previewInside ?? record.preview_inside ?? record.matchedContent ?? record.matched_content;
+      const before = record.previewBefore ?? record.preview_before;
+      const after = record.previewAfter ?? record.preview_after;
       // One row per match: a file can match on several lines.
       const id = line === undefined ? path : `${path}:${line}`;
       if (seen.has(id)) continue;
@@ -1573,9 +1574,9 @@ export async function runFileSearch(): Promise<void> {
         path,
         name: basename(path),
         ...(line === undefined ? {} : { line }),
-        ...(preview ? { preview: before === undefined ? preview.trim() : preview } : {}),
-        ...(before !== undefined ? { previewBefore: before.trimStart() } : {}),
-        ...(after !== undefined ? { previewAfter: after.trimEnd() } : {}),
+        ...(typeof preview === "string" ? { preview: typeof before === "string" ? preview : preview.trim() } : {}),
+        ...(typeof before === "string" ? { previewBefore: before.trimStart() } : {}),
+        ...(typeof after === "string" ? { previewAfter: after.trimEnd() } : {}),
       });
     }
     searchTruncated.set(Array.isArray(rows) && rows.length >= SEARCH_MAX_RESULTS);

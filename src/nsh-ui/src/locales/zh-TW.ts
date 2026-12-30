@@ -1756,7 +1756,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "index.refreshing": "正在更新索引",
   "index.ready": "索引已就緒",
   "index.missing": "尚未建立索引",
-  "index.threshold": "{{count}} 個檔案 · 滿 {{threshold}} 個自動建立索引",
+  "index.threshold": "上次檢查有 {{count}} 個可建立索引的檔案 · 滿 {{threshold}} 個自動建立索引",
   "index.unsupported": "索引需要至少有一次提交的 Git 儲存庫",
   "index.failed": "索引建立失敗",
   "index.worktreeDiscoveryFailed": "未偵測到 Git 工作樹，仍可搜尋檔案。",

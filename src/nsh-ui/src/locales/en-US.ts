@@ -1757,7 +1757,7 @@ export const enUSMessages = {
   "index.refreshing": "Updating index",
   "index.ready": "Index ready",
   "index.missing": "No index",
-  "index.threshold": "{{count}} files · Auto-indexing starts at {{threshold}}",
+  "index.threshold": "Last check found {{count}} indexable files · Auto-indexing starts at {{threshold}}",
   "index.unsupported": "Indexing needs a Git repository with a commit",
   "index.failed": "Indexing failed",
   "index.worktreeDiscoveryFailed": "Git worktree not detected. File search is still available.",

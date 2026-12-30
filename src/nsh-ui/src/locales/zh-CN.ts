@@ -1756,7 +1756,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "index.refreshing": "正在更新索引",
   "index.ready": "索引已就绪",
   "index.missing": "尚未建立索引",
-  "index.threshold": "{{count}} 个文件 · 满 {{threshold}} 个自动建索引",
+  "index.threshold": "上次检查有 {{count}} 个可索引文件 · 满 {{threshold}} 个自动建索引",
   "index.unsupported": "索引需要至少有一次提交的 Git 仓库",
   "index.failed": "索引建立失败",
   "index.worktreeDiscoveryFailed": "未识别到 Git 工作树，仍可搜索文件。",
