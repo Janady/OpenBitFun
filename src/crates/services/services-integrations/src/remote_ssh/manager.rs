@@ -2087,12 +2087,20 @@ fn remote_container_signal_hook(
 
 async fn collect_workspace_command_result(
     transport: crate::remote_ssh::WorkspaceStdio,
+    input: Vec<u8>,
     options: SSHCommandOptions,
 ) -> anyhow::Result<SshCommandOutput> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let (mut stdin, mut stdout, mut stderr, control, completion) = transport.into_parts();
-    let _ = stdin.shutdown().await;
+    // Written while the output is read. A command that exits early closes its
+    // input; its exit code and stderr say why, not the write error.
+    tokio::spawn(async move {
+        if !input.is_empty() {
+            let _ = stdin.write_all(&input).await;
+        }
+        let _ = stdin.shutdown().await;
+    });
     let stdout_task = tokio::spawn(async move {
         let mut bytes = Vec::new();
         stdout.read_to_end(&mut bytes).await.map(|_| bytes)
@@ -3922,9 +3930,9 @@ impl SSHConnectionManager {
                 .or_else(|| entry.as_ref().and_then(|entry| entry.port))
                 .unwrap_or(22);
             let identity_file = entry.as_ref().and_then(|entry| entry.identity_file.clone());
-            let auth = if identity_file.is_some() {
+            let auth = if let Some(key_path) = identity_file {
                 SSHAuthMethod::PrivateKey {
-                    key_path: identity_file.expect("identity_file.is_some was checked"),
+                    key_path,
                     passphrase: None,
                     certificate_path: entry
                         .as_ref()
@@ -5291,6 +5299,26 @@ impl SSHConnectionManager {
         result
     }
 
+    /// Execute a command on the remote server with `input` as its whole
+    /// standard input.
+    pub async fn execute_command_with_input(
+        &self,
+        connection_id: &str,
+        command: &str,
+        input: Vec<u8>,
+        options: SSHCommandOptions,
+    ) -> anyhow::Result<SSHCommandResult> {
+        self.ensure_alive_or_reconnect(connection_id).await?;
+        let transport = self.open_workspace_stdio(connection_id, command).await?;
+        let output = collect_workspace_command_result(transport, input, options).await?;
+        if output.result.timed_out {
+            self.mark_connection_suspect(connection_id).await;
+        } else if !output.exit_status_received && !output.result.interrupted {
+            anyhow::bail!("SSH connection closed before the command reported its exit status");
+        }
+        Ok(output.result)
+    }
+
     async fn execute_workspace_command_owned(
         &self,
         connection_id: &str,
@@ -5326,7 +5354,7 @@ impl SSHConnectionManager {
             let transport = self
                 .open_workspace_stdio_with_options(connection_id, command, setup_options)
                 .await?;
-            return collect_workspace_command_result(transport, options).await;
+            return collect_workspace_command_result(transport, Vec::new(), options).await;
         }
         let handle =
             handle.ok_or_else(|| anyhow!("SSH handle is unavailable for {}", connection_id))?;

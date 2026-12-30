@@ -441,6 +441,16 @@ impl SSHConnectionManager {
         Err(unsupported())
     }
 
+    pub async fn execute_command_with_input(
+        &self,
+        _connection_id: &str,
+        _command: &str,
+        _input: Vec<u8>,
+        _options: SSHCommandOptions,
+    ) -> anyhow::Result<SSHCommandResult> {
+        Err(unsupported())
+    }
+
     pub async fn get_server_info(&self, _connection_id: &str) -> Option<ServerInfo> {
         None
     }
