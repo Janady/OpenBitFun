@@ -126,11 +126,13 @@ import {
 import { patchSessionTabTitle, removeSessionTab, workbenchTabs } from "./workbenchTabStore";
 import {
   activeSessionId, activeSessionDevice, activeSessionKey,
+  companionChatOpen, companionSessionId, companionSessionDevice, companionWorkspaceId, companionSessionKey,
   secondarySessionId, secondarySessionDevice, secondarySessionKey, splitPaneOpen, sideQuestionOpen,
 } from "./sessionIdentity";
 
 export {
   activeSessionId, activeSessionDevice, activeSessionKey,
+  companionChatOpen, companionSessionId, companionSessionDevice, companionWorkspaceId, companionSessionKey,
   secondarySessionId, secondarySessionDevice, secondarySessionKey, splitPaneOpen, sideQuestionOpen,
 } from "./sessionIdentity";
 
@@ -941,6 +943,7 @@ function notifyWorkspaceChanged(): void {
 
 const streamClearedHandlers = new Set<() => void>();
 const secondaryStreamClearedHandlers = new Set<() => void>();
+const companionStreamClearedHandlers = new Set<() => void>();
 
 /** Lets `agentEvents` reset live round/tool state whenever streamed text is cleared. */
 export function onStreamCleared(handler: () => void): () => void {
@@ -963,6 +966,23 @@ export function clearSecondaryStreamedText(): void {
       handler();
     } catch {
       // Never block stream cleanup.
+    }
+  }
+}
+
+export function onCompanionStreamCleared(handler: () => void): () => void {
+  companionStreamClearedHandlers.add(handler);
+  return () => {
+    companionStreamClearedHandlers.delete(handler);
+  };
+}
+
+export function clearCompanionStreamedText(): void {
+  for (const handler of [...companionStreamClearedHandlers]) {
+    try {
+      handler();
+    } catch {
+      // Never block companion stream cleanup.
     }
   }
 }
@@ -1175,6 +1195,7 @@ export interface SecondaryPaneBridge {
 }
 
 let secondaryPaneBridge: SecondaryPaneBridge | null = null;
+let companionPaneBridge: SecondaryPaneBridge | null = null;
 
 export function registerSecondaryPaneBridge(bridge: SecondaryPaneBridge): void {
   secondaryPaneBridge = bridge;
@@ -1182,6 +1203,68 @@ export function registerSecondaryPaneBridge(bridge: SecondaryPaneBridge): void {
 
 export function getSecondaryPaneBridge(): SecondaryPaneBridge | null {
   return secondaryPaneBridge;
+}
+
+const companionSessionSwitchHandlers = new Set<
+  (phase: SecondarySessionSwitchPhase, sessionId: string | null, key: string | null) => void
+>();
+
+export function onCompanionSessionSwitch(
+  handler: (phase: SecondarySessionSwitchPhase, sessionId: string | null, key: string | null) => void,
+): () => void {
+  companionSessionSwitchHandlers.add(handler);
+  return () => {
+    companionSessionSwitchHandlers.delete(handler);
+  };
+}
+
+export function notifyCompanionSessionSwitch(
+  phase: SecondarySessionSwitchPhase,
+  sessionId: string | null,
+  key: string | null = null,
+): void {
+  for (const handler of [...companionSessionSwitchHandlers]) {
+    try {
+      handler(phase, sessionId, key);
+    } catch {
+      // Never block companion pane switching.
+    }
+  }
+}
+
+const companionRunningTurnHandlers = new Set<
+  (sessionId: string, deviceId: string, snapshot: RunningTurnSnapshot) => void
+>();
+
+export function onCompanionRunningTurnSnapshot(
+  handler: (sessionId: string, deviceId: string, snapshot: RunningTurnSnapshot) => void,
+): () => void {
+  companionRunningTurnHandlers.add(handler);
+  return () => {
+    companionRunningTurnHandlers.delete(handler);
+  };
+}
+
+export function notifyCompanionRunningTurn(
+  sessionId: string,
+  deviceId: string,
+  snapshot: RunningTurnSnapshot,
+): void {
+  for (const handler of [...companionRunningTurnHandlers]) {
+    try {
+      handler(sessionId, deviceId, snapshot);
+    } catch (error) {
+      console.warn(`Failed to hydrate companion running turn: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+}
+
+export function registerCompanionPaneBridge(bridge: SecondaryPaneBridge): void {
+  companionPaneBridge = bridge;
+}
+
+export function getCompanionPaneBridge(): SecondaryPaneBridge | null {
+  return companionPaneBridge;
 }
 
 /** True when a session metadata row is archived (supports both Rust `status` and fixture `persistedStatus`). */
@@ -1388,6 +1471,7 @@ export function removeSessionFromEvent(sessionId: string, device: string): void 
     clearStreamedText();
   }
   secondaryPaneBridge?.clearIfMatches({ sessionId, deviceId: owner });
+  companionPaneBridge?.clearIfMatches({ sessionId, deviceId: owner });
   removeSessionTab(sessionId, owner);
 }
 
@@ -1878,13 +1962,15 @@ export async function loadMoreSessions(): Promise<void> {
   }));
 }
 
-/** Currently visible session keys (active primary pane plus any open split pane). */
+/** Currently visible session keys (primary pane, split pane, and open MiniApp companion window). */
 export const visibleSessionKeys = computed<string[]>(() => {
   const keys: string[] = [];
   const primary = activeSessionKey();
   if (primary) keys.push(primary);
   const secondary = secondarySessionKey();
   if (secondary && secondary !== primary) keys.push(secondary);
+  const companion = companionChatOpen() ? companionSessionKey() : null;
+  if (companion && !keys.includes(companion)) keys.push(companion);
   return keys;
 });
 
@@ -2418,9 +2504,11 @@ export const composerText = primaryComposerDraft.text;
 export const sendNotice = signal("");
 
 export interface MiniAppSendInterceptorInput {
+  pane: 0 | 1 | 2;
   sessionId: string;
   deviceId: string;
   workspaceId?: string;
+  workspacePath?: string;
   text: string;
   displayText: string;
   attachments: ImageAttachment[];
@@ -2483,7 +2571,7 @@ export interface SendTurnOptions {
 }
 
 export interface SessionTurnSlot {
-  pane: 0 | 1;
+  pane: 0 | 1 | 2;
   getSessionId: () => string | null;
   getSessionKey: () => string | null;
   getDeviceId: () => string;
@@ -2585,9 +2673,11 @@ export async function submitSessionTurn(
     });
     try {
       const handled = await miniAppSendInterceptor({
+        pane: slot.pane,
         sessionId,
         deviceId: device,
         workspaceId,
+        workspacePath: slot.getWorkspaceRecord()?.rootPath || undefined,
         text: message.text,
         displayText: effectiveDisplayText,
         attachments: outgoingImages,
@@ -2659,7 +2749,9 @@ export async function submitSessionTurn(
         outcome = "started";
         return;
       }
-      let metadata = await boardTurnMetadata()?.(slot.pane, origin, message.userMessageMetadata) ?? message.userMessageMetadata;
+      let metadata = slot.pane === 0 || slot.pane === 1
+        ? await boardTurnMetadata()?.(slot.pane, origin, message.userMessageMetadata) ?? message.userMessageMetadata
+        : message.userMessageMetadata;
       if (handoff) metadata = await handoffMetadata(handoff, effectiveDisplayText, target, metadata);
       const result = await submitUserMessage({
         sessionId,
@@ -3045,6 +3137,7 @@ export function applySessionArchive(sessionId: string, workspace: WorkspaceKey, 
     primaryTranscriptWindow.reset();
   }
   secondaryPaneBridge?.clearIfMatches({ sessionId, deviceId: device });
+  companionPaneBridge?.clearIfMatches({ sessionId, deviceId: device });
   removeSessionTab(sessionId, device);
 }
 

@@ -484,7 +484,7 @@ function hasUsableDeckForRevision() {
  * floating session bubble (`app.chat.onUserMessage`) — PPT Live has no
  * composer of its own; this is the single entry point either way.
  */
-async function submitInstruction(rawInstruction, rawDisplayText = rawInstruction, imageContexts) {
+async function submitInstruction(rawInstruction, rawDisplayText = rawInstruction, imageContexts, options = {}) {
   if (topicChangeInFlight || promptSubmitGuard || backendRunInFlight) {
     setStatus(t('bubbleBusy'));
     throw new Error(t('bubbleBusy'));
@@ -507,6 +507,7 @@ async function submitInstruction(rawInstruction, rawDisplayText = rawInstruction
       persistBeforeRun: true,
       displayText,
       imageContexts,
+      sessionId: options.sessionId,
     });
     return;
   } catch (error) {
@@ -856,11 +857,64 @@ async function ensureDeckAgentSession() {
   }
 }
 
+function buildChatBindPayload(project, persistedSessionId = '') {
+  const sanitizedId = persistedSessionId && persistedSessionId !== 'normal-session'
+    ? persistedSessionId
+    : '';
+  const hasDeckTitle = typeof isEphemeralDeckTitle === 'function'
+    ? Boolean(state?.title && !isEphemeralDeckTitle(state.title))
+    : Boolean(state?.title);
+  return {
+    scopeId: String(state?.sessionId || ''),
+    ...(sanitizedId ? { sessionId: sanitizedId } : {}),
+    ...(project?.workspaceSubdir ? { workspaceSubdir: project.workspaceSubdir } : {}),
+    title: hasDeckTitle ? String(state.title) : t('appTitle'),
+    composer: {
+      placeholder: t('bubblePlaceholder'),
+    },
+    welcome: {
+      title: t('bubbleWelcomeTitle'),
+      description: t('bubbleWelcomeBody'),
+      workspaceLabel: t('bubbleWorkspaceLabel'),
+      suggestionsLabel: t('bubbleSuggestionsLabel'),
+      suggestions: [
+        { label: t('welcomeTip1'), prompt: t('welcomeTip1') },
+        { label: t('welcomeTip2'), prompt: t('welcomeTip2') },
+        { label: t('welcomeTip3'), prompt: t('welcomeTip3') },
+      ],
+    },
+  };
+}
+
 async function initializeDeckAgentSession(topicEpoch, topicId) {
   const host = runtime();
+  // OpenBitFun 2.0 unified backend-first normal-session binding:
+  // Never mints junk blank sessions for empty topics, and degrades gracefully
+  // without blocking the deck when a saved session was deleted or came from 1.x.
+  if (typeof host.chat?.bind === 'function') {
+    const project = currentDeckProject() || newDeckProject();
+    const rawPersistedId = String(state.agentSession?.id || '').trim();
+    const persistedSessionId = rawPersistedId === 'normal-session' ? '' : rawPersistedId;
+    const resolved = await host.chat.bind(buildChatBindPayload(project, persistedSessionId));
+    if (deckEpoch !== topicEpoch || String(state.sessionId || '') !== topicId) {
+      return null;
+    }
+    const status = String(resolved?.status || 'unbound');
+    const resolvedSessionId = status === 'found' && resolved?.sessionId
+      ? String(resolved.sessionId)
+      : '';
+    state.agentSession = {
+      id: resolvedSessionId,
+      workspaceSubdir: project.workspaceSubdir,
+      runId: project.runId,
+      skillKey: PPT_DESIGN_SKILL_KEY,
+    };
+    return resolvedSessionId || null;
+  }
+
   if (typeof host.backend?.ensureSession !== 'function' || !host.appDataDir) {
     const existingSessionId = String(state.agentSession?.id || '');
-    if (existingSessionId) {
+    if (existingSessionId && existingSessionId !== 'normal-session') {
       void host.chat?.focusSession?.(existingSessionId)?.catch?.(() => {});
     }
     return existingSessionId || null;
@@ -1139,6 +1193,7 @@ async function runPptLiveBackend(operation, instruction, options = {}) {
     await runCoworkDeckGeneration(operation, instruction, {
       displayText: options.displayText,
       imageContexts: options.imageContexts,
+      sessionId: options.sessionId,
     });
   } finally {
     backendRunInFlight = false;
@@ -1183,6 +1238,8 @@ async function executeBackendTurn(requestInput, hooks = {}, options = {}) {
       entityId: 'deck',
       idempotencyKey: `ppt-live-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       sessionId: options.sessionId || undefined,
+      scopeId: options.scopeId || undefined,
+      title: options.title || undefined,
       appDataWorkspace: options.appDataWorkspace || undefined,
       deckDir: options.deckDir || undefined,
       displayText: options.displayText || requestInput.instruction,
@@ -1192,9 +1249,11 @@ async function executeBackendTurn(requestInput, hooks = {}, options = {}) {
     turnId = result?.turnId || result?.actionRunId || null;
     if (!sessionId || !turnId) throw new Error('PPT Live backend did not return sessionId/turnId');
     trackBackendRun(sessionId, turnId);
-    // Show this agent run on the floating bubble's chat surface — the bubble
-    // is PPT Live's process display (Agentic MiniApp showcase pattern).
-    void host.chat?.focusSession?.(sessionId)?.catch?.(() => {});
+    // Legacy 1.x hosts show this run in the floating bubble via focusSession;
+    // 2.0 hosts bind and display normal-session turns automatically via chat.submitTurn.
+    if (typeof host.chat?.bind !== 'function') {
+      void host.chat?.focusSession?.(sessionId)?.catch?.(() => {});
+    }
     if (isDeckEpochStale(runEpoch)) throw new Error('Generation stopped');
 
     const waitForResult = new Promise((resolve, reject) => {
@@ -1369,7 +1428,11 @@ async function executeBackendTurn(requestInput, hooks = {}, options = {}) {
               event.partialRecoveryReason || event.partial_recovery_reason || '',
           };
           resolve({ answer: textBuffer, thinking: thinkingBuffer });
-        } else if (sourceEvent.endsWith('dialog-turn-failed') || sourceEvent.endsWith('dialog-turn-cancelled')) {
+        } else if (
+          sourceEvent.endsWith('dialog-turn-failed')
+          || sourceEvent.endsWith('dialog-turn-cancelled')
+          || sourceEvent.endsWith('dialog-turn-interrupted')
+        ) {
           if (!isParentTurn) {
             progressTracker.note(t('eventSubagentFailed'), '', 'error');
             pushAgentStreamEntry({ kind: 'system', isSubagent: true, text: '[subagent failed]' });
@@ -1380,12 +1443,14 @@ async function executeBackendTurn(requestInput, hooks = {}, options = {}) {
           // streaming before the failure; retries resume from those slides.
           if (textBuffer) hooks.onTextProgress?.(textBuffer);
           const eventError = compactText(event.error || event.message || '');
+          const isStopped = sourceEvent.endsWith('dialog-turn-cancelled')
+            || sourceEvent.endsWith('dialog-turn-interrupted');
           pushAgentStreamEntry({
             kind: 'system',
-            text: sourceEvent.endsWith('dialog-turn-cancelled') ? '[turn cancelled]' : '[turn failed]',
+            text: isStopped ? '[turn cancelled]' : '[turn failed]',
           });
           addGenerationEvent({
-            title: sourceEvent.endsWith('dialog-turn-cancelled') ? t('eventTurnCancelled') : t('eventTurnFailed'),
+            title: isStopped ? t('eventTurnCancelled') : t('eventTurnFailed'),
             detail: eventError,
             kind: 'error',
           });
@@ -1511,8 +1576,16 @@ async function runCoworkDeckGeneration(operation, instruction, options = {}) {
       });
     }
   }
+  const explicitTargetSessionId =
+    options.sessionId && options.sessionId !== 'normal-session'
+      ? String(options.sessionId).trim()
+      : '';
+  const storedSessionId =
+    state.agentSession?.id && state.agentSession.id !== 'normal-session'
+      ? String(state.agentSession.id).trim()
+      : '';
   const retrySession = {
-    id: state.agentSession?.id || null,
+    id: explicitTargetSessionId || storedSessionId || null,
     project,
   };
   const lastStreamPhase = { value: '' };
@@ -1751,6 +1824,8 @@ async function runCoworkDeckGeneration(operation, instruction, options = {}) {
             : undefined,
         }, {
           sessionId: retrySession?.id || undefined,
+          scopeId: state.sessionId || undefined,
+          title: state.title && !isEphemeralDeckTitle(state.title) ? state.title : t('appTitle'),
           appDataWorkspace: retrySession?.project?.workspaceSubdir,
           deckDir: retrySession?.project?.dir || project?.dir || undefined,
           resultKind: project ? 'text' : undefined,
@@ -1762,8 +1837,15 @@ async function runCoworkDeckGeneration(operation, instruction, options = {}) {
             : t('generationRetryDisplayText', { attempt, max: maxAttempts }),
         });
         retrySession.id = sessionId || retrySession.id;
+        // When collaborating in the sidebar beside an unrelated user session,
+        // keep this topic's dedicated session pointer intact if it already had one.
+        const preserveDedicatedTopicSession =
+          chatHostMode === 'sidebar'
+          && Boolean(storedSessionId)
+          && Boolean(retrySession.id)
+          && retrySession.id !== storedSessionId;
         state.agentSession = {
-          id: retrySession.id || '',
+          id: preserveDedicatedTopicSession ? storedSessionId : (retrySession.id || ''),
           workspaceSubdir: retrySession?.project?.workspaceSubdir || '',
           runId: retrySession?.project?.runId || '',
           skillKey: PPT_DESIGN_SKILL_KEY,
@@ -2526,10 +2608,23 @@ async function waitForBackendResultOrPersistedText(waitForResult, sessionId, tur
         try {
           const result = await host.backend.turnText(sessionId, turnId);
           const text = String(result?.text || '').trim();
-          if (text) {
+          const hasTerminalStatusField = Boolean(result && typeof result === 'object' && 'terminalStatus' in result);
+          const terminalStatus = hasTerminalStatusField ? result.terminalStatus : undefined;
+          if (terminalStatus === 'cancelled' || terminalStatus === 'interrupted') {
+            reject(new Error(`dialog-turn-${terminalStatus}`));
+            return;
+          }
+          if (terminalStatus === 'failed') {
+            reject(new Error('dialog-turn-failed'));
+            return;
+          }
+          if (hasTerminalStatusField && terminalStatus !== 'completed') {
+            // 2.0 host reports the turn is still running on the backend; do not
+            // resolve prematurely on intermediate assistant text during tool calls.
+          } else if (text || terminalStatus === 'completed') {
             if (!expectJson) {
-              // File-protocol turns only reply with a status line; any
-              // persisted text means the turn produced its answer.
+              // File-protocol turns only reply with a status line; completion
+              // (or persisted text on legacy hosts) means the turn is done.
               resolve({ answer: text, thinking: '' });
               return;
             }
@@ -2625,6 +2720,7 @@ function isTimeoutBackendError(error) {
 function isStoppedBackendError(error) {
   const message = String(error || '');
   return message.includes('dialog-turn-cancelled')
+    || message.includes('dialog-turn-interrupted')
     || message.includes('Generation stopped');
 }
 
@@ -3812,7 +3908,8 @@ function renderStylePresetOptions() {
 
 function isNormalSessionChatHost() {
   const chat = runtime().chat;
-  return typeof chat?.open === 'function' && typeof chat?.sendMessage === 'function';
+  return (typeof chat?.bind === 'function' && typeof chat?.submitTurn === 'function')
+    || (typeof chat?.open === 'function' && typeof chat?.sendMessage === 'function');
 }
 
 let chatHostMode = 'standalone';
@@ -3873,7 +3970,17 @@ function syncLocale() {
  * the host treats repeated claims as an upsert.
  */
 function syncComposerClaim() {
-  void runtime().chat?.claimComposer?.({
+  const host = runtime();
+  if (typeof host.chat?.bind === 'function') {
+    if (deckSessionInitialization) return;
+    const project = currentDeckProject();
+    const persistedId = String(state.agentSession?.id || '').trim();
+    void host.chat.bind(buildChatBindPayload(project, persistedId))?.catch?.((error) => {
+      runtime().log?.warn?.('PPT Live could not refresh the chat binding', { error: String(error) });
+    });
+    return;
+  }
+  void host.chat?.claimComposer?.({
     composer: {
       placeholder: t('bubblePlaceholder'),
     },
@@ -3915,18 +4022,47 @@ bindEvents();
 observeThumbPreviews();
 runtime().onLocaleChange?.(() => syncLocale());
 runtime().chat?.onHostModeChange?.((mode) => syncChatHostModeUi(mode));
+runtime().chat?.onSessionBound?.((payload) => {
+  const boundSessionId = String(payload?.sessionId || '').trim();
+  if (!boundSessionId || boundSessionId === 'normal-session') return;
+  const boundScopeId = String(payload?.scopeId || '').trim();
+  if (boundScopeId && boundScopeId !== String(state.sessionId || '')) return;
+  if (state.agentSession?.id === boundSessionId) return;
+  const project = currentDeckProject() || newDeckProject();
+  state.agentSession = {
+    id: boundSessionId,
+    workspaceSubdir: project.workspaceSubdir,
+    runId: project.runId,
+    skillKey: PPT_DESIGN_SKILL_KEY,
+  };
+  void persist(true);
+});
+runtime().chat?.onOpenScope?.((payload) => {
+  const targetScopeId = String(payload?.scopeId || '').trim();
+  if (!targetScopeId || targetScopeId === String(state.sessionId || '')) return;
+  if (historyItems.some((entry) => entry.id === targetScopeId)) {
+    void restoreHistory(targetScopeId);
+  }
+});
 // Requests arrive from the host session surface (2.0 normal session or 1.0 floating bubble):
 // the host routes composer input here while PPT Live's claim is active (see syncComposerClaim).
 runtime().chat?.onUserMessage?.((payload) => {
   const text = String(payload?.text || '').trim();
   if (!text) return;
   const displayText = String(payload?.displayText || '').trim() || text;
-  const isV2Chat = typeof runtime().chat?.open === 'function' && typeof runtime().chat?.sendMessage === 'function';
+  const chat = runtime().chat;
+  const isV2Chat = (typeof chat?.bind === 'function' && typeof chat?.submitTurn === 'function')
+    || (typeof chat?.open === 'function' && typeof chat?.sendMessage === 'function');
   if (topicChangeInFlight || (!isV2Chat && payload?.sessionId && payload.sessionId !== state.agentSession?.id)) {
     throw new Error(t('topicSessionChanged'));
   }
+  const targetSessionId = typeof payload?.sessionId === 'string' && payload.sessionId !== 'normal-session'
+    ? payload.sessionId.trim()
+    : '';
   // The returned Promise is part of the host completion contract used by
   // realtime voice. It spans Agent retries, file verification, and persistence.
-  return submitInstruction(text, displayText, payload?.imageContexts);
+  return submitInstruction(text, displayText, payload?.imageContexts, {
+    sessionId: targetSessionId || undefined,
+  });
 });
 init();

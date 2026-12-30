@@ -8,7 +8,7 @@ import { computed, effect, Notifications, platform, signal, type ImageAsset } fr
 import { Application, isAvailable, Menu, Tray, Window, windows, type MenuItem, type WindowAttributes, type WindowRef } from "nsh/desktop";
 import { CARD_WINDOW_PREFIX, PET_WINDOW_ID, startDesktopPresence } from "./desktopPresence";
 import { startMiniAppWindows } from "./miniAppWindows";
-import { COMPACT_CHAT_WINDOW_ID, startCompactChatWindow } from "./compactChatWindow";
+import { COMPACT_CHAT_WINDOW_ID, startCompactChatWindow, startMiniAppCompanionWindow } from "./compactChatWindow";
 import { startPermissionGuideWindow } from "./permissionGuideWindow";
 import { remoteDesktopWindowFocused, startRemoteDesktopWindow } from "./remoteDesktopWindow";
 import { compactChatMode, compactChatOpen } from "./miniAppChatBridge";
@@ -440,6 +440,9 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
         hideMain: () => hideMainWindow(),
         mainWindowBounds: () => mainWindow()?.state()?.bounds ?? null,
       });
+      const stopCompanionChat = startMiniAppCompanionWindow({
+        mainWindowBounds: () => mainWindow()?.state()?.bounds ?? null,
+      });
       const stopRemoteDesktopWindow = startRemoteDesktopWindow();
       const stopPermissionGuide = startPermissionGuideWindow();
       // In NSH window model v2, clicking the macOS Dock icon (or a second launch
@@ -452,6 +455,7 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
       const stopQuit = Application.on("quit", () => {
         stopPermissionGuide();
         stopRemoteDesktopWindow();
+        stopCompanionChat();
         stopCompactChat();
         stopMiniAppWindows();
       });

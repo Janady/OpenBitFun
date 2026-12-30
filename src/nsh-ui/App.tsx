@@ -355,7 +355,7 @@ import { SessionKeyboardRoot } from "./src/ui/SessionKeyboard";
 import { MiniAppAuxPane } from "./src/ui/miniAppFrame";
 import { notePaneToggle, sceneLeft } from "./src/ui/paneTravel";
 import { expandAuxSpaceToPage, openSpace } from "./src/spaceViewStore";
-import { COMPACT_CHAT_WIDTH, CompactChatWebOverlay } from "./src/compactChatWindow";
+import { COMPACT_CHAT_WIDTH, CompactChatWebOverlay, MiniAppCompanionWebOverlay } from "./src/compactChatWindow";
 import { closeCompactChat, compactChatNativeAvailable, compactChatOpen, openCompactChat } from "./src/miniAppChatBridge";
 import { SessionListScene } from "./src/scenes/SessionListScene";
 import { DeviceActionDialogs } from "./src/deviceActions";
@@ -4351,6 +4351,7 @@ function StudioApp() {
       <CloseAskDialog />
       <ImageLightboxHost />
       <CompactChatWebOverlay />
+      <MiniAppCompanionWebOverlay />
       <BackendConnectionBanner />
       <FleetUpdateNotice />
       <AppUpdateProgressNotice />

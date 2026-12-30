@@ -828,3 +828,304 @@ test("frame bridge: system.saveFile authorizes on the device and exports text or
 
   await session.close();
 });
+
+test("frame bridge: 2.0 chat.bind / submitTurn / cancelTurn / getTurnText and short handoff prevent double-send", async () => {
+  const {
+    activeCompanionMiniAppClaim,
+    closeMiniAppCompanionChat,
+    compactChatOpen,
+    companionChatOpen,
+    createNormalSessionChatHooks,
+    openMiniAppCompanionChat,
+  } = await import("../src/miniAppChatBridge");
+  const {
+    activeSessionId,
+    activeWorkspaceId,
+    activeWorkspaceKey,
+    companionSessionId,
+    companionWorkspaceId,
+  } = await import("../src/state");
+  const { companionMissingSessionNotice, sendCompanionTurn } = await import("../src/companionSessionStore");
+
+  const rpcCalls: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const delivered: unknown[] = [];
+  let resolveStatus: "unbound" | "found" | "missing" = "missing";
+  let resolveSessionId: string | null = null;
+  let frameRef: SpaceFrameSession | null = null;
+  const prevMainWsKey = activeWorkspaceKey();
+  const prevMainSessionId = activeSessionId();
+
+  // Main window has its own active session that companion chat MUST NEVER clobber.
+  activeWorkspaceKey.set({ deviceId: "", workspaceId: "ws-main" });
+  activeSessionId.set("sess-main");
+
+  const hooks = createNormalSessionChatHooks({
+    appId: "builtin-ppt-live",
+    appName: () => "PPT Live",
+    deviceId: () => "",
+    hostMode: () => "standalone",
+    getSession: () => frameRef,
+  });
+
+  const session = new SpaceFrameSession("builtin-ppt-live", null, {
+    invoke: async (method, params) => {
+      if (method === "open") {
+        return {
+          instance: { instanceId: "inst-v2" },
+          view: { viewId: "view-v2", kind: "tab" },
+          app: { compiled_html: "<main>PPT</main>", name: "PPT Live" },
+          locale: "zh-CN",
+          appearanceMode: "dark",
+        };
+      }
+      if (method === "poll") {
+        await new Promise(resolve => setTimeout(resolve, 25));
+        return { events: [], cursor: 0 };
+      }
+      if (method === "rpc") {
+        const rpcMethod = String(params.method ?? "");
+        const rpcParams = (params.params ?? {}) as Record<string, unknown>;
+        rpcCalls.push({ method: rpcMethod, params: rpcParams });
+        if (rpcMethod === "chat.resolveSession") {
+          return {
+            status: resolveStatus,
+            sessionId: resolveSessionId,
+            workspaceId: "ws-assistant",
+            workspacePath: "/tmp/assistant",
+            isRemoteWorkspace: false,
+          };
+        }
+        if (rpcMethod === "chat.createSession") {
+          return {
+            sessionId: "sess-ppt-lazy-1",
+            workspaceId: "ws-assistant",
+            workspacePath: "/tmp/assistant",
+            sessionName: "Q4 Strategy",
+            created: true,
+          };
+        }
+        if (rpcMethod === "chat.submitTurn") {
+          return {
+            sessionId: String(rpcParams.sessionId || "sess-ppt-lazy-1"),
+            workspaceId: "ws-assistant",
+            workspacePath: "/tmp/assistant",
+            turnId: "turn-ppt-1",
+            outcome: "started",
+            createdSession: !rpcParams.sessionId,
+          };
+        }
+        if (rpcMethod === "chat.cancelTurn") {
+          return { sessionId: rpcParams.sessionId, turnId: rpcParams.turnId, method: "cancelled" };
+        }
+        if (rpcMethod === "chat.getTurnText") {
+          return { text: "Deck ready", terminalStatus: "completed" };
+        }
+      }
+      return null;
+    },
+    deliver: message => delivered.push(message),
+    chat: hooks,
+    pollWaitMs: 0,
+  });
+  frameRef = session;
+
+  try {
+    await session.open("dark");
+    await session.pageLoaded();
+
+    // 1. Deleted / legacy hidden session resolves as "missing" without failing,
+    //    sets companionMissingSessionNotice, and never touches the main window session.
+    await session.receive(JSON.stringify({
+      jsonrpc: "2.0",
+      id: "bind-missing",
+      method: "chat.bind",
+      params: { scopeId: "deck-old", sessionId: "legacy-deleted", title: "Old Deck" },
+    }));
+    expect(delivered).toContainEqual({
+      jsonrpc: "2.0",
+      id: "bind-missing",
+      result: {
+        status: "missing",
+        sessionId: null,
+        workspaceId: "ws-assistant",
+        workspacePath: "/tmp/assistant",
+        isRemoteWorkspace: false,
+        hostMode: "standalone",
+      },
+    });
+    expect(companionMissingSessionNotice()).toBe(true);
+    expect(companionSessionId()).toBe(null);
+    expect(activeSessionId()).toBe("sess-main");
+    expect(activeWorkspaceId()).toBe("ws-main");
+
+    // 2. Opening companion floating chat does NOT trigger Compact mode or mutate main window.
+    openMiniAppCompanionChat();
+    expect(companionChatOpen()).toBe(true);
+    expect(compactChatOpen()).toBe(false);
+    expect(activeSessionId()).toBe("sess-main");
+
+    // 3. Retired "normal-session" focusSession degrades cleanly without backend auth error.
+    const rpcCountBeforeFocus = rpcCalls.length;
+    await session.receive(JSON.stringify({
+      jsonrpc: "2.0",
+      id: "focus-legacy",
+      method: "chat.focusSession",
+      params: { sessionId: "normal-session" },
+    }));
+    expect(rpcCalls.length).toBe(rpcCountBeforeFocus);
+    expect(delivered).toContainEqual({ jsonrpc: "2.0", id: "focus-legacy", result: null });
+
+    // 4. Short-handshake submission: user sends from companion chat while unbound ->
+    //    lazily creates "sess-ppt-lazy-1", dispatches chat:userMessage, and as soon as
+    //    MiniApp calls chat.submitTurn, sendCompanionTurn resolves "started" immediately
+    //    WITHOUT waiting for chat.completeUserMessage (eliminating 15s double-send).
+    const submitPromise = sendCompanionTurn("Create Q4 strategy deck");
+    await new Promise(resolve => setTimeout(resolve, 15));
+    const dispatched = delivered.find(
+      item => (item as { type?: string; event?: string }).type === "openbitfun:event"
+        && (item as { event?: string }).event === "chat:userMessage",
+    ) as { payload?: { requestId?: string; sessionId?: string } } | undefined;
+    expect(dispatched?.payload?.sessionId).toBe("sess-ppt-lazy-1");
+    expect(dispatched?.payload?.requestId).toBeTruthy();
+
+    await session.receive(JSON.stringify({
+      jsonrpc: "2.0",
+      id: "submit-1",
+      method: "chat.submitTurn",
+      params: {
+        prompt: "Full PPT prompt",
+        displayText: "Create Q4 strategy deck",
+        sessionId: dispatched?.payload?.sessionId,
+        chatRequestId: dispatched?.payload?.requestId,
+      },
+    }));
+
+    const outcome = await submitPromise;
+    expect(outcome).toBe("started");
+    expect(companionSessionId()).toBe("sess-ppt-lazy-1");
+    expect(companionWorkspaceId()).toBe("ws-assistant");
+    expect(activeSessionId()).toBe("sess-main");
+    expect(activeWorkspaceId()).toBe("ws-main");
+    expect(activeCompanionMiniAppClaim()?.boundSessionId).toBe("sess-ppt-lazy-1");
+
+    // 5. Real cancelTurn and getTurnText round-trip to backend RPCs.
+    await session.receive(JSON.stringify({
+      jsonrpc: "2.0",
+      id: "cancel-1",
+      method: "chat.cancelTurn",
+      params: { sessionId: "sess-ppt-lazy-1", turnId: "turn-ppt-1" },
+    }));
+    expect(delivered).toContainEqual({
+      jsonrpc: "2.0",
+      id: "cancel-1",
+      result: { sessionId: "sess-ppt-lazy-1", turnId: "turn-ppt-1", method: "cancelled" },
+    });
+
+    await session.receive(JSON.stringify({
+      jsonrpc: "2.0",
+      id: "text-1",
+      method: "chat.getTurnText",
+      params: { sessionId: "sess-ppt-lazy-1", turnId: "turn-ppt-1" },
+    }));
+    expect(delivered).toContainEqual({
+      jsonrpc: "2.0",
+      id: "text-1",
+      result: { text: "Deck ready", terminalStatus: "completed" },
+    });
+
+    // 6. Switching to a topic with an existing normal session binds directly to it.
+    resolveStatus = "found";
+    resolveSessionId = "sess-existing-7";
+    await session.receive(JSON.stringify({
+      jsonrpc: "2.0",
+      id: "bind-found",
+      method: "chat.bind",
+      params: { scopeId: "deck-existing", sessionId: "sess-existing-7" },
+    }));
+    expect(companionSessionId()).toBe("sess-existing-7");
+    expect(companionMissingSessionNotice()).toBe(false);
+    expect(activeSessionId()).toBe("sess-main");
+  } finally {
+    hooks.unbind?.();
+    closeMiniAppCompanionChat();
+    activeWorkspaceKey.set(prevMainWsKey);
+    activeSessionId.set(prevMainSessionId);
+    await session.close();
+  }
+});
+
+test("sidebar auxPane MiniApp attaches to owning pane and degrades loudly on remote workspaces", async () => {
+  const {
+    createNormalSessionChatHooks,
+    detachMiniAppChat,
+    reattachMiniAppChat,
+    sidebarMiniAppLinkState,
+  } = await import("../src/miniAppChatBridge");
+  const {
+    activeSessionId,
+    activeWorkspaceKey,
+    auxOwnerPane,
+    auxPaneOpen,
+    auxPaneTab,
+    workspaces,
+  } = await import("../src/state");
+
+  const prevWorkspaces = workspaces();
+  const prevWsKey = activeWorkspaceKey();
+  const prevSessionId = activeSessionId();
+  const prevAuxOpen = auxPaneOpen();
+  const prevAuxTab = auxPaneTab();
+  const prevOwner = auxOwnerPane();
+
+  const hooks = createNormalSessionChatHooks({
+    appId: "builtin-ppt-live",
+    appName: () => "PPT Live",
+    deviceId: () => "",
+    hostMode: () => "sidebar",
+    getSession: () => null,
+  });
+
+  try {
+    workspaces.set([
+      { id: "ws-local", name: "Local Repo", rootPath: "/work/local", workspaceKind: "normal" },
+      { id: "ws-remote", name: "SSH Prod", rootPath: "/srv/prod", workspaceKind: "remote", sshHost: "prod.example" },
+    ]);
+    auxPaneOpen.set(true);
+    auxPaneTab.set("space");
+    auxOwnerPane.set(0);
+    hooks.bind?.({ scopeId: "deck-1", title: "PPT Live" }, {
+      status: "unbound",
+      sessionId: null,
+      workspaceId: "ws-local",
+      workspacePath: "/work/local",
+    });
+
+    // Local workspace session -> linked, supports detach & reattach.
+    activeWorkspaceKey.set({ deviceId: "", workspaceId: "ws-local" });
+    activeSessionId.set("sess-local-1");
+    expect(sidebarMiniAppLinkState(0)?.kind).toBe("linked");
+
+    detachMiniAppChat();
+    expect(sidebarMiniAppLinkState(0)?.kind).toBe("detached");
+
+    reattachMiniAppChat();
+    expect(sidebarMiniAppLinkState(0)?.kind).toBe("linked");
+
+    // Remote SSH workspace -> explicitly marked incompatible (never silently passes local paths).
+    activeWorkspaceKey.set({ deviceId: "", workspaceId: "ws-remote" });
+    activeSessionId.set("sess-remote-1");
+    const remoteState = sidebarMiniAppLinkState(0);
+    expect(remoteState?.kind).toBe("incompatible");
+    if (remoteState?.kind === "incompatible") {
+      expect(remoteState.reason).toBe("remote_workspace");
+    }
+  } finally {
+    hooks.unbind?.();
+    workspaces.set(prevWorkspaces);
+    activeWorkspaceKey.set(prevWsKey);
+    activeSessionId.set(prevSessionId);
+    auxPaneOpen.set(prevAuxOpen);
+    auxPaneTab.set(prevAuxTab);
+    auxOwnerPane.set(prevOwner);
+  }
+});

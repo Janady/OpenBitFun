@@ -103,7 +103,27 @@ export interface SpaceAgentEntry {
 
 export type SpaceChatHostMode = "standalone" | "sidebar";
 
+export interface SpaceChatBindResolution {
+  status: "unbound" | "found" | "missing";
+  sessionId: string | null;
+  workspaceId: string | null;
+  workspacePath: string;
+  isRemoteWorkspace?: boolean;
+  sessionName?: string;
+}
+
+export interface SpaceChatSubmitTarget {
+  sessionId?: string;
+  workspaceId?: string;
+  scopeId?: string;
+  title?: string;
+  workspaceSubdir?: string;
+  createIfMissing?: boolean;
+}
+
 export interface SpaceWindowChatHooks {
+  bind?(params: Record<string, unknown>, resolved: SpaceChatBindResolution): void;
+  unbind?(): void;
   claim(params: Record<string, unknown>): void;
   focusSession(sessionId: string): Promise<void>;
   release(): void;
@@ -113,7 +133,12 @@ export interface SpaceWindowChatHooks {
   open?(params: Record<string, unknown>): Promise<unknown> | unknown;
   toggle?(params: Record<string, unknown>): Promise<unknown> | unknown;
   close?(): void;
+  /** Optional legacy front-end handler; when omitted, `chat.sendMessage` submits directly via backend `chat.submitTurn`. */
   sendMessage?(params: Record<string, unknown>): Promise<unknown>;
+  acceptHandoff?(requestId: string | null): void;
+  resolveSubmitTarget?(params: Record<string, unknown>): SpaceChatSubmitTarget;
+  onTurnSubmitted?(result: Record<string, unknown>, params: Record<string, unknown>): void;
+  onSessionCreated?(result: Record<string, unknown>): void;
   getHostMode?(): SpaceChatHostMode;
   acceptedRun?(result: unknown, requestId: string | null): void;
   getRequestId?(): string | null;
@@ -278,6 +303,16 @@ export class SpaceFrameSession {
   /** Loads the compact chat snapshot for a session owned by this window instance. */
   loadChatSnapshot(sessionId: string): Promise<unknown> {
     return this.call("chatSnapshot", { sessionId });
+  }
+
+  /** Resolves a persisted normal session on the Space's device via backend `chat.resolveSession`. */
+  resolveBoundChatSession(params: Record<string, unknown>): Promise<unknown> {
+    return this.call("rpc", { method: "chat.resolveSession", params });
+  }
+
+  /** Creates a visible normal session with persistent `miniappBinding` on the Space's device. */
+  createBoundChatSession(params: Record<string, unknown>): Promise<unknown> {
+    return this.call("rpc", { method: "chat.createSession", params });
   }
 
   /** Cancels an active MiniApp agent turn for this window instance. */
@@ -610,6 +645,97 @@ export class SpaceFrameSession {
         const assertCurrent = () => {
           if (generation !== this.generation) throw new Error("MiniApp content view changed");
         };
+        if (method === "chat.bind") {
+          const claim = ++this.composerGeneration;
+          const binding = ++this.bindingGeneration;
+          const rawResolved = (await this.call("rpc", {
+            method: "chat.resolveSession",
+            params: {
+              ...(typeof params.sessionId === "string" && params.sessionId.trim() ? { sessionId: params.sessionId.trim() } : {}),
+              ...(typeof params.scopeId === "string" && params.scopeId.trim() ? { scopeId: params.scopeId.trim() } : {}),
+              ...(typeof params.workspaceId === "string" && params.workspaceId.trim() ? { workspaceId: params.workspaceId.trim() } : {}),
+            },
+          })) as Record<string, unknown> | null;
+          assertCurrent();
+          if (claim !== this.composerGeneration || binding !== this.bindingGeneration) {
+            throw new Error("MiniApp chat binding changed");
+          }
+          const rawStatus = text(rawResolved?.status);
+          const resolved: SpaceChatBindResolution = {
+            status: rawStatus === "found" || rawStatus === "missing" ? rawStatus : "unbound",
+            sessionId: typeof rawResolved?.sessionId === "string" && rawResolved.sessionId ? rawResolved.sessionId : null,
+            workspaceId: typeof rawResolved?.workspaceId === "string" && rawResolved.workspaceId ? rawResolved.workspaceId : null,
+            workspacePath: text(rawResolved?.workspacePath),
+            isRemoteWorkspace: rawResolved?.isRemoteWorkspace === true,
+            ...(typeof rawResolved?.sessionName === "string" ? { sessionName: rawResolved.sessionName } : {}),
+          };
+          if (this.deps.chat.bind) {
+            this.deps.chat.bind(params, resolved);
+          } else {
+            this.deps.chat.claim(params);
+          }
+          reply({
+            ...resolved,
+            hostMode: this.deps.chat.getHostMode?.() ?? "standalone",
+          });
+          return;
+        }
+        if (method === "chat.unbind") {
+          this.composerGeneration += 1;
+          this.bindingGeneration += 1;
+          if (this.deps.chat.unbind) this.deps.chat.unbind();
+          else this.deps.chat.release();
+          reply(null);
+          return;
+        }
+        if (method === "chat.resolveSession") {
+          const result = await this.call("rpc", { method: "chat.resolveSession", params });
+          assertCurrent();
+          reply(result ?? null);
+          return;
+        }
+        if (method === "chat.createSession") {
+          const result = (await this.call("rpc", { method: "chat.createSession", params })) as Record<string, unknown> | null;
+          assertCurrent();
+          if (result && typeof result === "object") {
+            this.deps.chat.onSessionCreated?.(result);
+          }
+          reply(result ?? null);
+          return;
+        }
+        if (method === "chat.submitTurn") {
+          const reqId = typeof params.chatRequestId === "string" ? params.chatRequestId : null;
+          this.deps.chat.acceptHandoff?.(reqId);
+          const target = this.deps.chat.resolveSubmitTarget?.(params) ?? {};
+          const submitParams: Record<string, unknown> = {
+            ...params,
+            ...(target.sessionId ? { sessionId: target.sessionId } : {}),
+            ...(target.workspaceId ? { workspaceId: target.workspaceId } : {}),
+            ...(target.scopeId ? { scopeId: target.scopeId } : {}),
+            ...(target.title ? { title: target.title } : {}),
+            ...(target.workspaceSubdir ? { workspaceSubdir: target.workspaceSubdir } : {}),
+            ...(target.createIfMissing !== undefined ? { createIfMissing: target.createIfMissing } : {}),
+          };
+          const result = (await this.call("rpc", { method: "chat.submitTurn", params: submitParams })) as Record<string, unknown> | null;
+          assertCurrent();
+          if (result && typeof result === "object") {
+            this.deps.chat.onTurnSubmitted?.(result, submitParams);
+          }
+          reply(result ?? null);
+          return;
+        }
+        if (method === "chat.cancelTurn") {
+          const result = await this.call("rpc", { method: "chat.cancelTurn", params });
+          assertCurrent();
+          reply(result ?? null);
+          return;
+        }
+        if (method === "chat.getTurnText") {
+          const result = await this.call("rpc", { method: "chat.getTurnText", params });
+          assertCurrent();
+          reply(result ?? null);
+          return;
+        }
         if (method === "chat.claimComposer") {
           const claim = ++this.composerGeneration;
           await this.call("rpc", { method: "authorizeLocal", params: { action: method } });
@@ -620,14 +746,17 @@ export class SpaceFrameSession {
           return;
         }
         if (method === "chat.focusSession") {
+          const sessionId = text(params.sessionId);
           const binding = ++this.bindingGeneration;
-          await this.call("rpc", {
-            method: "authorizeLocal",
-            params: { action: method, sessionId: params.sessionId },
-          });
-          assertCurrent();
-          if (binding !== this.bindingGeneration) throw new Error("MiniApp chat binding changed");
-          await this.deps.chat.focusSession(text(params.sessionId));
+          if (sessionId !== "normal-session") {
+            await this.call("rpc", {
+              method: "authorizeLocal",
+              params: { action: method, sessionId },
+            });
+            assertCurrent();
+            if (binding !== this.bindingGeneration) throw new Error("MiniApp chat binding changed");
+          }
+          await this.deps.chat.focusSession(sessionId);
           assertCurrent();
           reply(null);
           return;
@@ -676,23 +805,44 @@ export class SpaceFrameSession {
           return;
         }
         if (method === "chat.sendMessage") {
-          const auth = await this.call("rpc", {
-            method: "authorizeLocal",
-            params: {
-              action: method,
-              ...(Array.isArray(params.contextFiles) ? { contextFiles: params.contextFiles } : {}),
-            },
-          });
+          const reqId = typeof params.chatRequestId === "string" ? params.chatRequestId : null;
+          this.deps.chat.acceptHandoff?.(reqId);
+          if (this.deps.chat.sendMessage) {
+            const auth = await this.call("rpc", {
+              method: "authorizeLocal",
+              params: {
+                action: method,
+                ...(Array.isArray(params.contextFiles) ? { contextFiles: params.contextFiles } : {}),
+              },
+            });
+            assertCurrent();
+            const writtenContextFiles =
+              auth && typeof auth === "object" && Array.isArray((auth as Record<string, unknown>).contextFiles)
+                ? (auth as Record<string, unknown>).contextFiles
+                : undefined;
+            const result = await this.deps.chat.sendMessage(
+              writtenContextFiles ? { ...params, writtenContextFiles } : params,
+            );
+            assertCurrent();
+            reply(result ?? null);
+            return;
+          }
+          const target = this.deps.chat.resolveSubmitTarget?.(params) ?? {};
+          const submitParams: Record<string, unknown> = {
+            ...params,
+            prompt: params.prompt ?? params.text,
+            ...(target.sessionId ? { sessionId: target.sessionId } : {}),
+            ...(target.workspaceId ? { workspaceId: target.workspaceId } : {}),
+            ...(target.scopeId ? { scopeId: target.scopeId } : {}),
+            ...(target.title ? { title: target.title } : {}),
+            ...(target.workspaceSubdir ? { workspaceSubdir: target.workspaceSubdir } : {}),
+            ...(target.createIfMissing !== undefined ? { createIfMissing: target.createIfMissing } : {}),
+          };
+          const result = (await this.call("rpc", { method: "chat.submitTurn", params: submitParams })) as Record<string, unknown> | null;
           assertCurrent();
-          if (!this.deps.chat.sendMessage) throw new Error("chat.sendMessage is unavailable in this host");
-          const writtenContextFiles =
-            auth && typeof auth === "object" && Array.isArray((auth as Record<string, unknown>).contextFiles)
-              ? (auth as Record<string, unknown>).contextFiles
-              : undefined;
-          const result = await this.deps.chat.sendMessage(
-            writtenContextFiles ? { ...params, writtenContextFiles } : params,
-          );
-          assertCurrent();
+          if (result && typeof result === "object") {
+            this.deps.chat.onTurnSubmitted?.(result, submitParams);
+          }
           reply(result ?? null);
           return;
         }

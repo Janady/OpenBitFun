@@ -34,10 +34,21 @@ export interface WorkspaceRecord {
   lastAccessed?: number;
 }
 
+export interface MiniAppSessionBindingMetadata {
+  appId: string;
+  scopeId?: string;
+  title?: string;
+  workspaceSubdir?: string;
+}
+
 export interface SessionSummary {
   sessionId: string;
   sessionName: string;
-  customMetadata?: { importedFrom?: string; externalHistoryMode?: string };
+  customMetadata?: {
+    importedFrom?: string;
+    externalHistoryMode?: string;
+    miniappBinding?: MiniAppSessionBindingMetadata;
+  };
   createdAt?: number;
   /** Real Rust `SessionMetadata.lastActiveAt` timestamp (ms). */
   lastActiveAt?: number;

@@ -706,6 +706,7 @@ const secondaryTurnSlot: SessionTurnSlot = {
   selectSession: (sessionId, deviceId, workspaceId) => selectSecondarySession(sessionId, deviceId, workspaceId),
   loadTurns: (sessionId, options) => loadSecondaryTurns(sessionId, options),
   clearStreamedText: clearSecondaryStreamedText,
+  allowMiniAppIntercept: true,
   stopping: stoppingSecondaryTurn,
 };
 
