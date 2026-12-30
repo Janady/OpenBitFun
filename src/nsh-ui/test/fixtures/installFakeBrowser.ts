@@ -39,13 +39,18 @@ installBrowserViewDriver({
         events.message("openbitfun:location-change");
       },
     );
-    host.on<{ label: string; message: string; code?: string; url?: string }>(
+    host.on<{ label: string; message: string; code?: string }>(
       "openbitfun.fakeError",
       error => {
         if (error.label !== label) return;
-        events.error({ message: error.message, code: error.code, url: error.url });
+        events.error(error);
       },
     );
+    host.on<{ label: string; url: string; navigation?: boolean }>("openbitfun.fakeDownload", event => {
+      if (event.label !== label) return;
+      if (event.navigation) events.loadStart({ ...facts(true), url: event.url });
+      else events.download(event.url);
+    });
     let fakeTitle = "";
     let fakeNavBack: boolean | null = null;
     let fakeNavForward: boolean | null = null;

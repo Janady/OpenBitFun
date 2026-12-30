@@ -170,7 +170,8 @@ export interface BrowserNavigationFacts {
 export interface BrowserPageEvents {
   loadStart(facts: BrowserNavigationFacts): void;
   load(facts: BrowserNavigationFacts): void;
-  error(error: { message: string; code?: string; url?: string }): void;
+  error(error: { message: string; code?: string }): void;
+  download(url: string): void;
   navigationState(facts: BrowserNavigationFacts): void;
   message(data: string): void;
 }
@@ -479,14 +480,17 @@ export const BROWSER_LOCATION_OBSERVER = `(() => {
   } catch {}
 })();`;
 
-function blockedNavigationUrl(error: { message: string; url?: string }): string {
-  if (typeof error.url === "string" && error.url.trim()) return error.url.trim();
-  const match = /^navigation to (\S+) is not granted$/i.exec(error.message.trim());
-  return match?.[1] ?? "";
-}
-
 /** The events of one page's web view. */
 export function browserPageEvents(label: string): BrowserPageEvents {
+  // A navigation converted to a download leaves the previous document in place.
+  let committed: BrowserNavigationFacts | null = null;
+  function navigation(facts: BrowserNavigationFacts) {
+    const url = facts.url || pageOf(label)?.url || "";
+    const next = { ...facts, url };
+    if (!facts.loading) committed = next;
+    updatePage(label, next);
+    if (presentedLabel() === label && url && !facts.loading) browserAddress.set(url);
+  }
   // Page messages are untrusted hints. Read the top frame ourselves and
   // leave changes of origin or credentials to native navigation events.
   let readingLocation = false;
@@ -540,8 +544,7 @@ export function browserPageEvents(label: string): BrowserPageEvents {
         canGoBack === page.canGoBack &&
         canGoForward === page.canGoForward
       ) return;
-      updatePage(label, { url: next.href, title, canGoBack, canGoForward });
-      if (presentedLabel() === label && urlChanged) browserAddress.set(next.href);
+      navigation({ url: next.href, title, canGoBack, canGoForward, loading: false });
     } catch {
       // A document navigation or closing the view can abort the read.
     } finally {
@@ -560,26 +563,23 @@ export function browserPageEvents(label: string): BrowserPageEvents {
       reportPageLoad(label, "started", { url: facts.url });
     },
     load: facts => {
-      updatePage(label, {
-        url: facts.url,
-        title: facts.title,
-        loading: false,
-        canGoBack: facts.canGoBack,
-        canGoForward: facts.canGoForward,
-      });
-      if (presentedLabel() === label && facts.url) browserAddress.set(facts.url);
+      navigation({ ...facts, loading: false });
       reportPageLoad(label, "finished", { url: facts.url, title: facts.title });
+    },
+    download: url => {
+      // WebKit suppresses the cancelled navigation's error. Settle only a
+      // matching load, leaving unrelated downloads and the old page alone.
+      const page = pageOf(label);
+      if (!page?.loading || !url || page.url.split("#", 1)[0] !== url.split("#", 1)[0]) return;
+      if (committed) navigation(committed);
+      else updatePage(label, { loading: false });
+      reportPageLoad(label, "failed", { url: committed?.url ?? page.url, error: "Navigation became a download" });
     },
     error: error => {
       const page = pageOf(label);
       if (error.code === "ERR_ACCESS_DENIED" && page && !page.loading) {
-        const blocked = blockedNavigationUrl(error);
-        if (/^mailto:/i.test(blocked)) {
-          void openUrl(blocked).catch(() => {
-            if (presentedLabel() === label) browserNotice.set(tr("browser.unsupportedScheme"));
-          });
-          return;
-        }
+        // The page (including a hidden agent page) can trigger this without
+        // user interaction. A rejected navigation never opens an external app.
         if (presentedLabel() === label) browserNotice.set(tr("browser.unsupportedScheme"));
         return;
       }
@@ -587,16 +587,7 @@ export function browserPageEvents(label: string): BrowserPageEvents {
       updatePage(label, { loading: false, error: message });
       reportPageLoad(label, "failed", { url: page?.url ?? "", error: message });
     },
-    navigationState: facts => {
-      updatePage(label, {
-        url: facts.url || pageOf(label)?.url || "",
-        title: facts.title,
-        loading: facts.loading,
-        canGoBack: facts.canGoBack,
-        canGoForward: facts.canGoForward,
-      });
-      if (presentedLabel() === label && facts.url && !facts.loading) browserAddress.set(facts.url);
-    },
+    navigationState: navigation,
   };
 }
 

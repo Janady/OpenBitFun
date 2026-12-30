@@ -254,6 +254,20 @@ function BrowserPageView(props: { page: () => BrowserPage }) {
 
   const presented = () =>
     Boolean(browserViewport()) && presentedLabel() === label && !browserOccluded() && !htmlPreview();
+  // Listening opts a page into saving downloads. Hidden pages start without
+  // a listener, but removing one during a transfer would cancel it in NSH.
+  const transfers = new Set<string>();
+  const downloading = signal(false);
+  const onDownload = (download: WebViewDownload) => {
+    if (download.state === "started") {
+      transfers.add(download.id);
+      events.download(download.url);
+    } else {
+      transfers.delete(download.id);
+    }
+    downloading.set(transfers.size > 0);
+    notifyBrowserDownload(download);
+  };
 
   // Blur an off-screen/occluded WebView so a native WebView2/WKWebView cannot trap keyboard focus.
   effect(() => {
@@ -302,9 +316,9 @@ function BrowserPageView(props: { page: () => BrowserPage }) {
         onMessage={event => events.message(event.data)}
         onLoadStart={event => events.loadStart(facts(event))}
         onLoad={event => events.load(facts(event))}
-        onError={event => events.error(event as { message: string; code?: string; url?: string })}
+        onError={event => events.error(event)}
         onNavigationStateChange={event => events.navigationState(facts(event))}
-        onDownload={notifyBrowserDownload}
+        onDownload={presented() || downloading() ? onDownload : undefined}
       />
     </View>
   );

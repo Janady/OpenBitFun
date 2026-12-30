@@ -244,6 +244,12 @@ test("the address and browser.state follow in-page navigation without a new page
   await location("https://example.org/#section", hidden);
   expect(await state(hidden)).toMatchObject({ url: "https://example.org/#section", presented: false });
   expect(app.value("browser-address")).toBe(article);
+  const mailto = "mailto:example@example.org";
+  await app.host.send("openbitfun.fakeError", {
+    label: hidden, code: "ERR_ACCESS_DENIED", message: `navigation to ${mailto} is not granted`, url: mailto,
+  });
+  expect(app.openedUrls()).toEqual([]);
+  expect(app.shows("browser-notice")).toBe(false);
 
   // A route change during an edit updates the page, leaving the draft intact.
   await app.press("Clear address");
@@ -257,11 +263,13 @@ test("the address and browser.state follow in-page navigation without a new page
 
   await app.press("Clear address");
   await app.press("browser-more");
-  await location(article);
+  await app.host.send("openbitfun.fakeLocation", { label, url: article, title: "Article", canGoBack: true, canGoForward: true });
   await app.waitUntil(() => app.value("browser-address") === article);
 
   // An in-page route change unlocks the Back button and updates the title.
   expect(app.enabled("browser-back")).toBe(true);
+  expect(app.enabled("browser-forward")).toBe(true);
+  expect(await state()).toMatchObject({ title: "Article" });
 
   // Clicking a blocked external-scheme link (e.g. bilibili://) on an already-loaded
   // page shows a notice instead of marking the healthy page as failed.
@@ -274,6 +282,33 @@ test("the address and browser.state follow in-page navigation without a new page
   await app.waitFor("browser-notice");
   expect(app.shows("browser-page-error")).toBe(false);
   expect(reports(wire, label).some(report => report.event === "failed")).toBe(false);
+});
+
+test("an attachment ends only its own pending page load and restores the displayed document", async () => {
+  const wire = browserBackendHost();
+  const app = await open("./fixtures/browserApp.tsx", { ...DESKTOP, host: { handlers: wire.handlers } });
+  await openSession(app, "NSH skeleton");
+  await openToolScene(app, "browser");
+  await app.waitUntil(() => wire.invokes.some(call => call.command === "browser_webview_create"));
+  await pump(app, wire);
+  const label = "embedded-browser-view-1";
+  await app.waitUntil(() => reports(wire, label).some(report => report.event === "finished"));
+  const article = "https://openbitfun.com/article";
+  await app.host.send("openbitfun.fakeLocation", { label, url: article, title: "Article" });
+  await app.waitUntil(() => app.value("browser-address") === article);
+  const url = "https://example.org/file.zip";
+  await app.host.send("openbitfun.fakeDownload", { label, url, navigation: true });
+  await app.waitFor("browser-stop");
+  await app.host.send("openbitfun.fakeDownload", { label, url: "blob:https://example.org/image" });
+  expect(app.shows("browser-stop")).toBe(true);
+  await app.host.send("openbitfun.fakeDownload", { label, url });
+  await app.waitFor("browser-reload");
+  expect(app.value("browser-address")).toBe(article);
+  expect(app.shows("browser-page-error")).toBe(false);
+  expect(reports(wire, label).map(report => report.event)).toEqual(["started", "finished", "started", "failed"]);
+  expect(reports(wire, label).at(-1)?.url).toBe(article);
+  const [page] = await ask(app, wire, [{ op: "browser.state", args: { label } }]);
+  expect(page.value).toMatchObject({ url: article, loading: false, title: "Article" });
 });
 
 test("an agent's page lives hidden, takes DOM input instead of trusted input, and can be presented", async () => {
