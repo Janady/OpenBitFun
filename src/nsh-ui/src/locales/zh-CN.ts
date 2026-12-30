@@ -4841,6 +4841,8 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "device.ssh": "SSH 连接",
   "device.remoteDesktop": "远程桌面",
   "remoteDesktop.connecting": "正在连接 {{device}} 的远程桌面…",
+  "remoteDesktop.connectingToast": "正在连接 {{device}} 的远程桌面…",
+  "remoteDesktop.connectingToastGeneric": "正在连接远程桌面…",
   "remoteDesktop.connectFailed": "无法连接远程桌面",
   "remoteDesktop.lockAndDisconnect": "锁屏并断开",
   "remoteDesktop.lockConfirm": "锁定 {{device}} 并结束本次连接？未完成的文件传输会停止，之后可能需要有人在电脑前解锁。",

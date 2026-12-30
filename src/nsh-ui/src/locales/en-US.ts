@@ -4842,6 +4842,8 @@ export const enUSMessages = {
   "device.ssh": "SSH connections",
   "device.remoteDesktop": "Remote desktop",
   "remoteDesktop.connecting": "Connecting to {{device}}…",
+  "remoteDesktop.connectingToast": "Connecting to remote desktop on {{device}}…",
+  "remoteDesktop.connectingToastGeneric": "Connecting to remote desktop…",
   "remoteDesktop.connectFailed": "Couldn't connect to remote desktop",
   "remoteDesktop.lockAndDisconnect": "Lock and disconnect",
   "remoteDesktop.lockConfirm": "Lock {{device}} and end this session? Unfinished transfers will stop. You may need someone at the computer to unlock it again.",
