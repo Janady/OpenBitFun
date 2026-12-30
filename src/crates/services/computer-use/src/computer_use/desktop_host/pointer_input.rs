@@ -13,6 +13,7 @@ use super::macos;
 #[cfg(target_os = "windows")]
 use super::windows_input;
 use super::{InputReadiness, NativeComputerUseHost, PointerMap};
+#[cfg(target_os = "macos")]
 use crate::computer_use::macos_bg_input::BgDragParams;
 #[cfg(not(target_os = "windows"))]
 use enigo::Coordinate;

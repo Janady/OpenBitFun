@@ -19,8 +19,8 @@ use super::LINUX_LEGACY_AX_UNAVAILABLE;
 use super::{require_macos_background_input, resolve_pid_macos};
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use super::{CachedInteractiveView, CachedVisualMarkView};
-use crate::computer_use::macos_bg_input::BgClickChromiumParams;
-use crate::computer_use::macos_bg_input::BgDragParams;
+#[cfg(target_os = "macos")]
+use crate::computer_use::macos_bg_input::{BgClickChromiumParams, BgDragParams};
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use log::warn;
 use openbitfun_agent_tools::computer_use_host::error::{OpenBitFunError, OpenBitFunResult};
