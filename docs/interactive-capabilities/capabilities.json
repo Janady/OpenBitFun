@@ -4,7 +4,7 @@
   "title": "OpenBitFun Playbook",
   "origin": "https://playbook.openbitfun.com",
   "source": "src/shared/interactive-capabilities/catalog.json",
-  "digest": "dcf42c594320e131bf341be32bd6febc9a6c2390549eddddbd2b6a772116aa33",
+  "digest": "fd78bf068ce3adff9e38e7a1d453cc590de54b2959dde2e5e49a2db9b653b27b",
   "ownerDigest": "2ffa6325fb00682579056836fa4fdc8bf6755e76e97656675d921915117d555f",
   "searchAcceptance": [
     {
@@ -190,10 +190,10 @@
     "features": 24,
     "settings": 24,
     "userFacing": 48,
-    "documentedItems": 363,
+    "documentedItems": 364,
     "controlCoverage": {
       "direct": 142,
-      "delegated": 69,
+      "delegated": 70,
       "interactive": 152,
       "unsupported": 0
     }
@@ -5031,6 +5031,7 @@
         "status-diff",
         "trust-worktrees",
         "stage-reset",
+        "stash",
         "commit",
         "branches",
         "sync",
@@ -5173,6 +5174,51 @@
       "capabilityId": "feature.git",
       "itemIds": [
         "stage-reset"
+      ],
+      "kind": "delegate",
+      "risk": "execute",
+      "executionHost": "workspaceHost",
+      "availability": {
+        "desktop": {
+          "available": true
+        },
+        "cli": {
+          "available": true
+        },
+        "peer": {
+          "available": true,
+          "requiredCapabilities": [
+            "product_control_v1"
+          ]
+        },
+        "remoteControl": {
+          "available": true
+        },
+        "detachedDispatch": {
+          "available": true
+        }
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "delegateTools": [
+        "ExecCommand"
+      ],
+      "presentationTarget": {
+        "kind": "scene",
+        "sceneId": "git"
+      }
+    },
+    {
+      "id": "feature.git:delegate:stash",
+      "capabilityId": "feature.git",
+      "itemIds": [
+        "stash"
       ],
       "kind": "delegate",
       "risk": "execute",
@@ -32357,6 +32403,27 @@
           }
         },
         {
+          "id": "stash",
+          "titleZh": "储藏未提交的改动，稍后恢复或删除",
+          "titleEn": "Stash uncommitted changes, then restore or drop them later",
+          "descriptionZh": "可以带说明储藏全部或选中的文件（含未跟踪文件），查看每条储藏改了什么；恢复时如有冲突，储藏会保留。",
+          "descriptionEn": "Stash everything or selected files with a message, untracked files included, and inspect what each stash changed; a stash that conflicts when restored is kept.",
+          "control": {
+            "kind": "delegate",
+            "tools": [
+              "ExecCommand"
+            ],
+            "workflowZh": [
+              "通过 ExecCommand 运行 git stash push、git stash list 或 git stash show",
+              "用 git stash apply 或 git stash pop 恢复；git stash drop 会丢失改动，需先确认"
+            ],
+            "workflowEn": [
+              "Run git stash push, git stash list, or git stash show through ExecCommand",
+              "Restore with git stash apply or git stash pop; git stash drop loses the changes, so confirm first"
+            ]
+          }
+        },
+        {
           "id": "commit",
           "titleZh": "结合真实改动自动拟定规范提交说明并创建 Git Commit",
           "titleEn": "Generate clear commit messages from actual diffs and create commits after your review",
@@ -32564,6 +32631,8 @@
         "Manage repository trust and create, bind, promote, recreate, or clean up isolated Git worktrees",
         "按文件精准暂存（Stage）、取消暂存或安全重置到指定提交",
         "Stage selected files, unstage changes, or reset to a chosen commit with safety checks",
+        "储藏未提交的改动，稍后恢复或删除",
+        "Stash uncommitted changes, then restore or drop them later",
         "结合真实改动自动拟定规范提交说明并创建 Git Commit",
         "Generate clear commit messages from actual diffs and create commits after your review",
         "查看本地与远端跟踪分支，新建特性分支、切换分支或清理已合并分支",
@@ -32591,6 +32660,10 @@
         "完成暂存、取消暂存和选定提交重置；危险参数仍经过权限与安全检查",
         "Run git add, git restore, or git reset through ExecCommand",
         "Stage, unstage, or reset to a selected commit; risky arguments still pass permission and safety checks",
+        "通过 ExecCommand 运行 git stash push、git stash list 或 git stash show",
+        "用 git stash apply 或 git stash pop 恢复；git stash drop 会丢失改动，需先确认",
+        "Run git stash push, git stash list, or git stash show through ExecCommand",
+        "Restore with git stash apply or git stash pop; git stash drop loses the changes, so confirm first",
         "通过 ExecCommand 先运行 git status 与 git diff",
         "再运行 git commit 创建经用户确认的提交",
         "Run git status and git diff through ExecCommand first",

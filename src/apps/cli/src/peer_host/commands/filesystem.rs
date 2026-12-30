@@ -228,6 +228,56 @@ pub(crate) async fn get_directory_children(
     Ok(json!(directory_nodes_to_json(nodes)))
 }
 
+pub(crate) async fn get_directory_chains(
+    files: &FileSystemService,
+    workspaces: &WorkspaceService,
+    args: &Value,
+) -> Result<Value, String> {
+    let request = request_value(args);
+    let workspace_id = get_string(request, "workspaceId")?;
+    let paths: Vec<String> =
+        serde_json::from_value(request.get("paths").cloned().unwrap_or_default())
+            .map_err(|error| format!("Invalid paths: {error}"))?;
+    let record = workspaces
+        .require_workspace(&workspace_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let chains = files
+        .get_directory_chains_on_connection(paths, record.filesystem_connection_id()?)
+        .await
+        .map_err(|error| format!("Failed to read directory chains: {error}"))?;
+    serde_json::to_value(chains).map_err(|error| error.to_string())
+}
+
+/// Reads the text of the request, not the file: it may hold unsaved edits.
+pub(crate) async fn get_document_outline(args: &Value) -> Result<Value, String> {
+    let request = request_value(args);
+    let path = get_string(request, "path")?;
+    let content = request
+        .get("content")
+        .and_then(Value::as_str)
+        .ok_or("Missing content")?
+        .to_owned();
+    let outline = tokio::task::spawn_blocking(move || {
+        openbitfun_core::service::filesystem::document_outline(&path, &content)
+    })
+    .await
+    .map_err(|error| format!("Failed to read the document outline: {error}"))?;
+    serde_json::to_value(outline).map_err(|error| error.to_string())
+}
+
+pub(crate) async fn build_search_tree(args: &Value) -> Result<Value, String> {
+    let request = request_value(args);
+    let root = get_string(request, "root")?;
+    let files: Vec<openbitfun_core::service::filesystem::SearchTreeFile> =
+        serde_json::from_value(request.get("files").cloned().unwrap_or_default())
+            .map_err(|error| format!("Invalid files: {error}"))?;
+    serde_json::to_value(openbitfun_core::service::filesystem::build_search_tree(
+        &root, &files,
+    ))
+    .map_err(|error| error.to_string())
+}
+
 pub(crate) async fn get_directory_children_paginated(
     files: &FileSystemService,
     workspaces: &WorkspaceService,
@@ -762,6 +812,25 @@ mod tests {
         assert!(children
             .iter()
             .any(|node| node["name"] == "zeta.html" && node["isDirectory"] == false));
+        let chains = get_directory_chains(
+            &files,
+            &workspaces,
+            &json!({"request": {
+                "workspaceId": workspace.id,
+                "paths": [root, temporary.path()],
+            }}),
+        )
+        .await
+        .unwrap();
+        // The workspace holds files beside its only directory.
+        assert_eq!(chains[0]["directories"], json!([]));
+        assert!(get_directory_chains(
+            &files,
+            &workspaces,
+            &json!({"request": {"workspaceId": "missing", "paths": [root]}}),
+        )
+        .await
+        .is_err());
         let mut paginated = args.clone();
         paginated["request"]["offset"] = json!(1);
         paginated["request"]["limit"] = json!(1);
@@ -819,6 +888,34 @@ mod tests {
             .await
             .is_err());
         assert!(get_file_tree(&files, &workspaces, &invalid).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn outline_and_search_tree_answer_from_the_request_alone() {
+        let outline = get_document_outline(&json!({"request": {
+            "path": "/not/on/this/host/a.rs",
+            "content": "struct A;\nimpl A {\n    fn run() {}\n}\n",
+        }}))
+        .await
+        .unwrap();
+        assert_eq!(outline["symbols"][2]["name"], "run");
+        assert_eq!(outline["symbols"][2]["kind"], "method");
+        assert_eq!(outline["symbols"][2]["line"], 3);
+        assert_eq!(outline["symbols"][2]["container"], "A");
+        assert!(get_document_outline(&json!({"request": {"path": "a.rs"}}))
+            .await
+            .is_err());
+
+        let tree = build_search_tree(&json!({"request": {
+            "root": "/work",
+            "files": [{"path": "/work/src/ui/a.ts", "matches": 2}],
+        }}))
+        .await
+        .unwrap();
+        assert_eq!(tree[0]["label"], "src/ui");
+        assert_eq!(tree[0]["matches"], 2);
+        assert!(tree[0].get("file").is_none());
+        assert_eq!(tree[1]["file"], 0);
     }
 
     #[tokio::test]

@@ -635,6 +635,28 @@ pub struct GetDirectoryChildrenRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct GetDirectoryChainsRequest {
+    pub workspace_id: String,
+    pub paths: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GetDocumentOutlineRequest {
+    /// Selects the language; the file itself is not read.
+    pub path: String,
+    pub content: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuildSearchTreeRequest {
+    pub root: String,
+    pub files: Vec<openbitfun_core::service::filesystem::SearchTreeFile>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GetDirectoryChildrenPaginatedRequest {
     #[serde(default, rename = "workspaceId", alias = "workspace_id")]
     pub workspace_id: Option<String>,
@@ -2626,6 +2648,48 @@ pub async fn get_directory_children(
     request: GetDirectoryChildrenRequest,
 ) -> Result<serde_json::Value, String> {
     get_directory_children_response(&state, &request).await
+}
+
+// @backend-command
+pub async fn get_directory_chains(
+    state: State<'_, AppState>,
+    request: GetDirectoryChainsRequest,
+) -> Result<Vec<openbitfun_core::service::filesystem::DirectoryChain>, String> {
+    let record = state
+        .workspace_service
+        .require_workspace(&request.workspace_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let connection = record.filesystem_connection_id()?;
+    state
+        .filesystem_service
+        .get_directory_chains_on_connection(request.paths, connection)
+        .await
+        .map_err(|error| {
+            warn!("Failed to read directory chains: {}", error);
+            format!("Failed to read directory chains: {error}")
+        })
+}
+
+// @backend-command
+pub async fn get_document_outline(
+    request: GetDocumentOutlineRequest,
+) -> Result<openbitfun_core::service::filesystem::DocumentOutline, String> {
+    tokio::task::spawn_blocking(move || {
+        openbitfun_core::service::filesystem::document_outline(&request.path, &request.content)
+    })
+    .await
+    .map_err(|error| format!("Failed to read the document outline: {error}"))
+}
+
+// @backend-command
+pub async fn build_search_tree(
+    request: BuildSearchTreeRequest,
+) -> Result<Vec<openbitfun_core::service::filesystem::SearchTreeRow>, String> {
+    Ok(openbitfun_core::service::filesystem::build_search_tree(
+        &request.root,
+        &request.files,
+    ))
 }
 
 // @backend-command
