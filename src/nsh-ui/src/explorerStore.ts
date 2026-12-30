@@ -5,16 +5,18 @@
 import { cleanup, computed, effect, signal, Storage, untracked } from "nsh";
 import type { TreeItem } from "nsh/base";
 import {
-  toolDeviceScopeKey, toolFleetRoute, toolWorkspaceId, toolWorkspaceRoot,
+  toolDeviceScopeKey, toolScopeSignature, toolWorkspaceId, toolWorkspaceRoot,
 } from "./auxScope";
 import { entryDeviceId, invokeCommand, invokeLocalOwnerCommand } from "./bridge";
 import {
   dirChildren,
+  directoryChains,
   editingContent,
   expandedDirs,
   LARGE_FILE_BYTES,
   loadDirectories,
   openFile,
+  pinDirectoryRoute,
   refreshDirectory,
   searchResults,
   subscribeDirectoryChanges,
@@ -90,19 +92,22 @@ const CHAIN_BATCH = 400;
 /** The host stops a chain here, so its last folder may have an only child. */
 const CHAIN_LIMIT = 32;
 
-const scopeKey = computed(() => JSON.stringify([toolDeviceScopeKey(), toolWorkspaceId()]));
-const chains = signal<{ scope: string; byDirectory: Readonly<Record<string, readonly string[]>> }>({ scope: "", byDirectory: {} });
 /** The device whose host cannot report chains, so the menu can say why. */
 const chainsUnsupportedOn = signal<string | null>(null);
 export const compactFoldersUnsupported = computed(() => chainsUnsupportedOn() === toolDeviceScopeKey());
 
-const activeChains = computed(() =>
-  compactFolders() && chains().scope === scopeKey() ? chains().byDirectory : {});
+const activeChains = computed(() => compactFolders() ? directoryChains() : {});
 
-const probing = new Set<string>();
-const probeAgain = new Set<string>();
-/** The listing a disagreeing chain was last read for, so one answer cannot loop. */
-const probedListing = new Map<string, unknown>();
+// Identical paths on two devices must never share pending reads. A late reply
+// releases only the reads of the scope it was issued in.
+const directoryReads = computed(() => ({
+  scope: toolScopeSignature(),
+  probing: new Set<string>(),
+  probeAgain: new Set<string>(),
+  loadingFolders: new Set<string>(),
+  /** The listing a disagreeing chain was last read for, so one answer cannot loop. */
+  probedListing: new Map<string, unknown>(),
+}));
 
 interface CompactedFolders {
   /** The first folder of a shared row, by the row's own (deepest) folder. */
@@ -144,9 +149,6 @@ export function foldersOfRow(path: string): readonly string[] {
   return head === undefined ? [path] : [head, ...(activeChains()[head] ?? [])];
 }
 
-/** Folders the tree shows only as part of a row, which no listing reports. */
-export const compactedFolderPaths = computed(() => compacted().row);
-
 export function explorerTreeItems(placeholder: (directory: string) => TreeItem): TreeItem[] {
   const listed = dirChildren();
   const known = activeChains();
@@ -168,7 +170,8 @@ export function explorerTreeItems(placeholder: (directory: string) => TreeItem):
 /** Reads the chains of `directories` and applies them once. */
 async function probeChains(directories: readonly string[]): Promise<void> {
   const workspaceId = toolWorkspaceId();
-  const scope = scopeKey();
+  const reads = directoryReads();
+  const { probing, probeAgain } = reads;
   const device = toolDeviceScopeKey();
   const wanted = directories.filter(directory => {
     if (!probing.has(directory)) return true;
@@ -176,6 +179,7 @@ async function probeChains(directories: readonly string[]): Promise<void> {
     return false;
   });
   if (!workspaceId || wanted.length === 0) return;
+  const route = pinDirectoryRoute();
   for (const directory of wanted) probing.add(directory);
   const found: Record<string, readonly string[]> = {};
   try {
@@ -184,22 +188,24 @@ async function probeChains(directories: readonly string[]): Promise<void> {
       // A failure means plain rows, never a wrong tree.
       for (const path of paths) found[path] = [];
       const reply = await invokeCommand<{ path: string; directories: string[] }[]>(
-        "get_directory_chains", { workspaceId, paths }, toolFleetRoute());
+        "get_directory_chains", { workspaceId, paths }, route);
+      if (!route.isCurrent() || directoryReads() !== reads) return;
       for (const chain of Array.isArray(reply) ? reply : []) {
         if (typeof chain?.path === "string" && Array.isArray(chain.directories)) found[chain.path] = chain.directories;
       }
     }
   } catch (error) {
+    if (!route.isCurrent() || directoryReads() !== reads) return;
     if (isCommandUnavailable(error, "get_directory_chains")) chainsUnsupportedOn.set(device);
     else console.warn("Failed to read directory chains", error);
+  } finally {
+    for (const directory of wanted) probing.delete(directory);
   }
-  for (const directory of wanted) probing.delete(directory);
-  if (scope !== scopeKey()) return;
-  const current = chains().scope === scope ? chains().byDirectory : {};
+  const current = directoryChains();
   const changed = Object.entries(found).filter(([path, chain]) =>
     current[path] === undefined || current[path].join("\0") !== chain.join("\0"));
   if (changed.length > 0) {
-    chains.set({ scope, byDirectory: { ...current, ...Object.fromEntries(changed) } });
+    directoryChains.set({ ...current, ...Object.fromEntries(changed) });
     keepExpanded(changed.map(([path]) => path));
   }
   const again = wanted.filter(directory => probeAgain.delete(directory));
@@ -221,6 +227,7 @@ function keepExpanded(heads: readonly string[]): void {
 /** Whether a listing disagrees with the chain that runs through it. */
 function chainIsStale(head: string, chain: readonly string[]): boolean {
   const listed = dirChildren();
+  const { probedListing } = directoryReads();
   return [head, ...chain].some((directory, index) => {
     const entries = listed[directory];
     if (!entries || index >= CHAIN_LIMIT) return false;
@@ -230,8 +237,6 @@ function chainIsStale(head: string, chain: readonly string[]): boolean {
     return true;
   });
 }
-
-const loadingFolders = new Set<string>();
 
 /** Opens every folder of a row; the folder it shows is read again if it was read before. */
 export function openExplorerRow(row: string): void {
@@ -252,6 +257,7 @@ export function watchDirectoryChains(): void {
   // its own only now that its chain split or folders stopped sharing rows.
   effect(() => {
     const listed = dirChildren();
+    const { loadingFolders } = directoryReads();
     const open = new Set(expandedDirs());
     const unread = Object.values(listed).flat()
       .filter(entry => entry.isDirectory)
@@ -263,6 +269,7 @@ export function watchDirectoryChains(): void {
   });
   effect(() => {
     if (!compactFolders() || compactFoldersUnsupported()) return;
+    const { probing } = directoryReads();
     const known = activeChains();
     const wanted: string[] = [];
     for (const entries of Object.values(dirChildren())) {
@@ -283,18 +290,16 @@ export function watchDirectoryChains(): void {
       .map(([head]) => head);
     if (affected.length > 0) void probeChains(affected);
   }));
-  effect(() => {
-    scopeKey();
-    probedListing.clear();
-  });
 }
 
 /** Refresh: reads the root again, and every chain, whose folders no listing covers. */
 export async function refreshExplorer(): Promise<void> {
   chainsUnsupportedOn.set(null);
+  const route = pinDirectoryRoute();
+  const reads = directoryReads();
   const known = Object.keys(activeChains());
   await refreshDirectory(toolWorkspaceRoot());
-  if (known.length > 0) await probeChains(known);
+  if (known.length > 0 && route.isCurrent() && reads === directoryReads()) await probeChains(known);
 }
 
 // ── Outline ─────────────────────────────────────────────────────────────────
@@ -327,7 +332,7 @@ const outlineSource = computed<{ key: string; path: string } | { empty: string }
   if (!file) return { empty: tr("outline.noFile") };
   if (file.kind !== "code" && file.kind !== "markdown" && file.kind !== "text") return { empty: tr("outline.notText") };
   if (file.large) return { empty: tr("outline.tooLarge") };
-  return { key: JSON.stringify([scopeKey(), file.path]), path: file.path };
+  return { key: JSON.stringify([toolScopeSignature(), file.path]), path: file.path };
 });
 
 const currentOutline = computed(() => {
@@ -352,7 +357,7 @@ export const outlineLoading = computed(() => "key" in outlineSource() && current
 export interface OutlineRow extends OutlineSymbol {
   /** Position among all symbols of the document. */
   index: number;
-  /** The names from the outermost symbol to this one: how a fold survives edits. */
+  /** Identity for fold state, independent of the line number. */
   path: string;
   folder: boolean;
   folded: boolean;
@@ -362,11 +367,14 @@ const outlineSymbols = computed<OutlineRow[]>(() => {
   const answer = currentOutline();
   if (!answer) return [];
   const folded = foldedSymbols().get(answer.key);
-  const names: string[] = [];
+  const occurrences = new Map<string, number>();
   return answer.symbols.map((symbol, index) => {
-    names.length = symbol.depth;
-    names.push(symbol.name);
-    const path = names.join("\u001f");
+    // Repeated headings and overloads fold independently. Keep the key bounded
+    // even for deeply nested symbols by using the immediate container.
+    const key = JSON.stringify([symbol.container, symbol.kind, symbol.name]);
+    const occurrence = occurrences.get(key) ?? 0;
+    occurrences.set(key, occurrence + 1);
+    const path = `${key}:${occurrence}`;
     return {
       ...symbol, index, path,
       folder: (answer.symbols[index + 1]?.depth ?? 0) > symbol.depth,

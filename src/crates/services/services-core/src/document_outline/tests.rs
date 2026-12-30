@@ -480,6 +480,21 @@ fn latex_sections_nest_by_their_level() {
 }
 
 #[test]
+fn long_unicode_headings_have_bounded_labels_and_containers() {
+    let text = format!("# {}\n{}", "标题".repeat(1_000), "## Usage\n".repeat(100));
+    let outline = document_outline("guide.md", &text);
+    assert_eq!(outline.symbols.len(), 101);
+    assert!(!outline.truncated);
+    let heading = &outline.symbols[0].name;
+    assert!(heading.len() <= MAX_LABEL_BYTES);
+    assert!(heading.ends_with('…'));
+    for child in &outline.symbols[1..] {
+        assert_eq!(child.container.as_ref(), Some(heading));
+        assert_eq!(child.name, "Usage");
+    }
+}
+
+#[test]
 fn crlf_text_fences_and_long_files() {
     let text = "# One\r\n~~~\r\n```\r\n# code\r\n~~~\r\n## Two\r\n";
     let found = document_outline("C:\\docs\\README.MD", text).symbols;

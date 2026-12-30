@@ -51,7 +51,6 @@ import {
 import { canUseLocalFileActions, openFileExternally, revealFileInManager } from "../fileOpenAction";
 import {
   closeExplorerRows,
-  compactedFolderPaths,
   compactFolders,
   compactFoldersUnsupported,
   explorerRowOf,
@@ -110,6 +109,7 @@ import {
   previewKindOf,
   joinPath,
   keepDraftOverDisk,
+  knownDirectoryPaths,
   loadRoot,
   openDiffReview,
   openFile,
@@ -684,19 +684,6 @@ const selectedRow = computed(() => {
 
 /** The expanded directories as a set: tree rows ask once each, per render. */
 const expandedDirSet = computed(() => new Set(expandedDirs()));
-
-/** Every directory the tree knows about, so selecting one never reads it as a file. */
-const knownDirectoryPaths = computed(() => {
-  const directories = new Set<string>();
-  const visit = (entries: ReadonlyArray<{ path: string; isDirectory: boolean }>) => {
-    for (const entry of entries) {
-      if (entry.isDirectory) directories.add(entry.path);
-    }
-  };
-  for (const entries of Object.values(dirChildren())) visit(entries);
-  for (const directory of compactedFolderPaths().keys()) directories.add(directory);
-  return directories;
-});
 
 async function copyText(text: string): Promise<void> {
   try {

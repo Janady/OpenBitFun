@@ -15,6 +15,17 @@ use serde::{Deserialize, Serialize};
 
 /// Symbols listed at most; generated files can hold far more than a list is useful for.
 pub const MAX_OUTLINE_SYMBOLS: usize = 5_000;
+/// A container's label appears once per child in the response. Bound it before
+/// storing it on the parent stack so a long heading cannot multiply the payload.
+const MAX_LABEL_BYTES: usize = 256;
+
+fn display_label(mut label: String) -> String {
+    if label.len() > MAX_LABEL_BYTES {
+        label.truncate(label.floor_char_boundary(MAX_LABEL_BYTES - '…'.len_utf8()));
+        label.push('…');
+    }
+    label
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -345,6 +356,7 @@ pub fn document_outline(path: &str, text: &str) -> DocumentOutline {
         else {
             continue;
         };
+        let name = display_label(name);
         while parents.last().is_some_and(|(outer, ..)| *outer >= level) {
             parents.pop();
         }
@@ -372,7 +384,9 @@ pub fn document_outline(path: &str, text: &str) -> DocumentOutline {
             ) => OutlineSymbolKind::Method,
             _ => kind,
         };
-        let container = container.or_else(|| parent.map(|(_, name, _)| name.clone()));
+        let container = container
+            .map(display_label)
+            .or_else(|| parent.map(|(_, name, _)| name.clone()));
         let depth = parents.len();
         if kind.contains() {
             parents.push((level, name.clone(), kind));

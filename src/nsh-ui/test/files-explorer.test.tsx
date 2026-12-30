@@ -1,7 +1,7 @@
 // The Files explorer on a host that reports folder chains, outlines and search
 // trees, and the same explorer on a host that predates them.
 import { expect, open, test } from "nsh/test";
-import { createBackend, openToolScene } from "./support";
+import { createBackend, fleetDeviceRow, openToolScene } from "./support";
 
 type Row = Record<string, unknown>;
 interface Node { name: string; path: string; isDirectory: boolean; children?: Node[] }
@@ -21,7 +21,7 @@ const FILES = [
 ];
 const CHAIN = ["/repo/src/main", "/repo/src/main/java"];
 
-function filesHost(options: { legacy?: boolean; kind?: string } = {}) {
+function filesHost(options: { legacy?: boolean; kind?: string; outline?: Row[] } = {}) {
   const backend = createBackend({
     openedWorkspaces: [{ id: "workspace-1", name: "OpenBitFun", rootPath: "/repo", workspaceKind: options.kind ?? "local" }],
     files: FILES,
@@ -40,6 +40,7 @@ function filesHost(options: { legacy?: boolean; kind?: string } = {}) {
       case "get_directory_chains":
         return answer((req.paths as string[]).map(path => ({ path, directories: path === "/repo/src" ? state.chain : [] })));
       case "get_document_outline":
+        if (options.outline) return answer({ truncated: false, symbols: options.outline });
         return answer({ truncated: false, symbols: String(req.content).startsWith("class") ? [
           { name: "Panel", kind: "type", line: 1, depth: 0 },
           { name: "open", kind: "method", line: 2, depth: 1, container: "Panel" },
@@ -104,6 +105,102 @@ test("single-child folders share a row that opens, closes and splits up again", 
   await app.waitFor("explorer-row-src/main");
 });
 
+test("creating inside a never-opened compact row uses its deepest folder", async () => {
+  const host = filesHost();
+  const app = await openFiles(host);
+  await app.waitFor("explorer-row-src/main/java");
+  await app.rightClick("explorer-row-src/main/java");
+  await app.press("New file");
+  await app.type("entry-name", "Example.ts");
+  await app.press("Save");
+  await app.waitUntil(() => host.requests("create_file").length > 0);
+  expect(host.requests("create_file")[0]).toMatchObject({ path: "/repo/src/main/java/Example.ts" });
+});
+
+test("deleting a never-opened compact row removes the directory after confirmation", async () => {
+  const host = filesHost();
+  const app = await openFiles(host);
+  await app.waitFor("explorer-row-src/main/java");
+  await app.rightClick("explorer-row-src/main/java");
+  await app.press("Delete");
+  await app.waitFor("file-delete-confirm");
+  expect(host.requests("delete_directory")).toHaveLength(0);
+  await app.press("file-delete-confirm");
+  await app.waitUntil(() => host.requests("delete_directory").length > 0);
+  expect(host.requests("delete_directory")[0]).toMatchObject({ path: "/repo/src/main/java", recursive: true });
+  expect(host.requests("delete_file")).toHaveLength(0);
+});
+
+test("a late refresh cannot send the previous device's paths to another workspace with the same id", async () => {
+  const { backendConnection, installBackendConnection } = await import("../src/bridge");
+  const { dirChildren, directoryChains } = await import("../src/fileStore");
+  const { refreshExplorer } = await import("../src/explorerStore");
+  const { refreshFleetNavigator } = await import("../src/fleetStore");
+  const { activeWorkspaceKey, workspaces } = await import("../src/state");
+  const previous = backendConnection();
+  const workspace = activeWorkspaceKey();
+  const records = workspaces();
+  const targets: string[] = [];
+  let switchAfterFirstBatch = false;
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  installBackendConnection({
+    kind: "websocket",
+    fleet: () => ({ protocol: 1, deviceId: "dev-a", cursorState: {} }),
+    ready: async () => ({ version: null, platform: "linux", dataDir: null }),
+    state: () => "connected",
+    error: () => "",
+    lastSeq: () => null,
+    subscribe: () => () => {},
+    async invoke(command, args) {
+      if (command === "fleet_navigator") return {
+        revision: 1, full: true, removedDeviceIds: [],
+        devices: ["dev-a", "dev-b"].map(device => fleetDeviceRow(device, device, [
+          { workspaceId: "ws", name: "repo", rootPath: "/repo", sessions: [] },
+        ])),
+      };
+      if (command !== "fleet_call") return null;
+      const call = args?.request as { target: string; command: string };
+      if (call.command === "explorer_get_children") {
+        if (targets.length > 0) await pending;
+        return FILES;
+      }
+      if (call.command === "get_directory_chains") {
+        targets.push(call.target);
+        if (switchAfterFirstBatch) activeWorkspaceKey.set({ deviceId: "dev-b", workspaceId: "ws" });
+      }
+      return [];
+    },
+  });
+  try {
+    await refreshFleetNavigator({ full: true });
+    workspaces.set([{ id: "ws", rootPath: "/repo" }]);
+    activeWorkspaceKey.set({ deviceId: "dev-a", workspaceId: "ws" });
+    dirChildren.set({ "/repo": FILES });
+    directoryChains.set({ "/repo/src": CHAIN });
+    await refreshExplorer();
+    expect(targets).toEqual(["dev-a"]);
+    const refresh = refreshExplorer();
+    activeWorkspaceKey.set({ deviceId: "dev-b", workspaceId: "ws" });
+    finish();
+    await refresh;
+    expect(targets).toEqual(["dev-a"]);
+
+    // A switch between batches also stops the remaining reads.
+    activeWorkspaceKey.set({ deviceId: "dev-a", workspaceId: "ws" });
+    dirChildren.set({ "/repo": FILES });
+    directoryChains.set(Object.fromEntries(Array.from({ length: 501 }, (_, i) => [`/repo/dir-${i}`, []])));
+    switchAfterFirstBatch = true;
+    await refreshExplorer();
+    expect(targets).toEqual(["dev-a", "dev-a"]);
+  } finally {
+    finish();
+    activeWorkspaceKey.set(workspace);
+    workspaces.set(records);
+    installBackendConnection(previous);
+  }
+});
+
 test("the folders around the first visible row stay pinned and lead back to their row", async () => {
   const app = await openFiles(filesHost());
   await app.press("explorer-row-lib");
@@ -139,6 +236,21 @@ test("the outline lists, folds and opens the symbols of the open file", async ()
   await app.waitFor("outline-close");
   await app.press("outline-main");
   await app.waitUntil(() => /5/.test(JSON.stringify(app.texts().filter(text => /Ln|Line/.test(text)))));
+});
+
+test("repeated headings with the same parent fold independently", async () => {
+  const app = await openFiles(filesHost({ outline: [
+    { name: "Usage", kind: "heading", depth: 0, line: 1 },
+    { name: "One", kind: "heading", depth: 1, container: "Usage", line: 2 },
+    { name: "Usage", kind: "heading", depth: 0, line: 3 },
+    { name: "Two", kind: "heading", depth: 1, container: "Usage", line: 4 },
+  ] }));
+  await app.press("explorer-row-panel.ts");
+  await app.press("outline-toggle");
+  await app.waitFor("outline-Two");
+  await app.press("outline-fold-Usage >> nth=0");
+  await app.waitUntil(() => !app.shows("outline-One"));
+  expect(app.shows("outline-Two")).toBe(true);
 });
 
 test("content matches show as a tree that folds, and as a list by file", async () => {
