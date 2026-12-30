@@ -965,13 +965,16 @@ const projectedThemes = new WeakMap<CustomTheme, AppearancePreset>();
 export const appearancePresets = computed<readonly AppearancePreset[]>(() => {
   const themes = customThemes();
   if (!themes?.length) return APPEARANCE_PRESETS;
-  return [...APPEARANCE_PRESETS, ...themes.map(theme => {
-    const cached = projectedThemes.get(theme);
-    if (cached) return cached;
-    const preset = { ...theme, palette: { ...(theme.isLight ? defaultLightPalette : defaultDarkPalette), ...theme.palette } };
-    projectedThemes.set(theme, preset);
-    return preset;
-  })];
+  return [
+    ...themes.map(theme => {
+      const cached = projectedThemes.get(theme);
+      if (cached) return cached;
+      const preset = { ...theme, palette: { ...(theme.isLight ? defaultLightPalette : defaultDarkPalette), ...theme.palette } };
+      projectedThemes.set(theme, preset);
+      return preset;
+    }),
+    ...APPEARANCE_PRESETS,
+  ];
 });
 const presetMap = computed(() => new Map<string, AppearancePreset>(appearancePresets().map(preset => [preset.id, preset])));
 
