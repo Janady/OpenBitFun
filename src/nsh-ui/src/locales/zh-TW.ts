@@ -4841,6 +4841,8 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "device.ssh": "SSH 連線",
   "device.remoteDesktop": "遠端桌面",
   "remoteDesktop.connecting": "正在連線 {{device}} 的遠端桌面…",
+  "remoteDesktop.connectingToast": "正在連線 {{device}} 的遠端桌面…",
+  "remoteDesktop.connectingToastGeneric": "正在連線遠端桌面…",
   "remoteDesktop.connectFailed": "無法連線遠端桌面",
   "remoteDesktop.lockAndDisconnect": "鎖定並中斷連線",
   "remoteDesktop.lockConfirm": "鎖定 {{device}} 並結束本次連線？未完成的檔案傳輸會停止，之後可能需要有人在電腦前解鎖。",
