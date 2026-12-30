@@ -2456,6 +2456,7 @@
             "command:explorer_get_children",
             "command:explorer_get_children_paginated",
             "command:get_directory_children",
+            "command:get_directory_chains",
             "command:get_directory_children_paginated",
             "command:get_file_metadata",
             "command:get_file_tree",
@@ -2485,6 +2486,7 @@
             ]
           },
           "evidence": [
+            "command:get_document_outline",
             "command:read_file_content",
             "command:write_file_content",
             "command:get_file_editor_sync_hash",
@@ -2611,6 +2613,7 @@
           "evidence": [
             "command:start_search_filenames_stream",
             "command:start_search_file_contents_stream",
+            "command:build_search_tree",
             "command:cancel_search"
           ]
         },
@@ -3410,8 +3413,38 @@
           "evidence": [
             "command:git_add_files",
             "command:git_reset_files",
+            "command:git_stage_lines",
+            "command:git_get_change_overview",
             "command:git_discard_files",
             "command:git_reset_to_commit"
+          ]
+        },
+        {
+          "id": "stash",
+          "titleZh": "储藏未提交的改动，稍后恢复或删除",
+          "titleEn": "Stash uncommitted changes, then restore or drop them later",
+          "descriptionZh": "可以带说明储藏全部或选中的文件（含未跟踪文件），查看每条储藏改了什么；恢复时如有冲突，储藏会保留。",
+          "descriptionEn": "Stash everything or selected files with a message, untracked files included, and inspect what each stash changed; a stash that conflicts when restored is kept.",
+          "control": {
+            "kind": "delegate",
+            "tools": [
+              "ExecCommand"
+            ],
+            "workflowZh": [
+              "通过 ExecCommand 运行 git stash push、git stash list 或 git stash show",
+              "用 git stash apply 或 git stash pop 恢复；git stash drop 会丢失改动，需先确认"
+            ],
+            "workflowEn": [
+              "Run git stash push, git stash list, or git stash show through ExecCommand",
+              "Restore with git stash apply or git stash pop; git stash drop loses the changes, so confirm first"
+            ]
+          },
+          "evidence": [
+            "command:git_list_stashes",
+            "command:git_get_stash_files",
+            "command:git_stash_push",
+            "command:git_stash_apply",
+            "command:git_stash_drop"
           ]
         },
         {
@@ -3437,7 +3470,8 @@
           "evidence": [
             "command:preview_commit_message",
             "command:generate_commit_message",
-            "command:git_commit"
+            "command:git_commit",
+            "command:git_commit_and_push"
           ]
         },
         {
@@ -3491,7 +3525,8 @@
           },
           "evidence": [
             "command:git_pull",
-            "command:git_push"
+            "command:git_push",
+            "command:git_commit_and_push"
           ]
         },
         {

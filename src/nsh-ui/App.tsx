@@ -123,6 +123,7 @@ import {
   auxPaneHeight,
   auxPaneMaximized,
   auxPaneOpen,
+  auxPaneRestorePending,
   auxPaneOverlayWidth,
   auxPaneSide,
   auxPaneTab,
@@ -153,6 +154,7 @@ import {
   openSessionList,
   flushShellLayout,
   persistShellLayout,
+  restoreAuxPane,
   recentWorkspaces,
   runningTurns,
   selectSession,
@@ -306,11 +308,11 @@ import {
   type CapsuleFrame,
   desktopWheelLineHeight,
 } from "./src/ui/motion";
+import { createFoldingTools } from "./src/ui/foldingTools";
 import {
   FloatingNotice,
   ContextMenuOverlay,
   DropdownMenu,
-  SelectDropdown,
   ModalDialog,
   ToastHost,
   overlayToastBottomOffset,
@@ -1004,9 +1006,6 @@ function AccountAvatar(props: { size: number; testID?: string }) {
   );
 }
 
-const accountMenuOpen = signal(false);
-const accountMenuAnchor = signal<ViewRef | null>(null);
-
 function accountMenuItems(): DropdownMenuItem[] {
   const items: DropdownMenuItem[] = [
     {
@@ -1078,9 +1077,24 @@ function accountMenuItems(): DropdownMenuItem[] {
 
 /** "(B) Bob ⚙": the account menu, and Settings one press away. */
 function AccountRow() {
+  const menuOpen = signal(false);
+  const menuAnchor = signal<ViewRef | null>(null);
+  const closeMenu = () => menuOpen.set(false);
+
+  let lastScene = untracked(activeScene);
+  effect(() => {
+    const scene = activeScene();
+    if (scene !== lastScene) {
+      lastScene = scene;
+      menuOpen.set(false);
+    }
+  });
+  effect(() => {
+    if (searchOpen()) menuOpen.set(false);
+  });
+
   return (
     <View
-      ref={el => accountMenuAnchor.set(el)}
       style={{
         flexDirection: "row",
         alignItems: "center",
@@ -1093,33 +1107,44 @@ function AccountRow() {
         borderColor: palette().chromeBorder,
       }}
     >
-      <UiTheme.Provider value={componentChromeAppearance()}>
-        <NavigationItem label="account-row" expanded={accountMenuOpen()}
-          style={{ flex: 1, ...skinSurfaceStyle("navigation") }}
-          onPress={() => accountMenuOpen.update(open => !open)}
-          leading={<AccountAvatar size={space.xl} testID="sidebar-account-avatar" />}
-          actions={<>
-            <If when={isUpdateDownloading()}>
-              <UpdateProgress fraction={updateFraction()} accessibilityLabel={updateProgressLabel()} testID="app-update-progress" />
-            </If>
-            <If when={updatePhase() === "available"}>
-              <UpdateAction
-                testID="account-update-download"
-                accessibilityLabel={tr("shell.updates.download", { version: updateVersion() })}
-                onPress={() => void downloadAppUpdate()} />
-            </If>
-            <If when={updatePhase() === "ready"}>
-              <SidebarCapsule
-                label="Restart"
-                testID="account-update-restart"
-                accessibilityLabel={tr("shell.restartToUpdate")}
-                tooltip="Restart to update"
-                onPress={openAppUpdatePrompt} />
-            </If>
-          </>}>
-          <NavigationLabel testID="sidebar-account-label">{accountLabel()}</NavigationLabel>
-        </NavigationItem>
-      </UiTheme.Provider>
+      <View
+        ref={el => menuAnchor.set(el)}
+        style={{ flex: 1, minWidth: 0, flexDirection: "row" }}
+      >
+        <UiTheme.Provider value={componentChromeAppearance()}>
+          <NavigationItem label="account-row" expanded={menuOpen()}
+            style={{ flex: 1, ...skinSurfaceStyle("navigation") }}
+            onPress={() => menuOpen.update(open => !open)}
+            leading={<AccountAvatar size={space.xl} testID="sidebar-account-avatar" />}
+            actions={<>
+              <If when={isUpdateDownloading()}>
+                <UpdateProgress fraction={updateFraction()} accessibilityLabel={updateProgressLabel()} testID="app-update-progress" />
+              </If>
+              <If when={updatePhase() === "available"}>
+                <UpdateAction
+                  testID="account-update-download"
+                  accessibilityLabel={tr("shell.updates.download", { version: updateVersion() })}
+                  onPress={() => {
+                    closeMenu();
+                    void downloadAppUpdate();
+                  }} />
+              </If>
+              <If when={updatePhase() === "ready"}>
+                <SidebarCapsule
+                  label="Restart"
+                  testID="account-update-restart"
+                  accessibilityLabel={tr("shell.restartToUpdate")}
+                  tooltip="Restart to update"
+                  onPress={() => {
+                    closeMenu();
+                    openAppUpdatePrompt();
+                  }} />
+              </If>
+            </>}>
+            <NavigationLabel testID="sidebar-account-label">{accountLabel()}</NavigationLabel>
+          </NavigationItem>
+        </UiTheme.Provider>
+      </View>
       <IconButton
         icon="settings"
         testID="nav-settings-button"
@@ -1136,6 +1161,7 @@ function AccountRow() {
           borderColor: "transparent",
         }}
         onPress={() => {
+          closeMenu();
           if (activeScene() === "settings") {
             if (canGoBack()) {
               goBackScene();
@@ -1148,12 +1174,13 @@ function AccountRow() {
         }}
       />
       <DropdownMenu
-        open={accountMenuOpen()}
-        anchor={accountMenuAnchor()}
+        open={menuOpen()}
+        anchor={menuAnchor()}
         placement="top"
         align="start"
+        offset={space.md}
         items={accountMenuItems()}
-        onClose={() => accountMenuOpen.set(false)}
+        onClose={closeMenu}
       />
     </View>
   );
@@ -2165,18 +2192,22 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
   </SkinRegionContext.Provider>;
 }
 
+/** The scope chip's widest size with its divider and gaps. */
+const AUX_SCOPE_RESERVE = 176;
+/** What the tabs leave it before they fold. */
+const AUX_SCOPE_MIN = 104;
+const AUX_DRAG_STRIP = 24;
+
 function AuxPaneContent(props: { captionInset?: () => number }) {
   const headerWidth = signal(0);
   const scopeMenuOpen = signal(false);
   const scopeAnchor = signal<ViewRef | null>(null);
   const showScope = () => !compactShell() && auxShowScopeSwitcher();
-  // Adaptive 3-tier pill tabs: full icon+label pills when wide, 5 icon-only + active
-  // icon+label pill when medium, and dropdown picker when narrow. Only tab text scales
-  // with uiFontScale(); icons, paddings, gaps, drag handle, and action buttons stay fixed.
+  // Pill tabs show icon and label when wide, and only the active label when narrower.
+  // Below that they slide into "⋯" one by one. Only tab text scales with uiFontScale();
+  // icons, paddings, gaps, drag handle, and action buttons stay fixed.
   const availHeaderWidth = () =>
-    headerWidth() - (props.captionInset?.() ?? 0) - (showScope() ? 176 : 0);
-  const useTabPicker = () =>
-    headerWidth() > 0 && availHeaderWidth() < Math.round(304 + 80 * uiFontScale());
+    headerWidth() - (props.captionInset?.() ?? 0) - (showScope() ? AUX_SCOPE_RESERVE : 0);
   const useCompactTabPills = () =>
     !compactShell() && headerWidth() > 0 && availHeaderWidth() < Math.round(340 + 310 * uiFontScale());
   const draggingHeader = signal(false);
@@ -2366,6 +2397,49 @@ function AuxPaneContent(props: { captionInset?: () => number }) {
     if (old && old.x === frame.x && old.y === frame.y && old.width === frame.width && old.height === frame.height) return;
     auxTabFrames.update(current => ({ ...current, [id]: frame }));
   };
+  const tabsWidth = signal(0);
+  const moreAnchor = signal<ViewRef | null>(null);
+  const moreOpen = signal(false);
+  const folding = createFoldingTools({
+    ids: () => AUX_TABS.map(tab => tab.id),
+    gap: () => space.hair,
+    // The drag handle keeps a strip to grab.
+    room: () => tabsWidth() > 0
+      ? Math.max(1, tabsWidth() - 2 * space.xs - space.sm - AUX_DRAG_STRIP - (showScope() ? AUX_SCOPE_MIN : 0)) : 0,
+    moreWidth: () => controlHeight.xs,
+    keep: () => auxPaneTab(),
+  });
+  effect(() => { if (folding.folded().length === 0) moreOpen.set(false); });
+  const moreTabs = () => (
+    <View style={folding.moreStyle()}>
+      <View ref={el => moreAnchor.set(el)}>
+        <IconButton
+          icon="more"
+          size="xs"
+          testID="aux-tab-more"
+          accessibilityLabel="aux-tab-more"
+          active={moreOpen()}
+          expanded={moreOpen()}
+          tooltip={tr("nav.moreTools")}
+          onPress={() => moreOpen.set(!moreOpen())}
+        />
+      </View>
+      <DropdownMenu
+        open={moreOpen()}
+        anchor={moreAnchor()}
+        align="start"
+        items={AUX_TABS.filter(tab => folding.folded().includes(tab.id)).map(tab => ({
+          id: tab.id,
+          label: tr(tab.labelKey),
+          icon: tab.icon,
+          accessibilityLabel: `aux-tab-more-${tab.id}`,
+          onSelect: () => auxPaneTab.set(tab.id),
+        }))}
+        onClose={() => moreOpen.set(false)}
+      />
+    </View>
+  );
+  const tabFolding = { itemStyle: folding.itemStyle, measure: folding.measure, trailing: moreTabs };
   const auxTabItems = () => (
     <UiTheme.Provider value={componentAppearance()}>
       <PillTabs
@@ -2386,6 +2460,7 @@ function AuxPaneContent(props: { captionInset?: () => number }) {
             ...skinPaint("tab", { selected: true }).style,
           })} />,
         }}
+        folding={tabFolding}
         style={{ height: "100%" }}
         items={AUX_TABS.map(tab => ({
           id: tab.id,
@@ -2472,6 +2547,7 @@ function AuxPaneContent(props: { captionInset?: () => number }) {
           when={compactShell()}
           else={
             <View
+              onLayout={event => tabsWidth.set(event.bounds.size.width)}
               style={{
                 flex: 1,
                 minWidth: 0,
@@ -2482,20 +2558,7 @@ function AuxPaneContent(props: { captionInset?: () => number }) {
                 overflow: "hidden",
               }}
             >
-              <If
-                when={useTabPicker()}
-                else={auxTabItems()}
-              >
-                <SelectDropdown
-                  testID="aux-tab-picker"
-                  variant="ghost"
-                  size="sm"
-                  style={{ alignSelf: "center" }}
-                  options={AUX_TABS.map(tab => ({ value: tab.id, label: tr(tab.labelKey), icon: tab.icon }))}
-                  value={auxPaneTab()}
-                  onChange={tab => auxPaneTab.set(tab)}
-                />
-              </If>
+              {auxTabItems()}
               {auxScopeChip()}
               {/* Draggable header spacer: pull downwards to dock at bottom, or left/right to move sides. */}
               <View
@@ -3991,6 +4054,9 @@ function StudioApp() {
 
   // Set first: routing to the session list reads it (a phone page, else the sidebar).
   effect(() => compactLayout.set(compactShell()));
+  effect(() => {
+    if (auxPaneRestorePending() && shellWidth() > 0 && !compactShell()) untracked(restoreAuxPane);
+  });
 
   // wave23-E: a phone opens on its first screen, the session list (the
   // account's device tree), instead of the desktop's session view; only at

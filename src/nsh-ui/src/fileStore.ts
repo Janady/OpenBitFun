@@ -53,6 +53,7 @@ import {
   toolDeviceId as deviceContext,
   toolDeviceScopeKey as currentDeviceScopeKey,
   toolFleetRoute,
+  toolScopeSignature,
   toolWorkspace as activeWorkspace,
   toolWorkspaceId as activeWorkspaceId,
   toolWorkspaceRoot as activeWorkspaceRoot,
@@ -104,6 +105,20 @@ export interface SearchHit {
 }
 
 export const dirChildren = signal<Record<string, WorkspaceEntry[]>>({});
+export const directoryChains = signal<Readonly<Record<string, readonly string[]>>>({});
+/** A compact row can name a folder that neither it nor its parent has listed. */
+export const knownDirectoryPaths = computed(() => {
+  const chains = directoryChains();
+  const directories = new Set<string>();
+  for (const entries of Object.values(dirChildren())) {
+    for (const entry of entries) {
+      if (!entry.isDirectory) continue;
+      directories.add(entry.path);
+      for (const path of chains[entry.path] ?? []) directories.add(path);
+    }
+  }
+  return directories;
+});
 export const expandedDirs = signal<string[]>([]);
 export const selectedPath = signal<string | null>(null);
 export const openFile = signal<OpenFile | null>(null);
@@ -507,6 +522,16 @@ export async function loadDirectory(path: string): Promise<void> {
   await loadDirectories([path]);
 }
 
+/** Keep multi-step explorer actions on their original connection, device and root. */
+export function pinDirectoryRoute() {
+  const scope = toolScopeSignature();
+  const route = pinnedFileRoute(toolFleetRoute());
+  return {
+    ...route,
+    isCurrent: () => toolScopeSignature() === scope && (route.isCurrent?.() ?? true),
+  };
+}
+
 function sameEntries(left: ReadonlyArray<WorkspaceEntry> | undefined, right: ReadonlyArray<WorkspaceEntry>): boolean {
   if (!left || left.length !== right.length) return false;
   for (let index = 0; index < right.length; index += 1) {
@@ -526,12 +551,12 @@ function sameEntries(left: ReadonlyArray<WorkspaceEntry> | undefined, right: Rea
 export async function loadDirectories(paths: ReadonlyArray<string>): Promise<void> {
   const workspaceId = activeWorkspaceId();
   if (!workspaceId || paths.length === 0) return;
-  const scope = currentWorkspaceKey();
+  const route = pinDirectoryRoute();
   const unique = [...new Set(paths)];
   const results = await Promise.all(
     unique.map(async path => {
       try {
-        const entries = await getDirectoryChildren(workspaceId, path, toolFleetRoute());
+        const entries = await getDirectoryChildren(workspaceId, path, route);
         return { path, entries: sortEntries(Array.isArray(entries) ? entries : []), error: null as unknown };
       } catch (error) {
         return { path, entries: null, error };
@@ -539,7 +564,7 @@ export async function loadDirectories(paths: ReadonlyArray<string>): Promise<voi
     }),
   );
   // The workspace changed while reading: its tree is no longer on screen.
-  if (currentWorkspaceKey() !== scope) return;
+  if (!route.isCurrent()) return;
   const current = dirChildren();
   let next: Record<string, WorkspaceEntry[]> | null = null;
   for (const result of results) {
@@ -902,20 +927,9 @@ export async function keepDraftOverDisk(path: string): Promise<void> {
   }
 }
 
-/**
- * True when `path` is known to be a directory — either already expanded in
- * `dirChildren()`, equal to the workspace root, or listed with
- * `isDirectory: true` inside its parent directory's cached children. Checking
- * only `dirChildren()[path]` misclassifies unexpanded directories as files.
- */
+/** File actions use the same directory identities as the tree, even before expansion. */
 function isKnownDirectory(path: string | null): boolean {
-  if (!path) return false;
-  if (path === activeWorkspaceRoot()) return true;
-  if (dirChildren()[path] !== undefined) return true;
-  const parent = parentOf(path);
-  const siblings = dirChildren()[parent];
-  if (!Array.isArray(siblings)) return false;
-  return siblings.some(entry => entry.path === path && entry.isDirectory === true);
+  return path !== null && (path === activeWorkspaceRoot() || dirChildren()[path] !== undefined || knownDirectoryPaths().has(path));
 }
 
 export function startCreate(mode: "file" | "directory"): void {
@@ -947,8 +961,7 @@ export async function commitEdit(value: string): Promise<void> {
   if (!edit || !workspaceId) return;
   const name = value.trim();
   if (!name) return;
-  const scope = currentWorkspaceKey();
-  const route = toolFleetRoute();
+  const route = pinDirectoryRoute();
   const path = joinPath(edit.mode === "rename" ? parentOf(edit.base) : edit.base, name);
   pendingEdit.set(null);
   await runStep(async () => {
@@ -962,23 +975,26 @@ export async function commitEdit(value: string): Promise<void> {
         await createWorkspaceDirectory(workspaceId, path, route);
       }
     } catch (error) {
-      if (currentWorkspaceKey() !== scope) return;
+      if (!route.isCurrent()) return;
       if (!errorMessageOf(error).includes("FILE_ALREADY_EXISTS")) throw error;
       const message = tr("files.entryExists", { name });
       if (pendingEdit()) pushToast(message, "warning");
       else pendingEdit.set({ ...edit, value, error: message });
       return;
     }
-    if (currentWorkspaceKey() !== scope) return;
+    if (!route.isCurrent()) return;
     if (edit.mode === "rename") {
       movePathState(edit.base, path);
       await refreshDirectory(parentOf(edit.base));
+      if (!route.isCurrent()) return;
       void loadGitStatus();
       pushToast(localizeHostError(`Renamed to ${name}`), "success");
       return;
     }
     await setExpanded(edit.base, true);
+    if (!route.isCurrent()) return;
     await refreshDirectory(edit.base);
+    if (!route.isCurrent()) return;
     void loadGitStatus();
     selectedPath.set(path);
     pushToast(localizeHostError(`Created ${name}`), "success");
@@ -1466,22 +1482,26 @@ function dropPathState(path: string): void {
 export async function removeSelected(target: string): Promise<void> {
   const workspaceId = activeWorkspaceId();
   if (!target || !workspaceId) return;
+  const route = pinDirectoryRoute();
   const isDirectory = isKnownDirectory(target);
   await runStep(async () => {
     if (isDirectory) {
-      await deleteWorkspaceDirectory(workspaceId, target, true, toolFleetRoute());
+      await deleteWorkspaceDirectory(workspaceId, target, true, route);
     } else {
-      await deleteWorkspaceFile(workspaceId, target, toolFleetRoute());
+      await deleteWorkspaceFile(workspaceId, target, route);
     }
+    if (!route.isCurrent()) return;
     dropPathState(target);
     selectedPath.set(null);
     await refreshDirectory(parentOf(target));
+    if (!route.isCurrent()) return;
     void loadGitStatus();
     pushToast(localizeHostError(`Deleted ${basename(target)}`), "success");
   });
 }
 
 export async function refreshDirectory(path: string): Promise<void> {
+  for (const handler of [...directoryChangeSubscribers]) handler([path]);
   const cached = dirChildren()[path];
   if (!cached) return;
   await loadDirectory(path);
@@ -1540,11 +1560,12 @@ export async function runFileSearch(): Promise<void> {
       const raw = record.path ?? record.filePath ?? record.file ?? record.name;
       if (typeof raw !== "string" || !raw) continue;
       const path = raw.startsWith("/") || /^[A-Za-z]:[\\/]/.test(raw) ? raw : joinPath(root, raw);
-      const line = typeof record.line_number === "number" ? record.line_number : undefined;
-      const previewSource = record.preview_inside ?? record.matched_content;
-      const preview = typeof previewSource === "string" ? previewSource : undefined;
-      const before = typeof record.preview_before === "string" ? record.preview_before : undefined;
-      const after = typeof record.preview_after === "string" ? record.preview_after : undefined;
+      // OBP projects camelCase fields. Older hosts may send the raw snake_case result.
+      const lineNumber = record.lineNumber ?? record.line_number;
+      const line = typeof lineNumber === "number" ? lineNumber : undefined;
+      const preview = record.previewInside ?? record.preview_inside ?? record.matchedContent ?? record.matched_content;
+      const before = record.previewBefore ?? record.preview_before;
+      const after = record.previewAfter ?? record.preview_after;
       // One row per match: a file can match on several lines.
       const id = line === undefined ? path : `${path}:${line}`;
       if (seen.has(id)) continue;
@@ -1553,9 +1574,9 @@ export async function runFileSearch(): Promise<void> {
         path,
         name: basename(path),
         ...(line === undefined ? {} : { line }),
-        ...(preview ? { preview: before === undefined ? preview.trim() : preview } : {}),
-        ...(before !== undefined ? { previewBefore: before.trimStart() } : {}),
-        ...(after !== undefined ? { previewAfter: after.trimEnd() } : {}),
+        ...(typeof preview === "string" ? { preview: typeof before === "string" ? preview : preview.trim() } : {}),
+        ...(typeof before === "string" ? { previewBefore: before.trimStart() } : {}),
+        ...(typeof after === "string" ? { previewAfter: after.trimEnd() } : {}),
       });
     }
     searchTruncated.set(Array.isArray(rows) && rows.length >= SEARCH_MAX_RESULTS);
@@ -2073,6 +2094,19 @@ export function subscribeWorkspaceFileChanges(handler: (structureChanged: boolea
   };
 }
 
+const directoryChangeSubscribers = new Set<(directories: readonly string[]) => void>();
+
+/**
+ * Hears which directories gained, lost or renamed an entry, those the tree has
+ * not listed included: from the watcher, and from a refresh after an own change.
+ */
+export function subscribeDirectoryChanges(handler: (directories: readonly string[]) => void): () => void {
+  directoryChangeSubscribers.add(handler);
+  return () => {
+    directoryChangeSubscribers.delete(handler);
+  };
+}
+
 interface FsEventRecord {
   path?: unknown;
   kind?: unknown;
@@ -2123,6 +2157,7 @@ async function flushFileSystemChanges(): Promise<void> {
   const loaded = dirChildren();
   void loadDirectories(directories.filter(directory => loaded[directory] !== undefined));
   void loadGitStatus({ quiet: true });
+  if (structureChanged) for (const handler of [...directoryChangeSubscribers]) handler(directories);
   for (const handler of [...workspaceChangeSubscribers]) {
     try {
       handler(structureChanged);
@@ -2307,6 +2342,7 @@ onWorkspaceChanged(() => {
   confirmingCloseTab.set(null);
   confirmingEncodingSave.set(null);
   dirChildren.set({});
+  directoryChains.set({});
   expandedDirs.set([]);
   selectedPath.set(null);
   openFile.set(null);

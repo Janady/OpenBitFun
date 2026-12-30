@@ -635,6 +635,28 @@ pub struct GetDirectoryChildrenRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct GetDirectoryChainsRequest {
+    pub workspace_id: String,
+    pub paths: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GetDocumentOutlineRequest {
+    /// Selects the language; the file itself is not read.
+    pub path: String,
+    pub content: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuildSearchTreeRequest {
+    pub root: String,
+    pub files: Vec<openbitfun_core::service::filesystem::SearchTreeFile>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GetDirectoryChildrenPaginatedRequest {
     #[serde(default, rename = "workspaceId", alias = "workspace_id")]
     pub workspace_id: Option<String>,
@@ -2629,6 +2651,48 @@ pub async fn get_directory_children(
 }
 
 // @backend-command
+pub async fn get_directory_chains(
+    state: State<'_, AppState>,
+    request: GetDirectoryChainsRequest,
+) -> Result<Vec<openbitfun_core::service::filesystem::DirectoryChain>, String> {
+    let record = state
+        .workspace_service
+        .require_workspace(&request.workspace_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let connection = record.filesystem_connection_id()?;
+    state
+        .filesystem_service
+        .get_directory_chains_on_connection(request.paths, connection)
+        .await
+        .map_err(|error| {
+            warn!("Failed to read directory chains: {}", error);
+            format!("Failed to read directory chains: {error}")
+        })
+}
+
+// @backend-command
+pub async fn get_document_outline(
+    request: GetDocumentOutlineRequest,
+) -> Result<openbitfun_core::service::filesystem::DocumentOutline, String> {
+    tokio::task::spawn_blocking(move || {
+        openbitfun_core::service::filesystem::document_outline(&request.path, &request.content)
+    })
+    .await
+    .map_err(|error| format!("Failed to read the document outline: {error}"))
+}
+
+// @backend-command
+pub async fn build_search_tree(
+    request: BuildSearchTreeRequest,
+) -> Result<Vec<openbitfun_core::service::filesystem::SearchTreeRow>, String> {
+    Ok(openbitfun_core::service::filesystem::build_search_tree(
+        &request.root,
+        &request.files,
+    ))
+}
+
+// @backend-command
 pub async fn explorer_get_children(
     state: State<'_, AppState>,
     request: ExplorerGetChildrenRequest,
@@ -2983,7 +3047,7 @@ pub async fn list_agent_companion_pets(
 pub(crate) async fn list_agent_companion_pets_impl(
     state: &AppState,
 ) -> Result<ListAgentCompanionPetsResponse, String> {
-    let pets = scan_pet_package_dirs(&companion_user_packages_dir(&state), "user");
+    let pets = scan_pet_package_dirs(&companion_user_packages_dir(state), "user");
     Ok(ListAgentCompanionPetsResponse {
         pets,
         import_operations_version: 1,
@@ -3022,7 +3086,7 @@ fn import_pet_request(
             }
         })?;
         return openbitfun_services_core::pet_packages::import_bytes(
-            &root,
+            root,
             &format!("codex:builtin:{id}"),
             &source.manifest,
             source.image,
@@ -3032,7 +3096,7 @@ fn import_pet_request(
     if let Some(archive) = request.archive_base64.as_deref() {
         let staged = stage_pet_archive(archive, request.archive_name.as_deref())?;
         let imported = openbitfun_services_core::pet_packages::import(
-            &root,
+            root,
             &staged,
             request.expected_fingerprint.as_deref(),
         );
@@ -3042,7 +3106,7 @@ fn import_pet_request(
         return imported;
     }
     openbitfun_services_core::pet_packages::import(
-        &root,
+        root,
         Path::new(&request.path),
         request.expected_fingerprint.as_deref(),
     )
@@ -3101,7 +3165,7 @@ pub(crate) async fn delete_agent_companion_pet_package_impl(
     state: &AppState,
     package_path: &str,
 ) -> Result<(), String> {
-    let root = companion_user_packages_dir(&state);
+    let root = companion_user_packages_dir(state);
     if !root.exists() {
         return Err("Agent companion packages directory does not exist".to_string());
     }

@@ -2161,11 +2161,17 @@ test("/model switches models locally, bare /goal & /btw open dialogs, and visual
   await app.submit("composer");
   expect(composerValue(app)).toBe("");
   expect(backend.actions()).not.toContain("submit_user_message");
+  await app.waitFor("id:model-picker");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:model-picker", { state: "gone" });
 
   // Bare `/goal` and `/btw` do not fall through as literal prompts.
   await app.type("composer", "/goal");
   await app.submit("composer");
   expect(composerValue(app)).toBe("");
+  await app.waitFor("id:session-goal-dialog-backdrop");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:session-goal-dialog-backdrop", { state: "gone" });
   await app.type("composer", "/btw");
   await app.submit("composer");
   expect(composerValue(app)).toBe("");

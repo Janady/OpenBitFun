@@ -64,3 +64,60 @@ test("browserShell disallows backend-local attachment paths even without control
   installWindowShell(createBrowserShell());
   expect(isLocalAttachmentPathAllowed()).toBe(false);
 });
+
+test("bottom-left account menu dismisses when opening or leaving Settings, using shortcuts, or toggling the sidebar", async () => {
+  const backend = createBackend();
+  const app = await open("../App.tsx", { width: 1280, height: 840, platform: "macos", host: { handlers: backend.handlers } });
+  await app.waitFor("label:account-row");
+
+  // Clicking the account row toggles the popup open and closed.
+  await app.press("label:account-row");
+  await app.waitFor("id:dropdown-menu-surface");
+  await app.press("label:account-row");
+  await app.waitFor("id:dropdown-menu-surface", { state: "gone" });
+
+  // Clicking Settings while the account menu is open closes the menu and opens Settings.
+  await app.press("label:account-row");
+  await app.waitFor("id:dropdown-menu-surface");
+  await app.press("id:nav-settings-button");
+  await app.waitFor("settings-scope-list");
+  await app.waitFor("id:dropdown-menu-surface", { state: "gone" });
+
+  // Clicking Settings again from Settings closes the menu and navigates back.
+  await app.press("label:account-row");
+  await app.waitFor("id:dropdown-menu-surface");
+  await app.press("id:nav-settings-button");
+  await app.waitFor("settings-scope-list", { state: "gone" });
+  await app.waitFor("id:dropdown-menu-surface", { state: "gone" });
+
+  // Keyboard shortcut to Settings also dismisses the open menu.
+  await app.press("label:account-row");
+  await app.waitFor("id:dropdown-menu-surface");
+  await app.keyboard.press("mod+,");
+  await app.waitFor("settings-scope-list");
+  await app.waitFor("id:dropdown-menu-surface", { state: "gone" });
+
+  // Hiding and reopening the sidebar must not resurrect an open account menu.
+  await app.press("label:account-row");
+  await app.waitFor("id:dropdown-menu-surface");
+  await app.keyboard.press("mod+b");
+  await app.waitFor("id:docked-sidebar", { state: "gone" });
+  await app.waitFor("id:dropdown-menu-surface", { state: "gone" });
+  await app.keyboard.press("mod+b");
+  await app.waitFor("label:account-row");
+  expect(app.shows("id:dropdown-menu-surface")).toBe(false);
+
+  // Overlay drawer width: clicking Settings closes both the popup menu and the drawer.
+  await app.press("id:nav-settings-button");
+  await app.waitFor("settings-scope-list", { state: "gone" });
+  await app.setViewport(840, 840);
+  await app.waitFor("toggle-drawer");
+  await app.press("toggle-drawer");
+  await app.waitFor("label:overlay-sidebar");
+  await app.press("label:account-row");
+  await app.waitFor("id:dropdown-menu-surface");
+  await app.press("id:nav-settings-button");
+  await app.waitFor("id:dropdown-menu-surface", { state: "gone" });
+  await app.waitFor("label:overlay-sidebar", { state: "gone" });
+  await app.waitFor("nav-settings-page-general");
+});

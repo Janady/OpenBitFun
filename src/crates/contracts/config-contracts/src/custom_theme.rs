@@ -1336,7 +1336,7 @@ mod tests {
                 appearance.set_theme_media(&id, "workspace", None).unwrap(),
                 original
             );
-            assert_eq!(appearance.generated_themes, [seed.clone()]);
+            assert_eq!(appearance.generated_themes, std::slice::from_ref(&seed));
             let restored = appearance.custom_themes().next().unwrap().skin.unwrap();
             assert!(restored.uses_image(&image("a")));
             assert!(restored.uses_video(&video("b")));
