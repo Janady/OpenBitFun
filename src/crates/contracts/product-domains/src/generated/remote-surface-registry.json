@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "digest": "fnv1a64:c3df67390bba74cf",
+  "digest": "fnv1a64:d3032ece5a452b9d",
   "capabilities": {
     "ids": [
       "model_routing_v1",
@@ -21,6 +21,7 @@
       "control_conversation_reset_v1",
       "targeted_session_rollback",
       "token_usage_statistics",
+      "editor_ai_usage_v1",
       "model_channel_routing_v1",
       "responses_websocket_v1",
       "miniapp_agent_context_files_v1",
@@ -90,6 +91,7 @@
       "control_conversation_reset_v1",
       "targeted_session_rollback",
       "token_usage_statistics",
+      "editor_ai_usage_v1",
       "model_channel_routing_v1",
       "responses_websocket_v1",
       "miniapp_agent_context_files_v1",
@@ -158,6 +160,7 @@
       "btw_model_defaults_v1",
       "targeted_session_rollback",
       "token_usage_statistics",
+      "editor_ai_usage_v1",
       "model_channel_routing_v1",
       "responses_websocket_v1",
       "product_control_v1",
