@@ -561,6 +561,62 @@ test("a terminal profile's startup command follows the shell when the device swi
   });
 });
 
+test("a split on another device reads its directory and opens its shell there, apart from the same id here", async () => {
+  const { splitTerminalPane, terminalId, terminalLayout, terminalTabs } = await import("../src/terminalStore");
+  const connection = fakeConnection(ENTRY);
+  const invoke = connection.invoke.bind(connection);
+  connection.invoke = async (command, args) => {
+    const result = await invoke(command, args);
+    const inner = (args?.request as { command?: string })?.command;
+    if (inner === "terminal_get") return { id: "pty", cwd: "/home/b/repo/crates" };
+    if (inner === "terminal_create") return { id: "pty-2" };
+    return result;
+  };
+  installBackendConnection(connection);
+  await refreshFleetNavigator({ full: true });
+  await settle();
+  selectSession("s-b1", "dev-b", "ws-1", { freshlyCreated: true });
+  terminalTabs.set(["dev-a", "dev-b"].map(deviceId => ({
+    id: "pty", deviceId, workspaceId: "ws-1", title: "shell", status: "running", buffer: "", named: false,
+  })));
+  terminalId.set("pty");
+  await splitTerminalPane("pty");
+  expect(lastCall(connection, "terminal_get").args).toMatchObject({ request: { target: "dev-b" } });
+  expect(lastCall(connection, "terminal_create").args).toMatchObject({
+    request: { target: "dev-b", args: { request: { workspaceId: "ws-1", workingDirectory: "/home/b/repo/crates" } } },
+  });
+  const drawn = () => terminalLayout().groups.map(group => group.stacks.map(stack => stack.panes.map(pane => pane.id)));
+  expect(drawn()).toEqual([[["pty", "pty-2"]]]);
+  // The other device's arrangement is its own.
+  selectSession("s-a1", "dev-a", "ws-1", { freshlyCreated: true });
+  expect(drawn()).toEqual([[["pty"]]]);
+  terminalTabs.set([]);
+  terminalId.set(null);
+});
+
+test("the outline and the search tree of a peer's files are computed by the entry", async () => {
+  const explorer = await import("../src/explorerStore");
+  const { openFile, searchResults } = await import("../src/fileStore");
+  const connection = fakeConnection(ENTRY);
+  installBackendConnection(connection);
+  await refreshFleetNavigator({ full: true });
+  await settle();
+  selectSession("s-b1", "dev-b", "ws-1", { freshlyCreated: true });
+  await settle();
+  openFile.set({ path: "/home/b/repo/a.rs", content: "fn a() {}", kind: "code" } as never);
+  explorer.setOutlineOpen(true);
+  explorer.watchOutline();
+  explorer.watchSearchTree();
+  searchResults.set([{ path: "/home/b/repo/a.rs", name: "a.rs" }] as never);
+  await settle();
+  expect(lastCall(connection, "get_document_outline")?.args).toMatchObject({ request: { target: "dev-a" } });
+  expect(lastCall(connection, "build_search_tree")?.args).toMatchObject({ request: { target: "dev-a" } });
+  // The watchers stay for the run; closed and without results they are idle.
+  explorer.setOutlineOpen(false);
+  searchResults.set([]);
+  openFile.set(null);
+});
+
 test("events carry their origin; the entry's untagged events are the entry's", async () => {
   const connection = fakeConnection(ENTRY);
   installBackendConnection(connection);
