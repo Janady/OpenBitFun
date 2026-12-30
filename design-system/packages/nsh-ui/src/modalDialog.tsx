@@ -3,7 +3,7 @@ import {
   type JSX, type StyleProp, type ViewProps, type ViewStyle,
 } from "nsh";
 import { Dialog } from "nsh/base";
-import { sizeToken, space, surfacePaint, textRecipe, token, useAppearance } from "./appearance";
+import { sizeToken, space, SurfaceInk, surfacePaint, textRecipe, token, useAppearance } from "./appearance";
 import {
   DialogBody, DialogClose, DialogDescription, DialogFooter, DialogHeader, DialogHeaderActions, DialogHeaderLeading,
   DialogHeading, DialogTitle,
@@ -197,6 +197,7 @@ function ModalCard(props: ModalDialogProps & {
         pointerEvents: props.open ? "auto" : "none",
       }}
     >
+      <SurfaceInk.Provider value={() => surfacePaint("dialog").ink}>
       <View {...(props.compact ? props.sheet.panHandlers : {})} style={{ flexShrink: 0 }}>
         <If when={props.compact}>
           <View
@@ -257,6 +258,7 @@ function ModalCard(props: ModalDialogProps & {
       <If when={Boolean(props.footer)}>
         <ModalFooter compact={props.compact} onHeightChange={props.onFooterHeight}>{props.footer}</ModalFooter>
       </If>
+      </SurfaceInk.Provider>
     </View>
   );
 }

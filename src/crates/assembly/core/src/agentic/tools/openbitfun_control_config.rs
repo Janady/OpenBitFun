@@ -308,6 +308,21 @@ impl SharedProductControlExecutor {
             .iter()
             .find(|option| option.id == option_id)
             .ok_or_else(|| format!("Unknown option for {capability_id}: {option_id}"))?;
+        let changes_themes = matches!(
+            option.handler,
+            ProductCapabilityOptionHandler::CustomTheme
+                | ProductCapabilityOptionHandler::ThemeMedia
+                | ProductCapabilityOptionHandler::ThemeIcon
+                | ProductCapabilityOptionHandler::DeleteCustomTheme
+        );
+        let previous_appearance = if changes_themes {
+            self.config_service
+                .get_config::<Value>(Some("appearance"))
+                .await
+                .ok()
+        } else {
+            None
+        };
         let applied = configure_config_backed_option(&self.config_service, option, value)
             .await?
             .ok_or_else(|| {
@@ -315,6 +330,11 @@ impl SharedProductControlExecutor {
                     "Option {capability_id}:{option_id} requires a native provider on the executing product host"
                 )
             })?;
+        if let Some(previous) = previous_appearance.as_ref() {
+            self.config_service
+                .prune_unreferenced_skin_assets(previous)
+                .await;
+        }
         let revision = self.revision.fetch_add(1, Ordering::AcqRel) + 1;
         Ok(json!({
             "catalogDigest": product_control_catalog()?.digest.clone(),
