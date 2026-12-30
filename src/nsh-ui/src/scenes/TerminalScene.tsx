@@ -576,6 +576,10 @@ function TerminalViewport(props: TerminalViewportProps) {
   let attachFrame: number | undefined;
   let light = isLightAppearance();
   let bracketedPaste = false;
+  let alternateScreen = false;
+  let columns = 0;
+  let clippedWidth = 0;
+  let drawnChars = 0;
   let skipNextCloseFocus = false;
   const selectedText = signal("");
   const menuPosition = signal<Point | null>(null);
@@ -585,6 +589,9 @@ function TerminalViewport(props: TerminalViewportProps) {
     onBracketedPasteChange: enabled => {
       bracketedPaste = enabled;
     },
+    onAlternateScreenChange: enabled => {
+      alternateScreen = enabled;
+    },
   });
   let projectOutput = newProjection();
   let attached = false;
@@ -593,12 +600,16 @@ function TerminalViewport(props: TerminalViewportProps) {
   terminalFocused.set(true);
   const renderer = {
     id: props.terminal,
-    write(data: string) {
-      const output = projectOutput(data);
+    write(data: string, repaint = false) {
+      drawnChars += data.length;
+      const output = projectOutput(data, repaint);
       if (output) bound?.write(output);
     },
     reset() {
       bracketedPaste = false;
+      alternateScreen = false;
+      clippedWidth = 0;
+      drawnChars = 0;
       projectOutput = newProjection();
       bound?.reset();
     },
@@ -693,6 +704,28 @@ function TerminalViewport(props: TerminalViewportProps) {
     const active = visibleTerminalTabs().find(tab => tab.id === props.terminal());
     if (active) renderer.write(getTerminalScrollback(active.id, active.deviceId));
   }
+  function resizeGrid(cols: number, rows: number) {
+    if (!mounted || cols <= 0 || rows <= 0) return;
+    viewport.resize(cols, rows);
+    const previous = columns;
+    columns = cols;
+    if (!attached || !drawnChars || cols === previous) return;
+    // NSH 0.12 settles the grid before onResize, but narrowing discards
+    // the right side of screen rows. Recover it only as the grid widens.
+    if (cols < previous) {
+      clippedWidth = Math.max(clippedWidth, previous);
+      return;
+    }
+    const id = props.terminal();
+    if (!id || !clippedWidth || alternateScreen) return;
+    const data = getTerminalScrollback(id);
+    // Resetting from an evicted prefix would erase older rows still in NSH.
+    if (data.length < drawnChars) return;
+    const originalWidth = clippedWidth;
+    renderer.reset();
+    renderer.write(data, true);
+    if (cols < originalWidth) clippedWidth = originalWidth;
+  }
   effect(() => {
     const id = props.terminal();
     deviceContext();
@@ -785,13 +818,13 @@ function TerminalViewport(props: TerminalViewportProps) {
             if (attachFrame !== undefined) cancelAnimationFrame(attachFrame);
             unregister?.();
             attached = false;
+            columns = 0;
             bound = ref;
             // Refs can arrive before the native component has been mounted. Replay
             // the current buffer once the renderer exists, then receive live output.
             attachFrame = requestAnimationFrame(() => {
               attachFrame = undefined;
-              bracketedPaste = false;
-              projectOutput = newProjection();
+              renderer.reset();
               replayScrollback();
               attached = true;
               unregister = registerTerminalRenderer(renderer);
@@ -808,7 +841,7 @@ function TerminalViewport(props: TerminalViewportProps) {
             viewport.input();
             sendTerminalInput(event.data, props.terminal());
           }}
-          onResize={event => viewport.resize(event.cols, event.rows)}
+          onResize={event => resizeGrid(event.cols, event.rows)}
           onTitleChange={event => {
             const id = props.terminal();
             if (id) applyTerminalTitle(id, event.title);
@@ -1289,7 +1322,8 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
   }
 
   function PaneView(view: { id: string | null; split: boolean; share: number }) {
-    const id = () => view.id;
+    // Dragging a divider changes the pane layout, not the shell to replay.
+    const id = computed(() => view.id);
     const title = () => tabOf(id())?.title
       || tr("pane.terminal.tab", { n: visibleTerminalTabs().findIndex(tab => tab.id === id()) + 1 });
     const active = () => id() === terminalId();

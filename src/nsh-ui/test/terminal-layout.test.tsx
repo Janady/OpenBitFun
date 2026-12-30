@@ -2,7 +2,7 @@
 import { expect, open, test, type App } from "nsh/test";
 import {
   detachTerminal, evenShares, flatLayout, layoutFits, movedShares, moveTerminalTab, readTerminalLayout, removeTerminal,
-  showTerminal, splitTerminal, terminalAfter, terminalDropOver, visibleLayout, type TerminalLayout,
+  paneOf, showTerminal, splitTerminal, terminalAfter, terminalDropOver, visibleLayout, withTerminalLabel, type TerminalLayout,
 } from "../src/terminalLayout";
 import { createBackend, openToolScene } from "./support";
 
@@ -88,6 +88,9 @@ const requests = <T,>(backend: Backend, action: string) =>
 const output = (app: App, id: string, data: string) => app.host.send("openbitfun.event", {
   event: "terminal_event", payload: { type: "Data", payload: { session_id: id, data } },
 });
+const shellTitle = (app: App, id: string, title: string) => app.host.send("openbitfun.event", {
+  event: "terminal_event", payload: { type: "TitleChanged", payload: { session_id: id, title } },
+});
 
 /** `answers` replace the simulated host's for these commands. */
 async function openTerminals(
@@ -159,6 +162,46 @@ test("a split shows both shells, each with its own output, input and size", asyn
   await app.waitUntil(() => writes().some(item => item.sessionId === "terminal-2" && item.data === "c"));
 });
 
+test("widening a split recovers clipped rows without repeating queries or changing the live title", async () => {
+  const { app, backend } = await openTerminals();
+  await app.press("terminal-split-1");
+  await app.waitFor("terminal-2 %");
+  const id = "terminal-1";
+  const cols = () => requests<{ sessionId: string; cols: number }>(backend, "terminal_resize")
+    .findLast(request => request.sessionId === id)?.cols ?? 0;
+  const writes = () => requests<{ sessionId: string; data: string }>(backend, "terminal_write");
+  await app.waitUntil(() => cols() > 0);
+  await app.press("terminal-pane-title-terminal-1");
+  const initial = cols();
+  const line = "a".repeat(initial - 8) + "-end";
+  await output(app, id, `\r\n${line}\r\n\x1b]2;old title\x07\x1b[6n`);
+  await app.waitFor(line);
+  await app.waitFor("terminal-tab-old title");
+  await app.waitUntil(() => writes().some(write => write.data.endsWith("R")));
+  await shellTitle(app, id, "live title");
+  await app.waitFor("terminal-tab-live title");
+  const before = writes();
+  const history = requests(backend, "terminal_get_history");
+
+  await app.drag("terminal-pane-handle-1", { x: -150 });
+  await app.waitUntil(() => cols() < initial - 8);
+  await app.waitUntil(() => !app.shows(line));
+  await output(app, id, "narrow output\r\n\x1b[6");
+  await app.waitFor("narrow output");
+  await app.drag("terminal-pane-handle-1", { x: 150 });
+  await app.waitUntil(() => cols() >= initial - 1);
+  await app.waitFor(line);
+  await app.waitFor("narrow output");
+  await app.waitFor("terminal-tab-live title");
+  expect(writes()).toEqual(before);
+  expect(requests(backend, "terminal_get_history")).toEqual(history);
+  // The query spanning the repaint still receives its one live answer.
+  await output(app, id, "n");
+  await app.waitUntil(() => writes().length > before.length);
+  expect(writes().length).toBe(before.length + 1);
+  expect(writes().at(-1)?.data.endsWith("R")).toBe(true);
+});
+
 test("a tab with several terminals asks before it closes them all", async () => {
   const { backend, app } = await openTerminals();
   await app.keyboard.press("ctrl+shift+d");
@@ -214,28 +257,67 @@ test("tabs move to a new group by menu, back by dragging, and to an edge", async
   expect(app.shows("id:terminal-drop-after")).toBe(false);
 });
 
-test("the arrangement and the terminal in use return with the shells the host still runs", async () => {
+test("the arrangement, focus and static labels return with the shells the host still runs", async () => {
   const { app } = await openTerminals();
   await app.press("terminal-split-1");
   await app.waitFor("terminal-2 %");
   await app.press("New shell");
   await app.waitFor("terminal-3 %");
   await app.rightClick("terminal-tab-shell 3");
+  await app.press("terminal-rename-tab");
+  await app.clear("terminal-rename-input");
+  await app.type("terminal-rename-input", "QA Session Name");
+  await app.submit("terminal-rename-input");
+  await app.rightClick("terminal-tab-QA Session Name");
   await app.press("terminal-move-new-group");
   await app.waitFor("id:terminal-group-2");
+  await shellTitle(app, "terminal-2", "private shell title");
   await app.press("terminal-pane-title-terminal-2");
+  await app.waitFor("terminal-tab-private shell title");
   await app.waitUntil(() => JSON.parse(app.storage()[KEY] ?? "{}").scopes?.[0]?.[1]?.focused === "terminal-2");
   const stored = app.storage()[KEY]!;
+  expect(stored).not.toContain("private shell title");
   const { app: again, backend: after } = await openTerminals({
     terminal_list: ["terminal-1", "terminal-2", "terminal-3"].map(id => ({ id, name: id, status: "Running", workspaceId: "workspace-1" })),
   }, { [KEY]: stored });
   await again.waitFor("id:terminal-group-2");
+  await again.waitFor("terminal-tab-QA Session Name");
+  await again.waitFor("terminal-tab-shell 2");
+  await again.waitFor("shell 1");
   // Terminals never pressed are read too.
   for (const id of ["terminal-1", "terminal-2", "terminal-3"]) await again.waitFor(`${id} %`);
   await again.waitFor("id:terminal-pane-terminal-1");
   await again.keyboard.press("z");
   await again.waitUntil(() => requests<{ sessionId: string; data: string }>(after, "terminal_write")
     .some(item => item.sessionId === "terminal-2" && item.data === "z"));
+  await shellTitle(again, "terminal-3", "ignored shell title");
+  await shellTitle(again, "terminal-2", "latest shell title");
+  await again.waitFor("terminal-tab-latest shell title");
+  await again.waitFor("terminal-tab-QA Session Name");
+});
+
+test("labels follow their pane through a split and detach", () => {
+  const label = { title: "Build log", named: true };
+  const layout = withTerminalLabel(tabs("a", "b"), "b", label);
+  const split = splitTerminal(layout, "a", "b");
+  expect(paneOf(detachTerminal(split, "b"), "b")?.label).toEqual(label);
+});
+
+test("a legacy layout uses the host title even if other devices or workspaces remember the same id", async () => {
+  const id = "terminal-1";
+  const legacy = tabs(id);
+  const other = withTerminalLabel(legacy, id, { title: "another scope", named: true });
+  const stored = JSON.stringify({ scopes: [
+    [JSON.stringify(["local", "workspace-1"]), legacy],
+    [JSON.stringify(["peer", "workspace-1"]), other],
+    [JSON.stringify(["local", "workspace-2"]), other],
+  ] });
+  const { app } = await openTerminals({
+    terminal_list: [{ id, name: "Host label", workspaceId: "workspace-1", source: "agent" }],
+  }, { [KEY]: stored });
+  await app.waitFor("terminal-tab-Host label");
+  await shellTitle(app, id, "Live label");
+  await app.waitFor("terminal-tab-Live label");
 });
 
 test("a window too small for the arrangement shows one terminal and keeps it for later", async () => {

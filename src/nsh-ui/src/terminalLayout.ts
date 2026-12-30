@@ -16,7 +16,9 @@ export const TERMINAL_GROUP_MIN = 160;
 /** A tab dropped this close to a group's end makes a new group there. */
 const DROP_EDGE = 1 / 3;
 
-export interface TerminalPane { id: string; share: number }
+/** The launch label or a user rename. Titles reported by the shell stay in memory. */
+export interface TerminalLabel { title: string; named: boolean }
+export interface TerminalPane { id: string; share: number; label?: TerminalLabel }
 /** One tab. */
 export interface TerminalStack { panes: TerminalPane[]; active: string }
 export interface TerminalGroup { stacks: TerminalStack[]; active: string; share: number }
@@ -37,6 +39,10 @@ export function groupOf(layout: TerminalLayout, id: string | null | undefined): 
 
 export function stackOf(layout: TerminalLayout, id: string | null | undefined): TerminalStack | undefined {
   return layout.groups[groupOf(layout, id)]?.stacks.find(stack => stackHas(stack, id));
+}
+
+export function paneOf(layout: TerminalLayout, id: string): TerminalPane | undefined {
+  return stackOf(layout, id)?.panes.find(pane => pane.id === id);
 }
 
 /** The tab a group shows. */
@@ -123,6 +129,7 @@ export function terminalAfter(layout: TerminalLayout, id: string): string | null
 /** Shows `id` in the tab of `beside`, after it; the terminals of the tab then share it equally. */
 export function splitTerminal(layout: TerminalLayout, beside: string, id: string): TerminalLayout {
   if (beside === id || groupOf(layout, beside) < 0) return layout;
+  const pane = paneOf(layout, id) ?? { id, share: 1 };
   const rest = removeTerminal(layout, id);
   return showTerminal({
     ...rest,
@@ -131,7 +138,7 @@ export function splitTerminal(layout: TerminalLayout, beside: string, id: string
       stacks: group.stacks.map(stack => {
         const at = stack.panes.findIndex(pane => pane.id === beside);
         if (at < 0) return stack;
-        const panes = [...stack.panes.slice(0, at + 1), { id, share: 1 }, ...stack.panes.slice(at + 1)];
+        const panes = [...stack.panes.slice(0, at + 1), pane, ...stack.panes.slice(at + 1)];
         return { ...stack, panes: panes.map(pane => ({ ...pane, share: 1 })) };
       }),
     })),
@@ -143,11 +150,12 @@ export function detachTerminal(layout: TerminalLayout, id: string): TerminalLayo
   const stack = stackOf(layout, id);
   if (!stack || stack.panes.length < 2) return layout;
   const beside = stack.panes.find(pane => pane.id !== id)!.id;
+  const detached = { active: id, panes: [{ ...paneOf(layout, id)!, share: 1 }] };
   const rest = removeTerminal(layout, id);
   return showTerminal({
     ...rest,
     groups: rest.groups.map(group => ({
-      ...group, stacks: group.stacks.flatMap(other => stackHas(other, beside) ? [other, single(id)] : [other]),
+      ...group, stacks: group.stacks.flatMap(other => stackHas(other, beside) ? [other, detached] : [other]),
     })),
   }, id);
 }
@@ -208,15 +216,22 @@ export function withGroupShares(layout: TerminalLayout, shares: readonly number[
   return { ...layout, groups: layout.groups.map((group, index) => ({ ...group, share: shares[index] ?? group.share })) };
 }
 
-export function withPaneShares(layout: TerminalLayout, id: string, shares: readonly number[]): TerminalLayout {
+function mapPanes(layout: TerminalLayout, id: string, change: (pane: TerminalPane, index: number) => TerminalPane): TerminalLayout {
   return {
     ...layout,
     groups: layout.groups.map(group => ({
       ...group,
-      stacks: group.stacks.map(stack => stackHas(stack, id)
-        ? { ...stack, panes: stack.panes.map((pane, index) => ({ ...pane, share: shares[index] ?? pane.share })) } : stack),
+      stacks: group.stacks.map(stack => stackHas(stack, id) ? { ...stack, panes: stack.panes.map(change) } : stack),
     })),
   };
+}
+
+export function withPaneShares(layout: TerminalLayout, id: string, shares: readonly number[]): TerminalLayout {
+  return mapPanes(layout, id, (pane, index) => ({ ...pane, share: shares[index] ?? pane.share }));
+}
+
+export function withTerminalLabel(layout: TerminalLayout, id: string, label: TerminalLabel): TerminalLayout {
+  return mapPanes(layout, id, pane => pane.id === id ? { ...pane, label } : pane);
 }
 
 /** The least length a group needs. */
@@ -264,7 +279,13 @@ export function readTerminalLayout(raw: unknown): TerminalLayout | null {
   const seen = new Set<string>();
   const groups = list(doc.groups).map(group => {
     const stacks = list(group.stacks).map(stack => {
-      const panes = list(stack.panes).map(pane => ({ id: text(pane.id), share: share(pane.share) }))
+      const panes = list(stack.panes).map(pane => {
+        const result: TerminalPane = { id: text(pane.id), share: share(pane.share) };
+        const label = pane.label as Partial<TerminalLabel> | undefined;
+        const title = text(label?.title).trim();
+        if (title) result.label = { title, named: label?.named === true };
+        return result;
+      })
         .filter(pane => pane.id && !seen.has(pane.id) && seen.add(pane.id));
       return { panes, active: panes.find(pane => pane.id === stack.active)?.id ?? panes[0]?.id ?? "" };
     }).filter(stack => stack.panes.length > 0);
