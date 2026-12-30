@@ -384,6 +384,33 @@ test("the inspector's Browser tab sits beside the session and an agent page of t
   expect(app.shows("id:aux-pane-header")).toBe(false);
 });
 
+test("the session composer yields typing to the browser until explicitly focused or the inspector closes", async () => {
+  const wire = browserBackendHost();
+  const app = await open("./fixtures/browserApp.tsx", { ...DESKTOP, host: { handlers: wire.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.type("composer", "draft");
+  await openSessionToolTab(app, "browser");
+  await app.waitUntil(() => wire.invokes.some(call => call.command === "browser_webview_create"));
+  await pump(app, wire);
+  const label = "embedded-browser-view-1";
+  await app.waitUntil(() => reports(wire, label).some(report => report.event === "finished"));
+
+  // A native page owns its input outside the NSH focus tree.
+  const [click] = await ask(app, wire, [
+    { op: "browser.input", args: { label, input: { type: "click", x: 20, y: 40 } } },
+  ]);
+  expect(click.value).toEqual({ delivered: true });
+  await app.keyboard.press("p");
+  expect(composerValue(app)).toBe("draft");
+  await app.type("composer", "x");
+  await app.keyboard.press("y");
+  expect(composerValue(app)).toBe("draftxy");
+  await app.type("browser-address", "q");
+  await app.press("aux-close");
+  await app.keyboard.press("z");
+  expect(composerValue(app)).toBe("draftxyz");
+});
+
 test("the element picker puts the clicked element into the composer as a reference", async () => {
   const wire = browserBackendHost();
   const app = await open("./fixtures/browserApp.tsx", { ...DESKTOP, host: { handlers: wire.handlers } });
@@ -752,6 +779,9 @@ test("over the fleet, a browser's live view asks the device that runs the sessio
   expect(captures.length).toBeGreaterThan(0);
   expect(app.texts()).toContain("Live view from MacBook");
   expect(host.fleetCalls.some(item => item.command === "browser_webview_create")).toBe(false);
+  // The read-only snapshot has no keyboard input of its own.
+  await app.keyboard.press("x");
+  expect(composerValue(app)).toBe("x");
 });
 
 test("medium-width inspector sheet keeps the embedded browser page visible above the sheet", async () => {

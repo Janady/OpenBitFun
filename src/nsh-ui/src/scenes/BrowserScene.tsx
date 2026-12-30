@@ -167,6 +167,12 @@ const viewportClaims: ViewportClaim[] = [];
 const viewportOwner = signal<number | null>(null);
 let nextClaimId = 1;
 
+// Native page inputs take focus outside the NSH tree. A read-only live
+// view has no interactive WebView and leaves keyboard routing unchanged.
+export const browserHasInteractiveView = computed(() =>
+  htmlPreview() !== null || (viewportOwner() !== null && presentedLabel() !== null),
+);
+
 function claimViewport(measure: () => void): number {
   const id = nextClaimId++;
   viewportClaims.push({ id, measure });
