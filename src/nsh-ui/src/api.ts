@@ -821,6 +821,7 @@ export const searchWorkspaceFiles = (
   pattern: string,
   options: {
     searchContent?: boolean;
+    includeDirectories?: boolean;
     searchId?: string;
     caseSensitive?: boolean;
     useRegex?: boolean;
@@ -833,6 +834,7 @@ export const searchWorkspaceFiles = (
     workspaceId,
     pattern,
     searchContent: options.searchContent === true,
+    ...(options.includeDirectories !== undefined ? { includeDirectories: options.includeDirectories } : {}),
     searchId: options.searchId ?? `nsh-files-${Date.now()}`,
     caseSensitive: options.caseSensitive === true,
     useRegex: options.useRegex === true,
