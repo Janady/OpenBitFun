@@ -4265,6 +4265,7 @@ function interruptedRecoveryOf(turn: unknown): { generation: number } | null {
 }
 
 const resumingTurns = signal<ReadonlySet<string>>(new Set());
+const retryingTurns = signal<ReadonlySet<string>>(new Set());
 
 function recoveryTarget(slot: RegularSessionSlot) {
   const sessionId = slot.sessionId();
@@ -4331,8 +4332,9 @@ function TurnFailureNotice(props: { turn: unknown; failure: TurnFailure; paneId:
   const summary = computed(() => !guidance() && !cancelled() ? localizeHostError(props.failure.message) : "");
   const facts = computed(() => failureDetailLines(props.failure));
   const showDetails = () => !guidance()?.diagnostic && !cancelled() && Boolean(props.failure.message || facts().length);
+  const retryKey = () => JSON.stringify([slot?.sessionKey(), turnKeyOf(props.turn)]);
   const isBusy = () => slot
-    ? Boolean(slot.runningTurnId() || slot.pendingTurnState())
+    ? Boolean(slot.runningTurnId() || slot.pendingTurnState() || retryingTurns().has(retryKey()))
     : sideQuestion()?.state === "running";
   const resuming = () => Boolean(slot && resumingTurns().has(recoveryKey(recoveryTarget(slot), props.turn)));
   const hasModelAction = computed(() => Boolean(guidance()?.modelAction));
@@ -4436,7 +4438,16 @@ function TurnFailureNotice(props: { turn: unknown; failure: TurnFailure; paneId:
                 }
                 if (slot.id === "secondary") focusPane(1);
                 paneRuntimeFor(slot.id)?.jumpToEnd(false);
-                void slot.sendTurn(prompt(), undefined, { attachments: preserved, files: [], references: references ?? [] });
+                // A MiniApp can hold this retry before any pending bubble exists.
+                // Keep the guard with the failed turn even if its pane moves.
+                const key = retryKey();
+                retryingTurns.update(current => new Set([...current, key]));
+                void slot.sendTurn(prompt(), undefined, { attachments: preserved, files: [], references: references ?? [] })
+                  .finally(() => retryingTurns.update(current => {
+                    const remaining = new Set(current);
+                    remaining.delete(key);
+                    return remaining;
+                  }));
               }}
             />
           </If>

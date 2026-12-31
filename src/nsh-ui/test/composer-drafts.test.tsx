@@ -140,6 +140,53 @@ test("retrying a failed turn in a split leaves the next draft's attachments in i
   expect(app.shows("secondary-file-attachment-later.txt")).toBe(true);
 });
 
+test("a retry awaiting MiniApp handoff stays locked across a swap without blocking new messages", async () => {
+  const backend = failedSplitTurnBackend();
+  const invoke = backend.handlers["openbitfun.invoke"];
+  const submitted: string[] = [];
+  backend.handlers["openbitfun.invoke"] = data => {
+    const call = data as { action?: string; request?: { turnId: string; text: string } };
+    if (call.action !== "submit_user_message" || !call.request) return invoke(data);
+    const { text, turnId } = call.request;
+    submitted.push(text);
+    if (text === "Retry this") return { ok: false, error: "Retry was refused" };
+    return { ok: true, value: { outcome: "queued", turnId } };
+  };
+  let release!: () => void;
+  let entered!: () => void;
+  const waiting = new Promise<void>(resolve => { entered = resolve; });
+  let attempts = 0;
+  backend.handlers["openbitfun.miniAppSend"] = data => {
+    if ((data as { text: string }).text !== "Retry this" || ++attempts !== 1) return false;
+    return new Promise(resolve => {
+      release = () => resolve(false);
+      entered();
+    });
+  };
+  const app = await open("./fixtures/delayedMiniApp.tsx", { ...DESKTOP, clock: {}, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.press("id:session-split-toggle");
+  const retry = "retry-turn-turn-failed";
+  const first = app.press("secondary-" + retry);
+  await Promise.race([waiting, first]);
+  expect(attempts).toBe(1);
+  const canRepeat = app.shows("secondary-" + retry);
+  await app.hover("id:split-divider-proximity-left");
+  await app.press("split-divider-swap");
+  const canRepeatAfterSwap = app.shows(retry);
+  await app.type("composer", "New message");
+  await app.press("label:Send");
+  expect(submitted).toEqual(["New message"]);
+  release();
+  await first;
+  await app.waitFor("Retry was refused");
+  expect(canRepeat).toBe(false);
+  expect(canRepeatAfterSwap).toBe(false);
+  expect(submitted).toEqual(["New message", "Retry this"]);
+  await app.press(retry);
+  expect(attempts).toBe(2);
+});
+
 test("a retry stays unavailable until its refusal follows the session into the primary pane", async () => {
   const backend = failedSplitTurnBackend();
   const invoke = backend.handlers["openbitfun.invoke"];
