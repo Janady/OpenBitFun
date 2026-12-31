@@ -10,6 +10,10 @@ async function openCompanion(remote = false) {
   const invoke = backend.handlers["openbitfun.invoke"];
   backend.handlers["openbitfun.invoke"] = data => {
     const { action, request } = data as { action: string; request?: Record<string, unknown> };
+    if (action === "load_session_turns" && request?.session_id === "mirror") {
+      return { ok: true, value: [{ turnId: "turn-m", status: "completed", userMessage: { content: "Mirror prompt" },
+        modelRounds: [{ textItems: [{ id: "t1", content: "Saved answer" }] }] }] };
+    }
     if (action === "get_session_transcript_view" && request?.session_id === "shared-id") {
       const companion = request.workspace_id === "companion-workspace";
       const turn: TranscriptTurnView = {
@@ -58,6 +62,35 @@ async function openCompanion(remote = false) {
     release: () => app.host.send("openbitfun.obpFrames", receipt),
   };
 }
+
+test("primary and companion share a stream and recover independently of a split using the same round ID", async () => {
+  const { app } = await openCompanion();
+  await app.press("Mirror session");
+  const primary = "id:primary-session-pane >> text:";
+  let seq = 0;
+  const stream = async (sessionId: string, turnId: string, userInput: string, text: string) => {
+    const emit = (event: string, fields: Record<string, string>) =>
+      app.host.send("openbitfun.obpFrames", [JSON.stringify({
+        jsonrpc: "2.0", method: "event", params: { seq: ++seq, origin: "entry", event,
+          payload: { sessionId, turnId, ...fields } },
+      })]);
+    await emit("agentic://dialog-turn-started", { userInput });
+    await emit("agentic://text-chunk", { roundId: "r1", text });
+  };
+  await stream("shared-id", "turn-s", "Separate pane prompt", "Separate pane response");
+  await app.waitFor(SPLIT + "text:Separate pane response");
+  await stream("mirror", "turn-m", "Mirror prompt", "Partial answer");
+  await app.waitFor(primary + "Partial answer");
+  await app.waitFor(COMPANION + "text:Partial answer");
+  expect(app.shows(COMPANION + "text:Separate pane response")).toBe(false);
+  expect(app.shows(SPLIT + "text:Partial answer")).toBe(false);
+  // Both terminal events were lost. The first read clears the shared running turn.
+  await app.press("Reload both");
+  await app.waitFor(primary + "Saved answer");
+  await app.waitFor(COMPANION + "text:Saved answer");
+  expect(app.shows("Partial answer")).toBe(false);
+  expect(app.shows(SPLIT + "text:Separate pane response")).toBe(true);
+});
 
 test("companion retry keeps the split's prompt and drafts on their own devices", async () => {
   const { app, calls, release } = await openCompanion();

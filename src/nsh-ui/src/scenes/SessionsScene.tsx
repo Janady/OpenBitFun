@@ -14114,7 +14114,7 @@ function createRegularTranscriptProjection(slot: RegularSessionSlot): PaneTransc
         }
       : undefined;
     return buildTranscriptBlockProjection(visibleTurnRows(), isSecondary, liveStreamedTurnIds, {
-      pane: slot.paneIndex,
+      pane: effectiveLivePane,
       sessionKeyId: openKey ?? sid,
       liveTurnId: liveId,
       pendingTurnId: pendingIsDistinctNextTurn ? "" : pendingMatches ? pending?.turnId ?? "" : "",
