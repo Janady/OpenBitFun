@@ -562,6 +562,62 @@ test("layered 3-band chat input dock supports attachments, agent selector, unifi
   await app.waitFor("Commit");
 });
 
+test("stacked permissions scroll independently of an expanded command and keep the composer reachable", async () => {
+  const backend = createBackend();
+  const height = 600;
+  const app = await open("../App.tsx", { ...DESKTOP, width: 1024, height, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.waitFor("allow-once-perm-1");
+  const command = Array.from({ length: 50 }, (_, i) => `echo ${i}`).join("\n");
+  for (const requestId of ["long", "middle", "last"]) {
+    await app.host.send("openbitfun.event", {
+      event: "permission://event",
+      payload: {
+        event: "asked",
+        request: { requestId, action: "process.execute", resources: [command], sessionId: "session-1", agentId: "Standard" },
+      },
+    });
+  }
+
+  const list = "id:session-permission-list";
+  expect(app.shows("composer")).toBe(true);
+  const composer = app.layout("composer")!;
+  expect(composer.y + composer.height).toBeLessThanOrEqual(height);
+  const viewport = app.layout(list)!;
+  const bottom = viewport.y + viewport.height;
+  expect(bottom).toBeLessThanOrEqual(composer.y);
+  expect(app.layout("allow-once-last")!.clipped).toBe(true);
+  await app.scroll(list, app.layout("id:session-prompt-long")!.y - viewport.y);
+  await app.press("id:session-prompt-long >> label:Show all");
+  const body = "id:session-prompt-long >> id:permission-command";
+  const cardTop = app.layout("id:session-prompt-long")!.y;
+  const start = app.layout(body)!.y;
+  await app.scroll(body, 160);
+  await app.waitUntil(() => app.layout(body)!.y < start);
+  expect(app.layout("id:session-prompt-long")!.y).toBe(cardTop);
+  await app.scroll(list, 3000);
+  await app.waitUntil(() => app.layout("allow-once-last")?.clipped === false);
+  const last = app.layout("allow-once-last")!;
+  expect(last.y + last.height).toBeLessThanOrEqual(bottom);
+  expect(app.layout("composer")!.y).toBe(composer.y);
+  await app.press("allow-once-last");
+  expect(backend.calls.find(call => call.action === "respond_permission")?.request).toMatchObject({
+    requestId: "last", reply: "once",
+  });
+  await app.setViewport(390, 844);
+  await app.setKeyboardHeight(320);
+  for (const requestId of ["middle", "perm-1"]) {
+    await app.host.send("openbitfun.event", { event: "permission://event", payload: { event: "replied", requestId } });
+  }
+  // The remaining command keeps its expanded state, even as the keyboard takes space.
+  expect(app.shows("id:session-prompt-long >> label:Show less")).toBe(true);
+  expect(app.shows("allow-all-permissions")).toBe(false);
+  expect(app.layout("composer")!.y).toBeLessThan(844 - 320);
+  expect(app.layout("allow-once-long")!.clipped).toBe(false);
+  await app.press("deny-long");
+  await app.waitFor(list, { state: "gone" });
+});
+
 test("permission card and interactive question options answer blocking host interactions", async () => {
   const backend = createBackend();
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
