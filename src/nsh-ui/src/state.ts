@@ -1724,16 +1724,15 @@ export async function renameWorkspace(workspaceId: string, name: string): Promis
   if (!workspaceId || !next) return;
   const deviceId = deviceContext();
   const connection = backendConnection();
-  await runStep(async () => {
-    const route = deviceId ? { target: deviceId, requireFleet: true } : undefined;
-    const updated = await updateWorkspaceInfo(workspaceId, next, route);
-    if (connection !== backendConnection() || deviceId !== deviceContext()) return;
-    workspaces.update(current =>
-      current.map(item =>
-        item.id === workspaceId ? { ...item, ...(updated ?? {}), name: updated?.name ?? next } : item,
-      ),
-    );
-  });
+  // The rename dialog owns the busy and error states and keeps the draft on failure.
+  const route = deviceId ? { target: deviceId, requireFleet: true } : undefined;
+  const updated = await updateWorkspaceInfo(workspaceId, next, route);
+  if (connection !== backendConnection() || deviceId !== deviceContext()) return;
+  workspaces.update(current =>
+    current.map(item =>
+      item.id === workspaceId ? { ...item, ...(updated ?? {}), name: updated?.name ?? next } : item,
+    ),
+  );
 }
 
 /** The directory status reported by the device that owns the workspace. */
