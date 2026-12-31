@@ -38399,6 +38399,7 @@ async function restoreHistory(id) {
     state = ensureState(clone(item.state));
     state.generation.active = false;
     resetGeneration();
+    setBusy(false);
     rerender();
     syncStylePanelFromState(state);
     setStatus(translate("historyRestored"));
@@ -39154,14 +39155,18 @@ async function executeBackendTurn(requestInput, hooks = {}, options = {}) {
     sessionId = result?.sessionId || null;
     turnId = result?.turnId || result?.actionRunId || null;
     if (!sessionId || !turnId) throw new Error("PPT Live backend did not return sessionId/turnId");
-    trackBackendRun(sessionId, turnId);
     if (typeof host.chat?.bind !== "function") {
       void host.chat?.focusSession?.(sessionId)?.catch?.(() => {
       });
     }
     if (isDeckEpochStale(runEpoch)) throw new Error("Generation stopped");
     const waitForResult = new Promise((resolve, reject) => {
+      trackBackendRun(sessionId, turnId, () => {
+        settled = true;
+        reject(new Error("Generation stopped"));
+      });
       const listener = (event) => {
+        if (settled || isDeckEpochStale(runEpoch)) return;
         const eventSessionId = event.sessionId;
         const isParentTurn = eventSessionId === sessionId;
         const sourceEvent = String(event.sourceEvent || "");
@@ -39330,13 +39335,13 @@ async function executeBackendTurn(requestInput, hooks = {}, options = {}) {
             detail: eventError,
             kind: "error"
           });
-          reject(new Error(eventError || sourceEvent));
+          reject(new Error(isStopped ? sourceEvent : eventError || sourceEvent));
         }
       };
       host.backend.onEvent(listener);
       cleanup.push(() => host.backend.offEvent?.(listener));
       const heartbeat = setInterval(() => {
-        if (settled) return;
+        if (settled || isDeckEpochStale(runEpoch)) return;
         const now = Date.now();
         if (now - progressTracker.lastProgressLogAt < 3e3) return;
         const drafted = Number(state.generation?.draftedCount) || 0;
@@ -39381,7 +39386,7 @@ async function executeBackendTurn(requestInput, hooks = {}, options = {}) {
       error2.pptLiveSessionId = sessionId;
       error2.pptLiveToolTrace = toolTrace;
     }
-    if (!settled && sessionId && turnId && host.backend?.cancel) {
+    if (!settled && sessionId && turnId && host.backend?.cancel && (!isStoppedBackendError(error2) || isDeckEpochStale(runEpoch))) {
       try {
         await host.backend.cancel(sessionId, turnId);
       } catch (cancelError) {
@@ -39447,18 +39452,20 @@ async function runCoworkDeckGeneration(operation, instruction, options = {}) {
   let progressivePollTimer = null;
   const announcedSlideReady = /* @__PURE__ */ new Set();
   const applyProgressivePlan = (plan) => {
-    if (!plan) return null;
+    if (!plan || completed || isDeckEpochStale(runEpoch)) return null;
     progressivePlan = plan;
     const titles = planOutlineTitles(plan);
     const total = titles.length || (Array.isArray(plan.outline) ? plan.outline.length : 0) || (Array.isArray(plan.slide_order) ? plan.slide_order.length : 0);
     if (total > 0) state.generation.slideTarget = total;
-    const planTitle = resolveDeckTitle({ plan, state, instruction });
-    if (!isEphemeralDeckTitle(planTitle)) state.title = planTitle;
+    if (plan.title || titles.length) {
+      const planTitle = resolveDeckTitle({ plan, state, instruction });
+      if (!isEphemeralDeckTitle(planTitle)) state.title = planTitle;
+    }
     if (titles.length) state.outline = titles;
     return { titles, total };
   };
   const publishProgressiveDeck = (focusSlideNumber = 0) => {
-    if (!progressiveSlides.size) return;
+    if (!progressiveSlides.size || completed || isDeckEpochStale(runEpoch)) return;
     const plan = progressivePlan || {};
     const total = Number(state.generation.slideTarget) || (Array.isArray(plan.outline) ? plan.outline.length : 0) || progressiveSlides.size;
     const knownSlides = [...progressiveSlides.entries()].sort((a, b) => a[0] - b[0]).map(([number, slideHtml2]) => ({
@@ -39543,6 +39550,7 @@ async function runCoworkDeckGeneration(operation, instruction, options = {}) {
       const html = await tryReadDeckSlideFile(project, slideNumber, {
         requireComplete: Boolean(existing)
       });
+      if (isDeckEpochStale(runEpoch)) return;
       if (!html) continue;
       if (ingestProgressiveSlide(slideNumber, html)) {
         changed = true;
@@ -39571,6 +39579,7 @@ async function runCoworkDeckGeneration(operation, instruction, options = {}) {
           setStatus(translate("generationRetrying", { attempt, max: maxAttempts }));
           await new Promise((resolve) => setTimeout(resolve, retryDelayMs(lastError, attempt)));
         }
+        if (isDeckEpochStale(runEpoch)) throw new Error("Generation stopped");
         const requestInput = buildDeckRunRequestInput(
           buildBackendRequestBase(operation, instruction),
           {
@@ -39655,9 +39664,11 @@ async function runCoworkDeckGeneration(operation, instruction, options = {}) {
         await progressivePublishChain.catch(() => {
         });
         const payload = project ? await readDeckFromProjectFiles(project) : null;
+        if (isDeckEpochStale(runEpoch)) throw new Error("Generation stopped");
         if (!payload) throw new Error("PPT Live agent did not produce a readable deck");
         applyDeckPayload(payload, { instruction });
         await saveHistorySnapshot(`agent:${operation}`);
+        if (isDeckEpochStale(runEpoch)) throw new Error("Generation stopped");
         addGenerationEvent({ title: translate("processEventDone"), detail: "", kind: "done" });
         setGenerationStep("verify", "done", translate("generationCompiled"));
         finishGenerationUi(translate("deckReady"));
@@ -39666,6 +39677,11 @@ async function runCoworkDeckGeneration(operation, instruction, options = {}) {
         await persist(true);
         break;
       } catch (error2) {
+        if (isDeckEpochStale(runEpoch)) throw new Error("Generation stopped");
+        if (isStoppedBackendError(error2)) {
+          await stopAllBackendRuns();
+          throw error2;
+        }
         lastError = error2;
         if (error2?.diagnostic) projectContractDiagnostic = error2.diagnostic;
         if (isUnknownSessionBackendError(error2)) retrySession.id = null;
@@ -39919,10 +39935,10 @@ function compactText(value, limit = 180) {
   if (!text2) return "";
   return text2.length > limit ? `${text2.slice(0, limit - 1)}...` : text2;
 }
-function trackBackendRun(sessionId, turnId) {
+function trackBackendRun(sessionId, turnId, stopWaiting) {
   if (!sessionId || !turnId) return;
   const exists = backendRuns.some((run) => run.sessionId === sessionId && run.turnId === turnId);
-  if (!exists) backendRuns.push({ sessionId, turnId });
+  if (!exists) backendRuns.push({ sessionId, turnId, stopWaiting });
 }
 function untrackBackendRun(sessionId, turnId) {
   backendRuns = backendRuns.filter((run) => !(run.sessionId === sessionId && run.turnId === turnId));
@@ -39933,6 +39949,7 @@ function isDeckEpochStale(epoch) {
 async function cancelTrackedBackendRuns() {
   const runs = [...backendRuns];
   backendRuns = [];
+  for (const run of runs) run.stopWaiting();
   if (!runs.length || !runtime().backend?.cancel) return;
   await Promise.all(runs.map(async (run) => {
     try {
@@ -39946,20 +39963,22 @@ async function cancelTrackedBackendRuns() {
     }
   }));
 }
-async function stopAllBackendRuns(fromTimeout = false, options = {}) {
-  const hadRuns = backendRuns.length > 0;
-  deckEpoch += 1;
+async function stopAllBackendRuns(fromTimeout = false) {
+  const stopEpoch = ++deckEpoch;
   await cancelTrackedBackendRuns();
+  if (isDeckEpochStale(stopEpoch)) return;
   state.generation.active = false;
-  state.generation.steps = state.generation.steps.map((step) => step.status === "running" ? { ...step, status: "error" } : step);
-  if (!options.silent && hadRuns) {
-    setStatus(fromTimeout ? translate("generationTimedOut") : translate("generationStopped"));
-    addGenerationEvent(fromTimeout ? translate("generationTimedOut") : translate("generationStopped"));
+  state.generation.current = "idle";
+  state.generation.steps = state.generation.steps.map((step) => ({ ...step, status: "pending" }));
+  if (!state.slides.length && state.title === translate("agentWorkingTitle")) {
+    state.title = state.outline[0] || translate("blankDeckTitle");
   }
+  const message = fromTimeout ? translate("generationTimedOut") : translate("generationStopped");
+  setStatus(message);
+  addGenerationEvent(message);
   setBusy(false);
-  renderGeneration(state);
-  renderGenerationOverlay(state);
-  if (!options.silent) await persist(true);
+  rerender();
+  await persist(true);
 }
 async function stopBackendRun(fromTimeout = false) {
   await stopAllBackendRuns(fromTimeout);
