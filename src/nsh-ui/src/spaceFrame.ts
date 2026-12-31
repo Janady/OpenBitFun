@@ -135,7 +135,9 @@ export interface SpaceWindowChatHooks {
   close?(): void;
   /** Optional legacy front-end handler; when omitted, `chat.sendMessage` submits directly via backend `chat.submitTurn`. */
   sendMessage?(params: Record<string, unknown>): Promise<unknown>;
-  acceptHandoff?(requestId: string | null): void;
+  acceptHandoff?(requestId: string | null, sessionId?: string, workspaceId?: string): string | void;
+  /** Reserve the composer request before invoking the host, then settle on its reply. */
+  beginAgentRun?(requestId: string | null, sessionId?: string): ((error?: string) => void) | undefined;
   resolveSubmitTarget?(params: Record<string, unknown>): SpaceChatSubmitTarget;
   onTurnSubmitted?(result: Record<string, unknown>, params: Record<string, unknown>): void;
   onSessionCreated?(result: Record<string, unknown>): void;
@@ -151,6 +153,8 @@ export interface SpaceFrameDeps {
   deliver: (message: unknown) => void;
   /** `"tab"` (default, in-product view) or `"window"` (native desktop NSH window). */
   kind?: "tab" | "window";
+  /** Reopening an app on this device may take over the old view's nonce. */
+  deviceId?: string;
   openUrl?: (url: string) => void;
   writeClipboard?: (text: string) => void;
   readClipboard?: () => Promise<string>;
@@ -257,6 +261,10 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+// A new view of the same app can take over the nonce before close returns.
+// Keep the barrier only while an old session finishes accepted snapshots.
+const closingDrafts = new Map<string, Promise<void>>();
+
 /** One open Space view: its identity on the device and its event cursor. */
 export class SpaceFrameSession {
   readonly status = signal<SpaceFrameStatus>("opening");
@@ -275,6 +283,7 @@ export class SpaceFrameSession {
   private capabilities: string[] = [];
   private actions: string[] = [];
   private readonly agentTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly drafts = new Map<string, { pending?: { value: unknown }; done: Promise<unknown> }>();
 
   constructor(
     readonly appId: string,
@@ -293,6 +302,32 @@ export class SpaceFrameSession {
 
   private call(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
     return this.deps.invoke(method, { ...this.identity(), ...params });
+  }
+
+  private draftScope(): string {
+    return JSON.stringify([this.deps.deviceId ?? "", this.appId]);
+  }
+
+  /** Only opt-in snapshots can supersede one another. Custom Worker calls
+   * and ordinary storage.set calls must retain their original semantics. */
+  private saveDraft(key: string, value: unknown): Promise<unknown> {
+    const last = this.drafts.get(key);
+    if (last?.pending) {
+      last.pending.value = value;
+      return last.done;
+    }
+    const identity = this.identity();
+    const payload = { key, value };
+    const send = () => {
+      const queued = this.drafts.get(key);
+      if (queued?.pending === payload) queued.pending = undefined;
+      return this.deps.invoke("rpc", { ...identity, method: "worker.call", params: { method: "storage.set", params: payload } });
+    };
+    const done = (last ? last.done.then(send, send) : send()).finally(() => {
+      if (this.drafts.get(key)?.done === done) this.drafts.delete(key);
+    });
+    this.drafts.set(key, { pending: last ? payload : undefined, done });
+    return done;
   }
 
   /** Sends a host event (`chrome:action`, `chat:userMessage`, etc.) into the MiniApp document. */
@@ -336,8 +371,19 @@ export class SpaceFrameSession {
     return requests;
   }
 
+  /** Preserve the current view's accepted edits before either host mode takes over. */
+  async prepareTransfer(): Promise<void> {
+    if (this.status() === "closed") throw new Error("MiniApp content view changed");
+    const generation = this.generation;
+    while (this.drafts.size) {
+      await Promise.all(Array.from(this.drafts.values(), item => item.done));
+      if (generation !== this.generation) throw new Error("MiniApp content view changed");
+    }
+  }
+
   /** Requests moving this standalone window back into an in-product tab view. */
-  transferToTab(): Promise<unknown> {
+  async transferToTab(): Promise<unknown> {
+    await this.prepareTransfer();
     return this.call("tab", {});
   }
 
@@ -351,6 +397,11 @@ export class SpaceFrameSession {
     this.composerGeneration += 1;
     this.bindingGeneration += 1;
     try {
+      const closing = closingDrafts.get(this.draftScope());
+      if (closing) {
+        await closing;
+        if (generation !== this.generation) return;
+      }
       const answer = (await this.deps.invoke("open", {
         appId: this.appId,
         workspacePath: this.workspacePath,
@@ -533,6 +584,7 @@ export class SpaceFrameSession {
 
   /** A message the page posted (`window.nsh.postMessage`). */
   async receive(raw: string): Promise<void> {
+    if (this.status() === "closed") return;
     let data: Record<string, any>;
     try {
       data = JSON.parse(raw);
@@ -583,6 +635,18 @@ export class SpaceFrameSession {
       if (method === "openbitfun/sandbox-wheel") return;
       if (PRIVATE_HOST_RPCS.has(method)) {
         throw new Error("Private MiniApp host operation");
+      }
+      if (method === "worker.call" && typeof params.params?.key === "string") {
+        const { key, value, coalesce } = params.params;
+        if (params.method === "storage.set" && coalesce === true) {
+          reply(await this.saveDraft(key, value));
+          return;
+        }
+        // A remounted document may read the key on the same, still-open view.
+        if (params.method === "storage.get" && this.drafts.has(key)) {
+          await this.drafts.get(key)!.done.catch(() => undefined);
+          if (generation !== this.generation) return;
+        }
       }
       if (LOCAL_METHODS.has(method)) {
         // The device decides whether this app may; this client only performs it.
@@ -703,9 +767,12 @@ export class SpaceFrameSession {
           reply(result ?? null);
           return;
         }
-        if (method === "chat.submitTurn") {
+        if (method === "chat.submitTurn" || method === "chat.sendMessage") {
           const reqId = typeof params.chatRequestId === "string" ? params.chatRequestId : null;
-          this.deps.chat.acceptHandoff?.(reqId);
+          const accepted = this.deps.chat.acceptHandoff?.(reqId, params.sessionId, params.workspaceId);
+          if (accepted) params.chatRequestId = accepted;
+        }
+        if (method === "chat.submitTurn") {
           const target = this.deps.chat.resolveSubmitTarget?.(params) ?? {};
           const submitParams: Record<string, unknown> = {
             ...params,
@@ -805,8 +872,6 @@ export class SpaceFrameSession {
           return;
         }
         if (method === "chat.sendMessage") {
-          const reqId = typeof params.chatRequestId === "string" ? params.chatRequestId : null;
-          this.deps.chat.acceptHandoff?.(reqId);
           if (this.deps.chat.sendMessage) {
             const auth = await this.call("rpc", {
               method: "authorizeLocal",
@@ -915,13 +980,22 @@ export class SpaceFrameSession {
           return;
         }
       }
-      const chatRequestId = this.deps.chat?.getRequestId?.() ?? null;
-      const result = await this.call("rpc", { method, params });
+      const run = method === "agent.run" ? this.deps.chat : undefined;
+      const requestId = typeof params.chatRequestId === "string" ? params.chatRequestId : run?.getRequestId?.() ?? null;
+      const finish = run?.beginAgentRun?.(requestId, params.sessionId);
+      let result: unknown;
+      try {
+        result = await this.call("rpc", { method, params });
+      } catch (error) {
+        finish?.(errorText(error));
+        throw error;
+      }
+      finish?.();
       if (generation !== this.generation) throw new Error("MiniApp content view changed");
-      if (method === "agent.run") this.deps.chat?.acceptedRun?.(result, chatRequestId);
+      run?.acceptedRun?.(result, requestId);
       reply(result);
     } catch (error) {
-      if (/identity mismatch|lease expired/i.test(errorText(error))) this.fail(error);
+      if (generation === this.generation && /identity mismatch|lease expired/i.test(errorText(error))) this.fail(error);
       refuse(error);
     }
   }
@@ -1000,6 +1074,16 @@ export class SpaceFrameSession {
     this.stop();
     this.deps.chat?.release();
     this.status.set("closed");
-    if (wasOpen) await this.call("close").catch(() => undefined);
+    if (!wasOpen) return;
+    const release = async () => { await this.call("close").catch(() => undefined); };
+    if (!this.drafts.size) return release();
+    const scope = this.draftScope();
+    const closing = Promise.allSettled(Array.from(this.drafts.values(), item => item.done)).then(release);
+    closingDrafts.set(scope, closing);
+    try {
+      await closing;
+    } finally {
+      if (closingDrafts.get(scope) === closing) closingDrafts.delete(scope);
+    }
   }
 }

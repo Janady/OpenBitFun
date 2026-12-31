@@ -4222,6 +4222,8 @@ export function FilesScene(props: { compact?: boolean } = {}) {
   const sceneWidth = createSceneWidth();
   /** Stacked (narrow) layout: the preview is pushed over the explorer. */
   const filesStackDetail = signal(false);
+  const stacked = computed(() => sceneWidth.stacked() || sceneWidth.short());
+  const showPreview = computed(() => !stacked() || (filesStackDetail() && Boolean(openFile())));
   const backToExplorer = () => {
     // The stacked tree remounts on Back. Reveal an existing row without
     // fetching directories or disturbing a search in progress.
@@ -4274,6 +4276,11 @@ export function FilesScene(props: { compact?: boolean } = {}) {
   // Stacked layout: "Locate in file tree" goes back from the preview to the tree.
   effect(() => {
     if (treeLocateRequest()) untracked(() => filesStackDetail.set(false));
+  });
+  // After Back, widening alone keeps the tree as the next narrow view. Returning
+  // to the editor in the wide layout makes the same file active again.
+  effect(() => {
+    if (editorFocused() && !stacked()) filesStackDetail.set(true);
   });
   effect(() => {
     deviceContext();
@@ -4388,62 +4395,34 @@ export function FilesScene(props: { compact?: boolean } = {}) {
           message={tr("pane.terminal.offline", { device: deviceLabel() })}
         />
       </If>
-      {/* In a short touch viewport give search and the tree the full width. */}
-      <If
-        when={sceneWidth.stacked() || sceneWidth.short()}
-        else={
-          <View
-            style={{
-              flex: 1,
-              minHeight: 0,
-              minWidth: 0,
-              flexDirection: "row",
-            }}
-          >
-            <If when={explorerOpen()}>
-              <FileTree
-                compact={props.compact}
-                width={props.compact ? Math.min(explorerWidth(), 240) : explorerWidth()}
-                onOpenDetail={() => filesStackDetail.set(true)}
-              />
-            </If>
-            <If when={explorerOpen()}>
-              <SplitHandle
-                accessibilityLabel="Resize explorer pane"
-                onReset={() => explorerWidth.set(props.compact ? 236 : 260)}
-                onDelta={dx =>
-                  explorerWidth.update(w =>
-                    Math.max(EXPLORER_MIN_WIDTH, Math.min(EXPLORER_MAX_WIDTH, w + dx)),
-                  )
-                }
-              />
-            </If>
-            <Preview compact={props.compact} />
-          </View>
-        }
-      >
-        <View style={{ flex: 1, minHeight: 0, minWidth: 0 }}>
-          <If
-            when={filesStackDetail() && Boolean(openFile())}
-            else={
-              <FileTree
-                compact={props.compact}
-                width={explorerWidth()}
-                stacked={true}
-                short={sceneWidth.short()}
-                inlineTools={sceneWidth.short() && !sceneWidth.stacked()}
-                onOpenDetail={() => filesStackDetail.set(true)}
-              />
+      {/* Keep one preview mounted through resize: the editor owns its focus,
+          selection and undo stack. Only the explorer moves out of the way. */}
+      <View style={{ flex: 1, minHeight: 0, minWidth: 0, flexDirection: "row" }}>
+        <If when={stacked() ? !showPreview() : explorerOpen()}>
+          <FileTree
+            compact={props.compact}
+            width={props.compact && !stacked() ? Math.min(explorerWidth(), 240) : explorerWidth()}
+            stacked={stacked()}
+            short={sceneWidth.short()}
+            inlineTools={sceneWidth.short() && !sceneWidth.stacked()}
+            onOpenDetail={() => filesStackDetail.set(true)}
+          />
+        </If>
+        <If when={!stacked() && explorerOpen()}>
+          <SplitHandle
+            accessibilityLabel="Resize explorer pane"
+            onReset={() => explorerWidth.set(props.compact ? 236 : 260)}
+            onDelta={dx =>
+              explorerWidth.update(w =>
+                Math.max(EXPLORER_MIN_WIDTH, Math.min(EXPLORER_MAX_WIDTH, w + dx)),
+              )
             }
-          >
-            <Preview
-              compact={props.compact}
-              stacked={true}
-              onBack={backToExplorer}
-            />
-          </If>
-        </View>
-      </If>
+          />
+        </If>
+        <If when={showPreview()}>
+          <Preview compact={props.compact} stacked={stacked()} onBack={backToExplorer} />
+        </If>
+      </View>
       <If when={fileTransfers().length > 0}>
         <FileTransfersStrip />
       </If>

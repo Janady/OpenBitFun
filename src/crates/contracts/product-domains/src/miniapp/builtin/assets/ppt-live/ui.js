@@ -72,7 +72,7 @@ import {
 let state = createInitialState();
 let busy = false;
 let dragState = null;
-/** @type {{ sessionId: string, turnId: string }[]} */
+/** @type {{ sessionId: string, turnId: string, stopWaiting: () => void }[]} */
 let backendRuns = [];
 let deckEpoch = 0;
 let deckSessionInitialization = null;
@@ -268,6 +268,7 @@ async function restoreHistory(id) {
     state = ensureState(clone(item.state));
     state.generation.active = false;
     resetGeneration();
+    setBusy(false);
     rerender();
     syncStylePanelFromState(state);
     setStatus(t('historyRestored'));
@@ -868,7 +869,7 @@ function buildChatBindPayload(project, persistedSessionId = '') {
     scopeId: String(state?.sessionId || ''),
     ...(sanitizedId ? { sessionId: sanitizedId } : {}),
     ...(project?.workspaceSubdir ? { workspaceSubdir: project.workspaceSubdir } : {}),
-    title: hasDeckTitle ? String(state.title) : t('appTitle'),
+    title: hasDeckTitle ? String(state.title) : t('title'),
     composer: {
       placeholder: t('bubblePlaceholder'),
     },
@@ -1248,7 +1249,6 @@ async function executeBackendTurn(requestInput, hooks = {}, options = {}) {
     sessionId = result?.sessionId || null;
     turnId = result?.turnId || result?.actionRunId || null;
     if (!sessionId || !turnId) throw new Error('PPT Live backend did not return sessionId/turnId');
-    trackBackendRun(sessionId, turnId);
     // Legacy 1.x hosts show this run in the floating bubble via focusSession;
     // 2.0 hosts bind and display normal-session turns automatically via chat.submitTurn.
     if (typeof host.chat?.bind !== 'function') {
@@ -1257,7 +1257,12 @@ async function executeBackendTurn(requestInput, hooks = {}, options = {}) {
     if (isDeckEpochStale(runEpoch)) throw new Error('Generation stopped');
 
     const waitForResult = new Promise((resolve, reject) => {
+      trackBackendRun(sessionId, turnId, () => {
+        settled = true;
+        reject(new Error('Generation stopped'));
+      });
       const listener = (event) => {
+        if (settled || isDeckEpochStale(runEpoch)) return;
         const eventSessionId = event.sessionId;
         const isParentTurn = eventSessionId === sessionId;
         const sourceEvent = String(event.sourceEvent || '');
@@ -1454,13 +1459,14 @@ async function executeBackendTurn(requestInput, hooks = {}, options = {}) {
             detail: eventError,
             kind: 'error',
           });
-          reject(new Error(eventError || sourceEvent));
+          // A host-provided reason must not turn cancellation into a retryable failure.
+          reject(new Error(isStopped ? sourceEvent : eventError || sourceEvent));
         }
       };
       host.backend.onEvent(listener);
       cleanup.push(() => host.backend.offEvent?.(listener));
       const heartbeat = setInterval(() => {
-        if (settled) return;
+        if (settled || isDeckEpochStale(runEpoch)) return;
         const now = Date.now();
         if (now - progressTracker.lastProgressLogAt < 3000) return;
         const drafted = Number(state.generation?.draftedCount) || 0;
@@ -1509,7 +1515,8 @@ async function executeBackendTurn(requestInput, hooks = {}, options = {}) {
       error.pptLiveToolTrace = toolTrace;
     }
     // Do not leave an orphaned backend turn running when this attempt is abandoned.
-    if (!settled && sessionId && turnId && host.backend?.cancel) {
+    if (!settled && sessionId && turnId && host.backend?.cancel
+        && (!isStoppedBackendError(error) || isDeckEpochStale(runEpoch))) {
       try {
         await host.backend.cancel(sessionId, turnId);
       } catch (cancelError) {
@@ -1602,21 +1609,24 @@ async function runCoworkDeckGeneration(operation, instruction, options = {}) {
   const announcedSlideReady = new Set();
 
   const applyProgressivePlan = (plan) => {
-    if (!plan) return null;
+    if (!plan || completed || isDeckEpochStale(runEpoch)) return null;
     progressivePlan = plan;
     const titles = planOutlineTitles(plan);
     const total = titles.length
       || (Array.isArray(plan.outline) ? plan.outline.length : 0)
       || (Array.isArray(plan.slide_order) ? plan.slide_order.length : 0);
     if (total > 0) state.generation.slideTarget = total;
-    const planTitle = resolveDeckTitle({ plan, state, instruction });
-    if (!isEphemeralDeckTitle(planTitle)) state.title = planTitle;
+    // An empty project skeleton should not replace an existing title with the edit prompt.
+    if (plan.title || titles.length) {
+      const planTitle = resolveDeckTitle({ plan, state, instruction });
+      if (!isEphemeralDeckTitle(planTitle)) state.title = planTitle;
+    }
     if (titles.length) state.outline = titles;
     return { titles, total };
   };
 
   const publishProgressiveDeck = (focusSlideNumber = 0) => {
-    if (!progressiveSlides.size) return;
+    if (!progressiveSlides.size || completed || isDeckEpochStale(runEpoch)) return;
     const plan = progressivePlan || {};
     const total = Number(state.generation.slideTarget)
       || (Array.isArray(plan.outline) ? plan.outline.length : 0)
@@ -1716,6 +1726,7 @@ async function runCoworkDeckGeneration(operation, instruction, options = {}) {
       const html = await tryReadDeckSlideFile(project, slideNumber, {
         requireComplete: Boolean(existing),
       });
+      if (isDeckEpochStale(runEpoch)) return;
       if (!html) continue;
       if (ingestProgressiveSlide(slideNumber, html)) {
         changed = true;
@@ -1748,6 +1759,7 @@ async function runCoworkDeckGeneration(operation, instruction, options = {}) {
           setStatus(t('generationRetrying', { attempt, max: maxAttempts }));
           await new Promise((resolve) => setTimeout(resolve, retryDelayMs(lastError, attempt)));
         }
+        if (isDeckEpochStale(runEpoch)) throw new Error('Generation stopped');
         const requestInput = buildDeckRunRequestInput(
           buildBackendRequestBase(operation, instruction),
           {
@@ -1825,7 +1837,7 @@ async function runCoworkDeckGeneration(operation, instruction, options = {}) {
         }, {
           sessionId: retrySession?.id || undefined,
           scopeId: state.sessionId || undefined,
-          title: state.title && !isEphemeralDeckTitle(state.title) ? state.title : t('appTitle'),
+          title: state.title && !isEphemeralDeckTitle(state.title) ? state.title : t('title'),
           appDataWorkspace: retrySession?.project?.workspaceSubdir,
           deckDir: retrySession?.project?.dir || project?.dir || undefined,
           resultKind: project ? 'text' : undefined,
@@ -1857,9 +1869,11 @@ async function runCoworkDeckGeneration(operation, instruction, options = {}) {
         const payload = project
           ? await readDeckFromProjectFiles(project)
           : null;
+        if (isDeckEpochStale(runEpoch)) throw new Error('Generation stopped');
         if (!payload) throw new Error('PPT Live agent did not produce a readable deck');
         applyDeckPayload(payload, { instruction });
         await saveHistorySnapshot(`agent:${operation}`);
+        if (isDeckEpochStale(runEpoch)) throw new Error('Generation stopped');
         addGenerationEvent({ title: t('processEventDone'), detail: '', kind: 'done' });
         setGenerationStep('verify', 'done', t('generationCompiled'));
         finishGenerationUi(t('deckReady'));
@@ -1868,6 +1882,12 @@ async function runCoworkDeckGeneration(operation, instruction, options = {}) {
         await persist(true);
         break;
       } catch (error) {
+        if (isDeckEpochStale(runEpoch)) throw new Error('Generation stopped');
+        if (isStoppedBackendError(error)) {
+          // The companion chat can stop the turn without pressing this app's Stop button.
+          await stopAllBackendRuns();
+          throw error;
+        }
         lastError = error;
         if (error?.diagnostic) projectContractDiagnostic = error.diagnostic;
         if (isUnknownSessionBackendError(error)) retrySession.id = null;
@@ -2305,10 +2325,10 @@ function compactText(value, limit = 180) {
   return text.length > limit ? `${text.slice(0, limit - 1)}...` : text;
 }
 
-function trackBackendRun(sessionId, turnId) {
+function trackBackendRun(sessionId, turnId, stopWaiting) {
   if (!sessionId || !turnId) return;
   const exists = backendRuns.some((run) => run.sessionId === sessionId && run.turnId === turnId);
-  if (!exists) backendRuns.push({ sessionId, turnId });
+  if (!exists) backendRuns.push({ sessionId, turnId, stopWaiting });
 }
 
 function untrackBackendRun(sessionId, turnId) {
@@ -2322,6 +2342,7 @@ function isDeckEpochStale(epoch) {
 async function cancelTrackedBackendRuns() {
   const runs = [...backendRuns];
   backendRuns = [];
+  for (const run of runs) run.stopWaiting();
   if (!runs.length || !runtime().backend?.cancel) return;
   await Promise.all(runs.map(async (run) => {
     try {
@@ -2336,20 +2357,23 @@ async function cancelTrackedBackendRuns() {
   }));
 }
 
-async function stopAllBackendRuns(fromTimeout = false, options = {}) {
-  const hadRuns = backendRuns.length > 0;
-  deckEpoch += 1;
+async function stopAllBackendRuns(fromTimeout = false) {
+  const stopEpoch = ++deckEpoch;
   await cancelTrackedBackendRuns();
+  if (isDeckEpochStale(stopEpoch)) return;
   state.generation.active = false;
-  state.generation.steps = state.generation.steps.map((step) => step.status === 'running' ? { ...step, status: 'error' } : step);
-  if (!options.silent && hadRuns) {
-    setStatus(fromTimeout ? t('generationTimedOut') : t('generationStopped'));
-    addGenerationEvent(fromTimeout ? t('generationTimedOut') : t('generationStopped'));
+  state.generation.current = 'idle';
+  // Keep the event log without reporting a cancelled turn as a success or a failure.
+  state.generation.steps = state.generation.steps.map((step) => ({ ...step, status: 'pending' }));
+  if (!state.slides.length && state.title === t('agentWorkingTitle')) {
+    state.title = state.outline[0] || t('blankDeckTitle');
   }
+  const message = fromTimeout ? t('generationTimedOut') : t('generationStopped');
+  setStatus(message);
+  addGenerationEvent(message);
   setBusy(false);
-  renderGeneration(state);
-  renderGenerationOverlay(state);
-  if (!options.silent) await persist(true);
+  rerender();
+  await persist(true);
 }
 
 async function stopBackendRun(fromTimeout = false) {

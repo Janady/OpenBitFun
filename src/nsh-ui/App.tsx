@@ -94,6 +94,7 @@ import { loadLocalDeviceId, localDeviceId } from "./src/devicePrefsStore";
 import { basename, formatPercent } from "./src/format";
 import {
   isAuthRequiredError,
+  localizeConnectionError,
   localizeHostError,
   tr,
   type MessageKey,
@@ -356,7 +357,7 @@ import { hasComposerDrafts } from "./src/composerDraftStore";
 import { SessionKeyboardRoot } from "./src/ui/SessionKeyboard";
 import { MiniAppAuxPane } from "./src/ui/miniAppFrame";
 import { notePaneToggle, sceneLeft } from "./src/ui/paneTravel";
-import { expandAuxSpaceToPage, openSpace } from "./src/spaceViewStore";
+import { expandAuxSpaceToPage, openSpace, spaceHostMode } from "./src/spaceViewStore";
 import { COMPACT_CHAT_WIDTH, CompactChatWebOverlay, MiniAppCompanionWebOverlay } from "./src/compactChatWindow";
 import { closeCompactChat, compactChatNativeAvailable, compactChatOpen, openCompactChat } from "./src/miniAppChatBridge";
 import { SessionListScene } from "./src/scenes/SessionListScene";
@@ -377,6 +378,7 @@ import {
   auxPaneScopeInfo,
   auxShowScopeSwitcher,
   splitPanesHaveDifferentWorkspaces,
+  toolDeviceId,
   type AuxPaneScopeInfo,
 } from "./src/auxScope";
 import { PhoneTabBar, deviceGlyphIcon, type PhoneTab } from "./src/ui/fleet";
@@ -887,8 +889,7 @@ function auxElementForTab(tab: string) {
       return <LazyTerminalScene compact />;
     case "browser":
       return <BrowserScene compact />;
-    case "space":
-      return <MiniAppAuxPane />;
+    case "space": return null; // The docked frame lives outside the tab transition.
     default:
       return <LazyFilesScene compact />;
   }
@@ -2199,6 +2200,8 @@ const AUX_SCOPE_MIN = 104;
 const AUX_DRAG_STRIP = 24;
 
 function AuxPaneContent(props: { captionInset?: () => number }) {
+  const spaceVisible = () => auxPaneTab() === "space";
+  const keepSpace = () => spaceHostMode() === "aux" && !!openSpace();
   const headerWidth = signal(0);
   const scopeMenuOpen = signal(false);
   const scopeAnchor = signal<ViewRef | null>(null);
@@ -2621,6 +2624,21 @@ function AuxPaneContent(props: { captionInset?: () => number }) {
           <SmoothSwap swapKey={() => auxPaneTab()} direction={auxTabDirection} skipInitial>
             {tab => auxElementForTab(tab)}
           </SmoothSwap>
+          {/* A tab swap destroys its outgoing view synchronously. Keep the
+              single docked document and its message port alive for pending
+              edits until the user closes the app or leaves its device. */}
+          <If when={spaceVisible() || keepSpace()}>
+            <View
+              accessibilityElementsHidden={!spaceVisible()}
+              style={{
+                pointerEvents: spaceVisible() ? "auto" : "none",
+                position: "absolute", top: 0, bottom: 0, left: 0, right: 0,
+                visibility: spaceVisible() ? "visible" : "hidden",
+              }}
+            >
+              <MiniAppAuxPane />
+            </View>
+          </If>
         </ErrorBoundary>
       </View>
     </View>
@@ -2635,7 +2653,7 @@ function AuxPaneContent(props: { captionInset?: () => number }) {
 function BackendConnectionBanner() {
   const message = () => {
     const state = connectionState();
-    if (state === "failed") return tr("shell.backend.failed", { error: connectionError() || "-" });
+    if (state === "failed") return tr("shell.backend.failed", { error: localizeConnectionError(connectionError()) || "-" });
     if (state === "reconnecting") return tr("shell.backend.reconnecting");
     return "";
   };
@@ -3961,6 +3979,25 @@ function StudioApp() {
   }));
   const stopSpaceAgentSurface = installSpaceAgentSurface(); // wave22-p4: the agent opens Spaces inside the app
   cleanup(() => stopSpaceAgentSurface());
+  // The user can explicitly dock a peer app beside a local chat. Track the
+  // inspector's owner separately from the app's runtime, across pane remounts.
+  let dock: { app: ReturnType<typeof openSpace>; owner: string } | null = null;
+  effect(() => {
+    const app = spaceHostMode() === "aux" ? openSpace() : null;
+    if (!app) {
+      dock = null;
+      return;
+    }
+    // Outside the open session inspector, toolDeviceId falls back to the primary pane.
+    if (!auxPaneOpen() || activeScene() !== "sessions") return;
+    const owner = toolDeviceId();
+    if (!owner) return;
+    if (dock?.app === app && dock.owner !== owner && app.deviceId !== owner) {
+      untracked(closeSpacePage);
+      return;
+    }
+    dock = { app, owner };
+  });
   // A scene id older code still sets directly (`activeScene.set("assistants")`) opens its route.
   effect(() => {
     const scene = activeScene();
@@ -4450,6 +4487,7 @@ function App() {
       style={{ flex: 1, minHeight: 0, flexDirection: "column" }}
       suspendTyping={auxPaneOpen() && (
         auxPaneTab() === "terminal" || auxPaneTab() === "whiteboard" ||
+        (auxPaneTab() === "space" && spaceHostMode() === "aux" && !!openSpace()) ||
         (auxPaneTab() === "browser" && browserHasInteractiveView())
       )}
     >

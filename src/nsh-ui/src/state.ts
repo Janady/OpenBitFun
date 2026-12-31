@@ -739,7 +739,9 @@ export function rememberWorkspaceSessionSummaries(
       const key = `${dev}/${effectiveRow.sessionId}`;
       const existing = next[key];
       if (!existing || existing.sessionName !== effectiveRow.sessionName || existing.agentType !== effectiveRow.agentType
-        || existing.lastUpdated !== effectiveRow.lastUpdated || existing.workspaceId !== effectiveRow.workspaceId) {
+        || existing.lastUpdated !== effectiveRow.lastUpdated || existing.workspaceId !== effectiveRow.workspaceId
+        || existing.lastActiveAt !== effectiveRow.lastActiveAt || existing.unread !== effectiveRow.unread
+        || existing.failed !== effectiveRow.failed) {
         next[key] = effectiveRow;
         changed = true;
       }
@@ -889,6 +891,7 @@ const primaryTranscriptWindow = createTranscriptWindow({
     } else {
       // Reconcile stale local running state when the authoritative transcript
       // view reports no running turn (e.g. missed terminal event or after stop).
+      notifyRunningTurn(sessionId, null);
       const staleTurn = runningTurns()[key];
       const pending = pendingTurnState();
       const optimisticStart =
@@ -1016,7 +1019,9 @@ export function clearCompanionStreamedText(): void {
   }
 }
 
-const runningTurnHandlers = new Set<(sessionId: string, snapshot: RunningTurnSnapshot) => void>();
+// Each pane must reconcile its own restored stream, even if another pane
+// already cleared the shared running turn. A null snapshot requests this check.
+const runningTurnHandlers = new Set<(sessionId: string, snapshot: RunningTurnSnapshot | null) => void>();
 
 /**
  * Called when a transcript read reports a turn running in the open session, so
@@ -1024,7 +1029,7 @@ const runningTurnHandlers = new Set<(sessionId: string, snapshot: RunningTurnSna
  * start (a client that connected, reopened the session, or lost events mid-turn).
  */
 export function onRunningTurnSnapshot(
-  handler: (sessionId: string, snapshot: RunningTurnSnapshot) => void,
+  handler: (sessionId: string, snapshot: RunningTurnSnapshot | null) => void,
 ): () => void {
   runningTurnHandlers.add(handler);
   return () => {
@@ -1032,7 +1037,7 @@ export function onRunningTurnSnapshot(
   };
 }
 
-function notifyRunningTurn(sessionId: string, snapshot: RunningTurnSnapshot): void {
+function notifyRunningTurn(sessionId: string, snapshot: RunningTurnSnapshot | null): void {
   for (const handler of [...runningTurnHandlers]) {
     try {
       handler(sessionId, snapshot);
@@ -1170,11 +1175,11 @@ function notifySplitPaneTransferSettled(event: SplitPaneTransferEvent): void {
 }
 
 const secondaryRunningTurnHandlers = new Set<
-  (sessionId: string, deviceId: string, snapshot: RunningTurnSnapshot) => void
+  (sessionId: string, deviceId: string, snapshot: RunningTurnSnapshot | null) => void
 >();
 
 export function onSecondaryRunningTurnSnapshot(
-  handler: (sessionId: string, deviceId: string, snapshot: RunningTurnSnapshot) => void,
+  handler: (sessionId: string, deviceId: string, snapshot: RunningTurnSnapshot | null) => void,
 ): () => void {
   secondaryRunningTurnHandlers.add(handler);
   return () => {
@@ -1185,7 +1190,7 @@ export function onSecondaryRunningTurnSnapshot(
 export function notifySecondaryRunningTurn(
   sessionId: string,
   deviceId: string,
-  snapshot: RunningTurnSnapshot,
+  snapshot: RunningTurnSnapshot | null,
 ): void {
   for (const handler of [...secondaryRunningTurnHandlers]) {
     try {
@@ -1197,6 +1202,8 @@ export function notifySecondaryRunningTurn(
 }
 
 export interface SecondaryPaneBridge {
+  /** Only the split pane can inherit a pending submission from the primary pane. */
+  turnSlot?: SessionTurnSlot;
   selectSession: (id: string, device: string, workspaceId: string) => void;
   loadTurns: (
     sessionId: string,
@@ -1262,11 +1269,11 @@ export function notifyCompanionSessionSwitch(
 }
 
 const companionRunningTurnHandlers = new Set<
-  (sessionId: string, deviceId: string, snapshot: RunningTurnSnapshot) => void
+  (sessionId: string, deviceId: string, snapshot: RunningTurnSnapshot | null) => void
 >();
 
 export function onCompanionRunningTurnSnapshot(
-  handler: (sessionId: string, deviceId: string, snapshot: RunningTurnSnapshot) => void,
+  handler: (sessionId: string, deviceId: string, snapshot: RunningTurnSnapshot | null) => void,
 ): () => void {
   companionRunningTurnHandlers.add(handler);
   return () => {
@@ -1277,7 +1284,7 @@ export function onCompanionRunningTurnSnapshot(
 export function notifyCompanionRunningTurn(
   sessionId: string,
   deviceId: string,
-  snapshot: RunningTurnSnapshot,
+  snapshot: RunningTurnSnapshot | null,
 ): void {
   for (const handler of [...companionRunningTurnHandlers]) {
     try {
@@ -1320,6 +1327,17 @@ export function onSessionTitlePatched(
 ): () => void {
   sessionTitlePatchedHandlers.add(handler);
   return () => sessionTitlePatchedHandlers.delete(handler);
+}
+
+const sessionHistoryHandlers = new Set<(sessionId: string, deviceId: string) => void>();
+
+export function onSessionHistoryChanged(handler: (sessionId: string, deviceId: string) => void): () => void {
+  sessionHistoryHandlers.add(handler);
+  return () => sessionHistoryHandlers.delete(handler);
+}
+
+export function notifySessionHistoryChanged(sessionId: string, deviceId: string): void {
+  for (const handler of sessionHistoryHandlers) handler(sessionId, deviceId);
 }
 
 function reconcileSessionSummaries(
@@ -1724,16 +1742,15 @@ export async function renameWorkspace(workspaceId: string, name: string): Promis
   if (!workspaceId || !next) return;
   const deviceId = deviceContext();
   const connection = backendConnection();
-  await runStep(async () => {
-    const route = deviceId ? { target: deviceId, requireFleet: true } : undefined;
-    const updated = await updateWorkspaceInfo(workspaceId, next, route);
-    if (connection !== backendConnection() || deviceId !== deviceContext()) return;
-    workspaces.update(current =>
-      current.map(item =>
-        item.id === workspaceId ? { ...item, ...(updated ?? {}), name: updated?.name ?? next } : item,
-      ),
-    );
-  });
+  // The rename dialog owns the busy and error states and keeps the draft on failure.
+  const route = deviceId ? { target: deviceId, requireFleet: true } : undefined;
+  const updated = await updateWorkspaceInfo(workspaceId, next, route);
+  if (connection !== backendConnection() || deviceId !== deviceContext()) return;
+  workspaces.update(current =>
+    current.map(item =>
+      item.id === workspaceId ? { ...item, ...(updated ?? {}), name: updated?.name ?? next } : item,
+    ),
+  );
 }
 
 /** The directory status reported by the device that owns the workspace. */
@@ -2583,7 +2600,7 @@ export function onTurnQueued(handler: (info: QueuedTurnSubmission) => void): () 
 export interface SendTurnOptions {
   /** Explicit attachments for retry / edit-and-rerun; when omitted, composer `imageAttachments()` are used. */
   attachments?: ImageAttachment[];
-  /** Explicit file attachments; when omitted, composer `fileAttachments()` are used. */
+  /** A retry with its own images or references must not consume the composer's files. */
   files?: FileAttachment[];
   references?: SessionReferenceCandidate[];
   externalCommand?: ExternalCommandSubmission;
@@ -2652,15 +2669,11 @@ export async function submitSessionTurn(
   const target = slot.captureDraft();
   const draft = target.read();
   const usesExplicitAttachments = options?.attachments !== undefined;
-  const usesExplicitFiles = options?.files !== undefined;
+  const usesDraftFiles = options?.files === undefined && !usesExplicitAttachments && options?.references === undefined;
   const outgoingImages = options?.attachments ?? draft.images;
-  const outgoingFiles = options?.files ?? (usesExplicitAttachments || options?.references !== undefined ? [] : draft.files);
+  const outgoingFiles = options?.files ?? (usesDraftFiles ? draft.files : []);
   const external = options?.externalCommand;
-  const fromComposer =
-    draft.text === (external?.invocation ?? text) &&
-    !usesExplicitAttachments &&
-    !usesExplicitFiles &&
-    options?.references === undefined;
+  const fromComposer = usesDraftFiles && draft.text === (external?.invocation ?? text);
   if (external && !fromComposer) return null;
   const references = options?.references ?? (fromComposer ? draft.references : []);
   const { message, displayBody } = composerMessage(text, outgoingFiles, references, external?.invocation);
@@ -2694,12 +2707,24 @@ export async function submitSessionTurn(
     deviceId: device,
     workspace: slot.getWorkspaceRecord(),
   });
+  // A pane can move while the MiniApp or the host is deciding what to do.
+  // Only follow its original connection and device/session into the other slot.
+  const ownerSlot = (submissionId?: string): SessionTurnSlot | null => {
+    if (target.isVisible()) return slot;
+    if (slot.pane === 2 || target.connection !== backendConnection()) return null;
+    const moved = slot.pane === 1 ? primaryTurnSlot : secondaryPaneBridge?.turnSlot;
+    if (!moved || moved.getSessionKey() !== origin) return null;
+    if (submissionId && moved.getPendingTurn()?.submissionId !== submissionId) return null;
+    return moved;
+  };
+  const stageDraft = () => stageComposerChange(target, {
+    ...(fromComposer ? { text: "", references: [] } : {}),
+    ...(!usesExplicitAttachments && draft.images.length ? { images: [] } : {}),
+    ...(usesDraftFiles && draft.files.length ? { files: [] } : {}),
+  });
+  let restoreForIntercept: (() => void) | undefined;
   if (slot.allowMiniAppIntercept && !source && !handoff && !options?.bypassMiniAppHook && !external && miniAppSendInterceptor) {
-    const restoreForIntercept = stageComposerChange(target, {
-      ...(fromComposer ? { text: "", references: [] } : {}),
-      ...(!usesExplicitAttachments && draft.images.length ? { images: [] } : {}),
-      ...(!usesExplicitFiles && draft.files.length ? { files: [] } : {}),
-    });
+    restoreForIntercept = stageDraft();
     try {
       const handled = await miniAppSendInterceptor({
         pane: slot.pane,
@@ -2713,14 +2738,18 @@ export async function submitSessionTurn(
         imageContexts: attachments,
       });
       if (handled) return "started";
+      if (target.connection !== backendConnection()) {
+        restoreForIntercept();
+        return null;
+      }
     } catch (error) {
       restoreForIntercept();
-      slot.setTurnError(error instanceof Error ? error.message : String(error));
+      ownerSlot()?.setTurnError(error instanceof Error ? error.message : String(error));
       return null;
     }
-    restoreForIntercept();
   }
-  const running = Boolean(slot.getRunningTurnId());
+  const submitting = ownerSlot();
+  const running = Boolean(submitting ? submitting.getRunningTurnId() : runningTurns()[origin]);
   if (external?.execution && (running || slot.getPendingTurn())) {
     slot.setSendNotice(tr("chat.externalSlash.freshBusy"));
     return null;
@@ -2744,24 +2773,21 @@ export async function submitSessionTurn(
     ? { sessionKey: origin, turnId: clientTurnId, text: effectiveDisplayText, images: outgoingImages, createdAt: Date.now() }
     : null;
   const previewSteering = followup && (sendDuringTurn ?? midTurnSendPolicy(device || undefined)) === "immediate";
-  let restoreDraft = () => {};
-  // Clear the text and attachments as one revision, even if the view switches
-  // panes before the runtime accepts or refuses it.
-  batch(() => {
-    slot.setTurnError("");
-    slot.setSendNotice("");
+  // A pass-through or timeout continues the same send. Clearing the composer
+  // again here would consume whatever the user typed while the hook ran.
+  const restoreDraft = batch(() => {
+    submitting?.setTurnError("");
+    submitting?.setSendNotice("");
     clearPromptSuggestion(sessionId, device);
-    restoreDraft = stageComposerChange(target, {
-      ...(fromComposer ? { text: "", references: [] } : {}),
-      ...(!usesExplicitAttachments && draft.images.length ? { images: [] } : {}),
-      ...(!usesExplicitFiles && draft.files.length ? { files: [] } : {}),
-    });
-    if (!usesExplicitAttachments) slot.clearAttachmentNotice?.();
+    const restore = restoreForIntercept ?? stageDraft();
+    if (!usesExplicitAttachments) submitting?.clearAttachmentNotice?.();
     if (previewSteering) showSteeringBubble(followup);
     if (!running && !source) {
-      slot.setPendingTurn(sessionId, effectiveDisplayText, clientTurnId, outgoingImages, pendingRefDraft, agentType);
+      submitting?.setPendingTurn(sessionId, effectiveDisplayText, clientTurnId, outgoingImages, pendingRefDraft, agentType);
     }
+    return restore;
   });
+  const receiptSlot = () => ownerSlot(running ? undefined : clientTurnId);
   let outcome: SubmitUserMessageResult["outcome"] | null = null;
   await runStep(async () => {
     try {
@@ -2778,8 +2804,8 @@ export async function submitSessionTurn(
         outcome = "started";
         return;
       }
-      let metadata = slot.pane === 0 || slot.pane === 1
-        ? await boardTurnMetadata()?.(slot.pane, origin, message.userMessageMetadata) ?? message.userMessageMetadata
+      let metadata = submitting?.pane === 0 || submitting?.pane === 1
+        ? await boardTurnMetadata()?.(submitting.pane, origin, message.userMessageMetadata) ?? message.userMessageMetadata
         : message.userMessageMetadata;
       if (handoff) metadata = await handoffMetadata(handoff, effectiveDisplayText, target, metadata);
       const result = await submitUserMessage({
@@ -2840,28 +2866,28 @@ export async function submitSessionTurn(
         if (options?.onQueued) options.onQueued(queuedInfo);
         else for (const handler of turnQueuedHandlers) handler(queuedInfo);
       }
-      if (!target.isVisible()) return;
+      const current = receiptSlot();
+      if (!current) return;
       if (result.outcome === "started") {
-        slot.bindPendingTurnId(sessionId, result.turnId, effectiveDisplayText, outgoingImages);
+        current.bindPendingTurnId(sessionId, result.turnId, effectiveDisplayText, outgoingImages);
       } else {
         // Steered into the running turn or waiting in the host queue: only drop
         // the optimistic pending bubble if it is still OUR pre-minted turn and
         // has not already been promoted to running by `dialog-turn-started`.
-        if (!running && slot.getRunningTurnId() !== result.turnId) {
-          slot.clearPendingTurn(sessionId, origin, clientTurnId);
+        if (!running && current.getRunningTurnId() !== result.turnId) {
+          current.clearPendingTurn(sessionId, origin, clientTurnId);
         }
-        if (result.outcome === "queued" && references.length && slot.getSessionKey() === origin) {
-          slot.setSendNotice(tr("sessions.sessionReferenceQueues"));
+        if (result.outcome === "queued" && references.length && current.getSessionKey() === origin) {
+          current.setSendNotice(tr("sessions.sessionReferenceQueues"));
         }
-        if (result.outcome === "steered" && !result.queueItemId) void slot.loadTurns(sessionId, { silent: true });
+        if (result.outcome === "steered" && !result.queueItemId) void current.loadTurns(sessionId, { silent: true });
       }
     } catch (error) {
       if (followup) dismissSteeringBubble(origin, followup.turnId);
-      if (!running) slot.clearPendingTurn(sessionId, origin, clientTurnId);
+      const current = receiptSlot();
+      if (!running) current?.clearPendingTurn(sessionId, origin, clientTurnId);
       restoreDraft();
-      if (target.isVisible()) {
-        slot.setTurnError(error instanceof Error ? error.message : String(error));
-      }
+      current?.setTurnError(error instanceof Error ? error.message : String(error));
     } finally {
       finishContinuation?.();
     }

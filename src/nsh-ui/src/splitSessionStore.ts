@@ -140,6 +140,7 @@ const secondaryTranscriptWindow = createTranscriptWindow({
     if (view.runningTurn?.activeTurnId) {
       notifySecondaryRunningTurn(sessionId, deviceId, view.runningTurn);
     } else {
+      notifySecondaryRunningTurn(sessionId, deviceId, null);
       const staleTurn = runningTurns()[key];
       const pending = secondaryPendingTurnState();
       const optimisticStart =
@@ -780,6 +781,7 @@ export async function createSecondarySession(
 // Wire the bridge so `state.ts` and `agentEvents.ts` can coordinate with Pane 1
 // without circular module imports.
 registerSecondaryPaneBridge({
+  turnSlot: secondaryTurnSlot,
   selectSession: selectSecondarySession,
   loadTurns: loadSecondaryTurns,
   clearIfMatches: predicate => {

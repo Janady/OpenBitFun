@@ -17,14 +17,14 @@
 //      chat instead of silently handing local host paths to a remote agent.
 // 3. Short-handshake submission + backend-first turns:
 //    - Intercepting composer input waits ONLY for the MiniApp to accept/submit
-//      the turn (`markClaimHandoffAccepted`), never for the full 1-5 minute
+//      the turn (`claimHandoff`), never for the full 1-5 minute
 //      generation run. Zero 15-second timeout double-send.
 //    - Turn submission, cancellation, turn-text fallback, and turn-scoped
 //      `agent:event` routing run directly on the Space's Rust backend over
 //      `miniapp_inline`.
 
 import { computed, signal, untracked } from "nsh";
-import { fleetActive } from "./bridge";
+import { backendConnection, fleetActive } from "./bridge";
 import { tr } from "./i18n";
 import {
   companionComposerText,
@@ -71,6 +71,7 @@ import {
   secondarySessionKey,
   secondaryWorkspaceId,
   selectSession,
+  sessionKey,
   setPendingTurn,
   splitPaneOpen,
   type MiniAppSendInterceptorInput,
@@ -426,8 +427,20 @@ function syncCompanionStateFromClaim(claim: ActiveMiniAppChatClaim): void {
 registerCompanionSessionCreator(async displayText => {
   const claim = activeCompanionMiniAppClaim();
   if (!claim) return null;
-  const created = await claim.createBoundSession(displayText);
+  const connection = backendConnection();
+  const previousKey = companionSessionKey();
+  const detached = !previousKey && isMiniAppChatDetached(claim.id, null);
+  const created = await claim.createBoundSession(detached ? undefined : displayText);
   if (!created?.sessionId) return null;
+  const current = activeCompanionMiniAppClaim();
+  if (backendConnection() !== connection || current?.id !== claim.id || current.scopeId !== claim.scopeId
+    || current.deviceId !== claim.deviceId || companionSessionKey() !== previousKey) return null;
+  // The first send creates the real session before interception. Keep the
+  // user's detach choice on that session, without applying it to the next topic.
+  if (!previousKey && (detached || isMiniAppChatDetached(claim.id, null))) {
+    detachMiniAppChat(claim.id, sessionKey(created.sessionId, created.deviceId));
+    reattachMiniAppChat(claim.id, null);
+  }
   claimsById.update(prev => {
     const existing = prev[claim.id];
     if (!existing) return prev;
@@ -454,48 +467,45 @@ registerCompanionSessionCreator(async displayText => {
 
 // ── Short-handshake submit interceptor (decoupled from long-running turns) ───
 
+interface HandoffResult {
+  accepted?: boolean;
+  passThrough?: boolean;
+  error?: string;
+  timedOut?: boolean;
+}
+
+interface HandoffTarget {
+  connection: ReturnType<typeof backendConnection>;
+  deviceId: string;
+  sessionId: string;
+  workspaceId?: string;
+  companion: boolean;
+}
+
 interface PendingHandoff {
   requestId: string;
   claimId: string;
-  settled: boolean;
-  resolve: (outcome: { accepted?: boolean; passThrough?: boolean; error?: string; timedOut?: boolean }) => void;
+  target: HandoffTarget;
+  resolve: (outcome: HandoffResult) => void;
   timer: ReturnType<typeof setTimeout>;
 }
 
 const HANDOFF_TIMEOUT_MS = 8_000;
+// Match the SDK's bounded chat request history. A handler can run several
+// turns before chat.completeUserMessage, or disappear without completing.
+const MAX_ACTIVE_HANDOFFS = 128;
 const pendingHandoffs = new Map<string, PendingHandoff>();
 
-function settleHandoff(
-  requestId: string,
-  outcome: { accepted?: boolean; passThrough?: boolean; error?: string; timedOut?: boolean },
-): void {
+function takeHandoff(requestId: string) {
   const entry = pendingHandoffs.get(requestId);
-  if (!entry || entry.settled) return;
-  entry.settled = true;
+  if (!entry) return;
   clearTimeout(entry.timer);
   pendingHandoffs.delete(requestId);
-  entry.resolve(outcome);
+  return entry.resolve;
 }
 
-/**
- * Called the instant a MiniApp invokes `chat.submitTurn`, `chat.sendMessage`,
- * or `agent.run`. Immediately settles the short submit handoff so long-running
- * `onUserMessage` promises (minutes of retries/verification) NEVER trigger a
- * composer timeout or duplicate raw message send.
- */
-function markClaimHandoffAccepted(claimId: string, requestId?: string | null): void {
-  if (requestId) {
-    const exact = pendingHandoffs.get(requestId);
-    if (exact && exact.claimId === claimId) {
-      settleHandoff(requestId, { accepted: true });
-      return;
-    }
-  }
-  for (const [reqId, pending] of [...pendingHandoffs.entries()]) {
-    if (pending.claimId === claimId) {
-      settleHandoff(reqId, { accepted: true });
-    }
-  }
+function settleHandoff(requestId: string, outcome: HandoffResult): void {
+  takeHandoff(requestId)?.(outcome);
 }
 
 async function interceptNormalSessionSend(input: MiniAppSendInterceptorInput): Promise<boolean> {
@@ -514,19 +524,21 @@ async function interceptNormalSessionSend(input: MiniAppSendInterceptorInput): P
   if (!claim) return false;
 
   const requestId = `miniapp-chat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const handoffResult = await new Promise<{
-    accepted?: boolean;
-    passThrough?: boolean;
-    error?: string;
-    timedOut?: boolean;
-  }>(resolve => {
+  const paneWorkspace = input.pane === 2 ? companionWorkspaceId()
+    : input.pane === 1 ? secondaryWorkspaceId()
+    : input.deviceId === deviceContext() ? activeWorkspaceId() : null;
+  const workspaceId = input.workspaceId || paneWorkspace || undefined;
+  const handoffResult = await new Promise<HandoffResult>(resolve => {
     const timer = setTimeout(() => {
       settleHandoff(requestId, { timedOut: true });
     }, HANDOFF_TIMEOUT_MS);
     pendingHandoffs.set(requestId, {
       requestId,
       claimId: claim!.id,
-      settled: false,
+      target: {
+        connection: backendConnection(), deviceId: input.deviceId, sessionId: input.sessionId,
+        workspaceId, companion: input.pane === 2,
+      },
       resolve,
       timer,
     });
@@ -535,7 +547,7 @@ async function interceptNormalSessionSend(input: MiniAppSendInterceptorInput): P
       text: input.text,
       displayText: input.displayText,
       sessionId: input.sessionId,
-      workspaceId: input.workspaceId,
+      workspaceId,
       workspacePath: input.workspacePath,
       imageContexts: input.imageContexts,
       source: "nsh-normal-session",
@@ -590,6 +602,47 @@ export function createNormalSessionChatHooks(config: {
   getSession: () => SpaceFrameSession | null;
 }): SpaceWindowChatHooks {
   const claimId = `claim-${++claimCounter}-${config.appId}`;
+  const activeRequests = new Map<string, HandoffTarget>();
+  const currentDevice = () => fleetActive() ? (config.deviceId() || deviceContext()) : "";
+  const sameRuntime = (target: HandoffTarget) =>
+    target.connection === backendConnection() && target.deviceId === currentDevice();
+
+  // Claim before starting the RPC. Once the composer has fallen back to an
+  // ordinary send, a late explicit request must never take over another send.
+  const claimHandoff = (requestId: string | null, sessionId?: string, workspaceId?: string) => {
+    let match: PendingHandoff | undefined;
+    if (requestId !== null) {
+      match = pendingHandoffs.get(requestId);
+      if (!activeRequests.has(requestId) && match?.claimId !== claimId) {
+        throw new Error("MiniApp chat request is no longer active.");
+      }
+    } else {
+      // Older SDKs omitted the id. A direct invocation has no matching send.
+      const ambiguous = "Concurrent MiniApp messages require an explicit chatRequestId.";
+      for (const pending of pendingHandoffs.values()) {
+        if (pending.claimId !== claimId || (sessionId && pending.target.sessionId !== sessionId)) continue;
+        if (match) throw new Error(ambiguous);
+        match = pending;
+      }
+      if (!match) return;
+      for (const active of activeRequests.values()) {
+        if (!sessionId || active.sessionId === sessionId) throw new Error(ambiguous);
+      }
+      requestId = match.requestId;
+    }
+    const target = match?.target ?? activeRequests.get(requestId)!;
+    const originalSession = !sessionId || sessionId === target.sessionId;
+    if (!sameRuntime(target) || (originalSession && workspaceId && target.workspaceId && workspaceId !== target.workspaceId)) {
+      const error = "MiniApp chat target changed before submission.";
+      if (match) settleHandoff(requestId, { error });
+      throw new Error(error);
+    }
+    if (!match) return { requestId };
+    const resolve = takeHandoff(requestId)!;
+    if (activeRequests.size >= MAX_ACTIVE_HANDOFFS) activeRequests.delete(activeRequests.keys().next().value!);
+    activeRequests.set(requestId, target);
+    return { requestId, finish: (error?: string) => resolve(error ? { error } : { accepted: true }) };
+  };
 
   const upsertClaim = (
     params: Record<string, unknown>,
@@ -612,6 +665,7 @@ export function createNormalSessionChatHooks(config: {
     const nextSuggestions = parsedSuggestions.length > 0 ? parsedSuggestions : (existing?.suggestions ?? []);
     const nextScopeId =
       "scopeId" in params ? readOptionalString(params.scopeId) : (existing?.scopeId ?? "");
+    if (existing && existing.scopeId !== nextScopeId) reattachMiniAppChat(claimId, null);
     const nextSubdir =
       "workspaceSubdir" in params ? readOptionalString(params.workspaceSubdir) : (existing?.workspaceSubdir ?? "");
     const nextSessionId =
@@ -683,6 +737,14 @@ export function createNormalSessionChatHooks(config: {
   };
 
   const releaseClaim = () => {
+    activeRequests.clear();
+    detachedBindings.update(previous => {
+      const keys = Object.keys(previous).filter(key => key.startsWith(claimId + "::"));
+      if (!keys.length) return previous;
+      const next = { ...previous };
+      for (const key of keys) delete next[key];
+      return next;
+    });
     const wasActiveCompanion = activeCompanionMiniAppClaim()?.id === claimId;
     claimsById.update(prev => {
       if (!(claimId in prev)) return prev;
@@ -709,6 +771,18 @@ export function createNormalSessionChatHooks(config: {
     const scopeId = readOptionalString(params.scopeId) || current?.scopeId || undefined;
     const title = readOptionalString(params.title) || current?.title || config.appName();
     const workspaceSubdir = readOptionalString(params.workspaceSubdir) || current?.workspaceSubdir || undefined;
+
+    // A handler can reply after navigation. Never borrow the new pane's
+    // workspace, including when two devices use the same session id.
+    const target = activeRequests.get(readOptionalString(params.chatRequestId));
+    if (target) {
+      const sessionId = explicitSessionId && explicitSessionId !== "normal-session" ? explicitSessionId : target.sessionId;
+      return {
+        sessionId,
+        workspaceId: explicitWorkspaceId || (sessionId === target.sessionId ? target.workspaceId : undefined),
+        scopeId, title, workspaceSubdir, createIfMissing: target.companion,
+      };
+    }
 
     if (mode === "sidebar") {
       const targetPane: 0 | 1 = splitPaneOpen() ? auxOwnerPane() : 0;
@@ -752,8 +826,13 @@ export function createNormalSessionChatHooks(config: {
     const displayText =
       readOptionalString(params.displayText ?? params.userText) ||
       readOptionalString(params.prompt ?? params.text);
-    const device = fleetActive() ? (config.deviceId() || deviceContext()) : "";
-
+    const device = currentDevice();
+    const requestId = readOptionalString(params.chatRequestId);
+    if (requestId) {
+      const target = activeRequests.get(requestId);
+      if (!target || !sameRuntime(target) || target.companion !== (config.hostMode() !== "sidebar")) return;
+      if (target.companion && (companionSessionId() !== target.sessionId || companionSessionDevice() !== device)) return;
+    }
     if (!sessionId) return;
 
     if (config.hostMode() !== "sidebar") {
@@ -889,9 +968,13 @@ export function createNormalSessionChatHooks(config: {
         closeMiniAppCompanionChat();
       }
     },
-    acceptHandoff: requestId => {
-      markClaimHandoffAccepted(claimId, requestId);
+    acceptHandoff: (requestId, sessionId, workspaceId) => {
+      const session = readOptionalString(sessionId);
+      const handoff = claimHandoff(requestId, session === "normal-session" ? undefined : session, readOptionalString(workspaceId));
+      handoff?.finish?.();
+      return handoff?.requestId;
     },
+    beginAgentRun: (requestId, sessionId) => claimHandoff(requestId, sessionId)?.finish,
     resolveSubmitTarget,
     onTurnSubmitted,
     onSessionCreated: result => {
@@ -926,12 +1009,10 @@ export function createNormalSessionChatHooks(config: {
       }
     },
     getHostMode: () => config.hostMode(),
-    acceptedRun: (_result, requestId) => {
-      markClaimHandoffAccepted(claimId, requestId);
-    },
     complete: params => {
       const requestId = readOptionalString(params.requestId);
-      if (!requestId) return null;
+      if (!requestId || activeRequests.delete(requestId)) return null;
+      if (pendingHandoffs.get(requestId)?.claimId !== claimId) return null;
       if (typeof params.error === "string" && params.error.trim()) {
         settleHandoff(requestId, { error: params.error.trim() });
       } else if (params.passThrough === true) {

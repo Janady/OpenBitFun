@@ -47,6 +47,7 @@ import {
   selectCompanionSession,
 } from "./companionSessionStore";
 import { MiniAppCompanionSessionScene, SessionsScene } from "./scenes/SessionsScene";
+import { trackCompanionReadView } from "./sessionStatusStore";
 import { dockOpenSpaceInAuxPane, openSpace, spaceHostMode } from "./spaceViewStore";
 import {
   activeSession,
@@ -82,6 +83,7 @@ export interface CompactChatWindowHandle {
   titleBarLeft(): number;
   titleBarRight(): number;
   isFullscreen?(): boolean;
+  isFocused?(): boolean;
 }
 
 export interface CompactChatWindowDriver {
@@ -108,6 +110,10 @@ const nshCompactChatWindowDriver: CompactChatWindowDriver = {
       titleBarLeft: () => ref.titleBar().left,
       titleBarRight: () => ref.titleBar().right,
       isFullscreen: () => ref.state()?.mode === "fullScreen",
+      isFocused: () => {
+        const state = ref.state();
+        return Boolean(state?.visible && state.focused);
+      },
     };
   },
 };
@@ -434,6 +440,12 @@ export function MiniAppCompanionSurface(props: {
     props.getHandle,
   );
   const canDockInApp = () => Boolean(openSpace()) && spaceHostMode() === "page";
+  // The picker replaces the transcript. Native focus belongs to this window,
+  // while the web overlay shares the page's normal focus check.
+  const viewing = computed(() => !showSessions() && (!props.nativeWindow || props.getHandle?.()?.isFocused?.()));
+  effect(() => {
+    if (viewing()) return trackCompanionReadView(Boolean(props.nativeWindow));
+  });
 
   return (
     <SessionKeyboardRoot

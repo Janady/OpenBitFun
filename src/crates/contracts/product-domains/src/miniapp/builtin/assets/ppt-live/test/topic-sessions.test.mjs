@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import test from 'node:test';
+import { STRINGS } from '../src/i18n.js';
 
 const source = await readFile(new URL('../ui.js', import.meta.url), 'utf8');
 // Execute the production lifecycle functions with a delayed host bridge. No
@@ -164,6 +165,17 @@ function v2Harness() {
     setBindResult: (val) => { nextBindResult = val; },
   };
 }
+
+test('blank topics use the app title in the companion, named decks retain their titles', () => {
+  const { context } = v2Harness();
+  for (const locale of Object.values(STRINGS)) {
+    context.t = (key) => locale[key] || key;
+    context.state.title = '';
+    assert.equal(context.buildChatBindPayload(null).title, locale.title);
+    context.state.title = 'Rainbows';
+    assert.equal(context.buildChatBindPayload(null).title, 'Rainbows');
+  }
+});
 
 test('2.0 chat.bind keeps blank topics unbound without calling legacy focusSession', async () => {
   const { context, bindCalls, focused } = v2Harness();

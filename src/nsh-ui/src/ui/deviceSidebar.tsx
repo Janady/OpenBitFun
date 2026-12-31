@@ -308,13 +308,24 @@ function RowLabel(props: { text: string; weight?: "400" | "500" | "600"; muted?:
 }
 
 /** A quiet row under a workspace ("Show more", "{n} more", "New session"). */
-function QuietRow(props: { indent: number; icon?: IconName; label: string; accessibilityLabel: string; onPress: () => void }) {
+function QuietRow(props: {
+  indent: number;
+  icon?: IconName;
+  mark?: MarkState | null;
+  label: string;
+  accessibilityLabel: string;
+  onPress: () => void;
+}) {
   return (
     <TreeRow
       indent={props.indent}
       accessibilityLabel={props.accessibilityLabel}
       onPress={props.onPress}
-      leading={props.icon ? <Icon name={props.icon} size={12} color={palette().chromeTextMuted} /> : <View />}
+      leading={
+        <If when={props.mark} else={props.icon ? <Icon name={props.icon} size={12} color={palette().chromeTextMuted} /> : <View />}>
+          {mark => <StateMark state={mark()} />}
+        </If>
+      }
     >
       <Text style={{ ...textStyle("caption", { color: palette().chromeTextMuted }), flex: 1, minWidth: 0, numberOfLines: 1 }}>
         {props.label}
@@ -333,6 +344,19 @@ function shownMark(mark: MarkState): MarkState | null {
 /** Live active states that stay visible ahead of the collapsed preview cap. */
 function isLiveActiveMark(mark: MarkState): boolean {
   return mark === "needs_you" || mark === "working" || mark === "queued";
+}
+
+/** Keep one mark on the control that reveals hidden rows, without extending the preview for unread results. */
+function hiddenSessionMark(sessions: readonly TreeSession[], start = 0): MarkState | null {
+  let mark: MarkState | null = null;
+  for (let index = start; index < sessions.length; index++) {
+    const state = sessions[index]!.mark;
+    if (state === "needs_you") return state;
+    if (state === "working") mark = state;
+    else if (state === "queued" && mark !== "working") mark = state;
+    else if (state === "done" && !mark) mark = state;
+  }
+  return mark;
 }
 
 function SessionRow(props: { node: DeviceTreeNode; workspaceId: string; row: TreeSession; indent: number; onNavigate?: () => void }) {
@@ -451,10 +475,6 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
     let count = 0;
     while (count < list.length && isLiveActiveMark(list[count]!.mark)) count += 1;
     return count;
-  };
-  const collapsedActiveMark = (): MarkState | null => {
-    const first = props.workspace.sessions[0]?.mark;
-    return first && isLiveActiveMark(first) ? first : null;
   };
   const effectiveLimit = () => Math.max(visibleLimit(), leadingActiveCount());
   const rows = () => catalogRows().slice(0, effectiveLimit());
@@ -613,6 +633,7 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
                 <If when={hasMore() || canShowLess()}>
                   <QuietRow
                     indent={childIndent()}
+                    mark={hiddenSessionMark(catalogRows(), effectiveLimit())}
                     label={
                       loadingMore()
                         ? tr("common.loading")
@@ -708,10 +729,8 @@ function WorkspaceBranch(props: { node: DeviceTreeNode; workspace: TreeWorkspace
                 }))}
               />
             </If>
-            <If when={!open() && !unavailable() && !(hovered() || menuOpen() || alwaysShowRowActions())}>
-              <If when={collapsedActiveMark()}>
-                {mark => <StateMark testID={`sidebar-workspace-active-mark-${props.workspace.workspaceId}`} state={mark()} />}
-              </If>
+            <If when={open() || unavailable() ? null : hiddenSessionMark(props.workspace.sessions)}>
+              {mark => <StateMark testID={`sidebar-workspace-active-mark-${props.workspace.workspaceId}`} state={mark()} />}
             </If>
             <HoverActions visible={unavailable() || hovered() || menuOpen() || alwaysShowRowActions()}>
               <If when={!unavailable()}>

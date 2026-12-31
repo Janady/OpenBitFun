@@ -85,6 +85,7 @@ import {
   getCompanionPaneBridge,
   getSecondaryPaneBridge,
   loadTurns,
+  notifySessionHistoryChanged,
   onCompanionRunningTurnSnapshot,
   onCompanionSessionSwitch,
   onCompanionStreamCleared,
@@ -1876,9 +1877,18 @@ export function subscribeAgentEvents(): void {
     if (event.kind === "swap") resumeSettlingSlot(secondarySlot);
   });
 
-  onRunningTurnSnapshot(hydrateRunningTurn);
-  onSecondaryRunningTurnSnapshot(hydrateSecondaryRunningTurn);
-  onCompanionRunningTurnSnapshot(hydrateCompanionRunningTurn);
+  onRunningTurnSnapshot((id, snapshot) => {
+    if (snapshot) hydrateRunningTurn(id, snapshot);
+    else settleSlotFromView(primarySlot, id);
+  });
+  onSecondaryRunningTurnSnapshot((id, device, snapshot) => {
+    if (snapshot) hydrateSecondaryRunningTurn(id, device, snapshot);
+    else settleSlotFromView(secondarySlot, id);
+  });
+  onCompanionRunningTurnSnapshot((id, device, snapshot) => {
+    if (snapshot) hydrateCompanionRunningTurn(id, device, snapshot);
+    else settleSlotFromView(companionSlot, id);
+  });
 
   onAgentEvent<TextChunkPayload>("agentic://text-chunk", payload => {
     if (!payload) return;
@@ -2102,7 +2112,7 @@ export function subscribeAgentEvents(): void {
   });
 
   const handleTerminalTurnEvent = (
-    kind: "completed" | "cancelled" | "interrupted" | "failed",
+    kind: "completed" | "cancelled" | "interrupted" | "failed" | "settled",
     payload: TurnEventPayload | null,
   ) => {
     const rawSession = sessionOf(payload);
@@ -2110,7 +2120,9 @@ export function subscribeAgentEvents(): void {
     const eventTurnId = turnOf(payload);
     const drainQueue = true;
 
-    if (rawSession && eventTurnId) {
+    // A history fence identifies the persisted turn but carries no outcome.
+    const hasOutcome = kind !== "settled";
+    if (hasOutcome && rawSession && eventTurnId) {
       recordPlanBuildTurn(
         keyOf(rawSession),
         eventTurnId,
@@ -2126,14 +2138,14 @@ export function subscribeAgentEvents(): void {
 
     if (sessionId) {
       const key = keyOf(sessionId);
-      if (!snapshotStepStart && untracked(runningTurns)[key]) {
+      if (hasOutcome && !snapshotStepStart && untracked(runningTurns)[key]) {
         turnCue.set({ key, kind: kind === "completed" && payload?.success === false ? "failed" : kind });
       }
       showTurnPhase(key, null);
     }
     endTurn(payload);
     if (sessionId) {
-      recordSubagentTurnEnded(keyOf(sessionId), kind, eventTurnId ?? undefined);
+      if (hasOutcome) recordSubagentTurnEnded(keyOf(sessionId), kind, eventTurnId ?? undefined);
       clearQuestionsForSession(sessionId, eventOrigin);
       clearPermissionsForSession(sessionId, eventOrigin);
       if (kind === "completed") clearSessionFailed(sessionId, eventOrigin);
@@ -2251,12 +2263,21 @@ export function subscribeAgentEvents(): void {
           ? payload.settled_turn_id
           : null;
     if (!sessionId) return;
-    invalidateSessionLineage(keyOf(sessionId));
+    const key = keyOf(sessionId);
+    invalidateSessionLineage(key);
+    notifySessionHistoryChanged(sessionId, eventOrigin);
+
+    // The terminal event can be missing. Release only the exact running turn
+    // so a delayed history update cannot stop its successor.
+    if (settledTurnId && untracked(runningTurns)[key] === settledTurnId) {
+      handleTerminalTurnEvent("settled", { sessionId, turnId: settledTurnId });
+      void refreshSessionsSilently();
+      return;
+    }
 
     const slots = slotsForSession(sessionId);
     for (const slot of slots) {
       const origin = eventOrigin;
-      const key = keyOf(sessionId);
       if (settlingTurns.has(key) || slot.liveTurn()?.settling) {
         const existing = settlingTurns.get(key);
         settlingTurns.set(key, {

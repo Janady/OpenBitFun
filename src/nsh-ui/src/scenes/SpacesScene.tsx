@@ -23,6 +23,7 @@ import {
   selectedSpaceSourceCode,
   selectedSpaceVersions,
   spaceInspectorBusy,
+  spaceInspectorError,
   spaces,
   spacesBusy,
   spacesCatalogDevice,
@@ -605,7 +606,7 @@ function SpaceInspectorModal() {
       subtitle={
         selectedSpaceDetail()
           ? `${selectedSpaceDetail()!.category} · ${tr("spaces.localRevision", { n: selectedSpaceDetail()!.version })} · ${selectedSpaceDetail()!.runtimeProfile}`
-          : tr("spaces.loadingMeta")
+          : spaceInspectorBusy() ? tr("spaces.loadingMeta") : undefined
       }
       size="lg"
       onClose={() => closeSpaceInspector()}
@@ -682,6 +683,19 @@ function SpaceInspectorModal() {
       }
     >
       <View style={{ gap: space.lg }}>
+        <If when={spaceInspectorError()}>
+          {error => (
+            <InlineBanner
+              tone="danger"
+              message={localizeHostError(error())}
+              actionLabel={tr("common.retry")}
+              onAction={() => {
+                const id = selectedSpaceId();
+                if (id) void inspectSpace(id);
+              }}
+            />
+          )}
+        </If>
         <If when={spaceInspectorBusy()}>
           <View style={{ padding: space.xxl, alignItems: "center", gap: space.sm }}>
             <Spinner size={18} />

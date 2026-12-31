@@ -190,7 +190,7 @@ async function openSettingsWithDelayedReads() {
   let delayed: string[] = [];
   host.handlers["openbitfun.obpSend"] = data => {
     const frame = JSON.parse((data as { frame: string }).frame);
-    const request = frame.params?.args?.request;
+    const request = frame.params?.command === "fleet_call" ? frame.params.args?.request : frame.params;
     const response = send(data);
     if (next && request?.command === next.command && (!next.path || request.args?.request?.path === next.path)) {
       delayed = response as string[];
@@ -212,6 +212,32 @@ async function openSettingsWithDelayedReads() {
     })]),
   };
 }
+
+test("a delayed profile refresh cannot undo a confirmed account sync change", async () => {
+  const { app, backend, delayRead, waitForRead, release } = await openSettingsWithDelayedReads();
+  await app.waitFor("settings-synced");
+  delayRead("account_settings_sync_status");
+  await app.press("nav-settings-page-profile");
+  await waitForRead();
+  await app.press("account-sync-toggle");
+  await app.waitUntil(() => app.accessibility("account-sync-toggle")?.checked === "false");
+  await release();
+  await app.press("account-sync-toggle");
+  const changes = backend.calls.filter(call => call.action === "account_settings_sync_set");
+  expect(changes.map(call => call.request)).toEqual([{ enabled: false }, { enabled: true }]);
+});
+
+test("a sync event received while Profile opens takes precedence over its pending status read", async () => {
+  const { app, delayRead, waitForRead, release, publish } = await openSettingsWithDelayedReads();
+  await app.waitFor("settings-synced");
+  delayRead("account_settings_sync_status");
+  await app.press("nav-settings-page-profile");
+  await waitForRead();
+  await publish("account://settings-sync-state", { enabled: false, active: false, phase: "off" });
+  await app.waitUntil(() => app.accessibility("account-sync-toggle")?.checked === "false");
+  await release();
+  expect(app.accessibility("account-sync-toggle")?.checked).toBe("false");
+});
 
 test("the composer switch follows a synced change and ignores a read started before the next save", async () => {
   const path = "app.flow_chat.show_permission_mode_control";
