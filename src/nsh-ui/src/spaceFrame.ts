@@ -135,7 +135,9 @@ export interface SpaceWindowChatHooks {
   close?(): void;
   /** Optional legacy front-end handler; when omitted, `chat.sendMessage` submits directly via backend `chat.submitTurn`. */
   sendMessage?(params: Record<string, unknown>): Promise<unknown>;
-  acceptHandoff?(requestId: string | null): void;
+  acceptHandoff?(requestId: string | null, sessionId?: string): void;
+  /** Reserve the composer request before invoking the host, then settle on its reply. */
+  beginAgentRun?(requestId: string | null, sessionId?: string): ((error?: string) => void) | undefined;
   resolveSubmitTarget?(params: Record<string, unknown>): SpaceChatSubmitTarget;
   onTurnSubmitted?(result: Record<string, unknown>, params: Record<string, unknown>): void;
   onSessionCreated?(result: Record<string, unknown>): void;
@@ -703,9 +705,11 @@ export class SpaceFrameSession {
           reply(result ?? null);
           return;
         }
-        if (method === "chat.submitTurn") {
+        if (method === "chat.submitTurn" || method === "chat.sendMessage") {
           const reqId = typeof params.chatRequestId === "string" ? params.chatRequestId : null;
-          this.deps.chat.acceptHandoff?.(reqId);
+          this.deps.chat.acceptHandoff?.(reqId, params.sessionId);
+        }
+        if (method === "chat.submitTurn") {
           const target = this.deps.chat.resolveSubmitTarget?.(params) ?? {};
           const submitParams: Record<string, unknown> = {
             ...params,
@@ -805,8 +809,6 @@ export class SpaceFrameSession {
           return;
         }
         if (method === "chat.sendMessage") {
-          const reqId = typeof params.chatRequestId === "string" ? params.chatRequestId : null;
-          this.deps.chat.acceptHandoff?.(reqId);
           if (this.deps.chat.sendMessage) {
             const auth = await this.call("rpc", {
               method: "authorizeLocal",
@@ -915,10 +917,19 @@ export class SpaceFrameSession {
           return;
         }
       }
-      const chatRequestId = this.deps.chat?.getRequestId?.() ?? null;
-      const result = await this.call("rpc", { method, params });
+      const run = method === "agent.run" ? this.deps.chat : undefined;
+      const requestId = typeof params.chatRequestId === "string" ? params.chatRequestId : run?.getRequestId?.() ?? null;
+      const finish = run?.beginAgentRun?.(requestId, params.sessionId);
+      let result: unknown;
+      try {
+        result = await this.call("rpc", { method, params });
+      } catch (error) {
+        finish?.(errorText(error));
+        throw error;
+      }
+      finish?.();
       if (generation !== this.generation) throw new Error("MiniApp content view changed");
-      if (method === "agent.run") this.deps.chat?.acceptedRun?.(result, chatRequestId);
+      run?.acceptedRun?.(result, requestId);
       reply(result);
     } catch (error) {
       if (/identity mismatch|lease expired/i.test(errorText(error))) this.fail(error);

@@ -17,7 +17,7 @@
 //      chat instead of silently handing local host paths to a remote agent.
 // 3. Short-handshake submission + backend-first turns:
 //    - Intercepting composer input waits ONLY for the MiniApp to accept/submit
-//      the turn (`markClaimHandoffAccepted`), never for the full 1-5 minute
+//      the turn (`claimHandoff`), never for the full 1-5 minute
 //      generation run. Zero 15-second timeout double-send.
 //    - Turn submission, cancellation, turn-text fallback, and turn-scoped
 //      `agent:event` routing run directly on the Space's Rust backend over
@@ -454,48 +454,37 @@ registerCompanionSessionCreator(async displayText => {
 
 // ── Short-handshake submit interceptor (decoupled from long-running turns) ───
 
+interface HandoffResult {
+  accepted?: boolean;
+  passThrough?: boolean;
+  error?: string;
+  timedOut?: boolean;
+}
+
 interface PendingHandoff {
   requestId: string;
   claimId: string;
-  settled: boolean;
-  resolve: (outcome: { accepted?: boolean; passThrough?: boolean; error?: string; timedOut?: boolean }) => void;
+  sessionId: string;
+  resolve: (outcome: HandoffResult) => void;
   timer: ReturnType<typeof setTimeout>;
 }
 
 const HANDOFF_TIMEOUT_MS = 8_000;
+// Match the SDK's bounded chat request history. A handler can run several
+// turns before chat.completeUserMessage, or disappear without completing.
+const MAX_ACTIVE_HANDOFFS = 128;
 const pendingHandoffs = new Map<string, PendingHandoff>();
 
-function settleHandoff(
-  requestId: string,
-  outcome: { accepted?: boolean; passThrough?: boolean; error?: string; timedOut?: boolean },
-): void {
+function takeHandoff(requestId: string) {
   const entry = pendingHandoffs.get(requestId);
-  if (!entry || entry.settled) return;
-  entry.settled = true;
+  if (!entry) return;
   clearTimeout(entry.timer);
   pendingHandoffs.delete(requestId);
-  entry.resolve(outcome);
+  return entry.resolve;
 }
 
-/**
- * Called the instant a MiniApp invokes `chat.submitTurn`, `chat.sendMessage`,
- * or `agent.run`. Immediately settles the short submit handoff so long-running
- * `onUserMessage` promises (minutes of retries/verification) NEVER trigger a
- * composer timeout or duplicate raw message send.
- */
-function markClaimHandoffAccepted(claimId: string, requestId?: string | null): void {
-  if (requestId) {
-    const exact = pendingHandoffs.get(requestId);
-    if (exact && exact.claimId === claimId) {
-      settleHandoff(requestId, { accepted: true });
-      return;
-    }
-  }
-  for (const [reqId, pending] of [...pendingHandoffs.entries()]) {
-    if (pending.claimId === claimId) {
-      settleHandoff(reqId, { accepted: true });
-    }
-  }
+function settleHandoff(requestId: string, outcome: HandoffResult): void {
+  takeHandoff(requestId)?.(outcome);
 }
 
 async function interceptNormalSessionSend(input: MiniAppSendInterceptorInput): Promise<boolean> {
@@ -514,19 +503,14 @@ async function interceptNormalSessionSend(input: MiniAppSendInterceptorInput): P
   if (!claim) return false;
 
   const requestId = `miniapp-chat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const handoffResult = await new Promise<{
-    accepted?: boolean;
-    passThrough?: boolean;
-    error?: string;
-    timedOut?: boolean;
-  }>(resolve => {
+  const handoffResult = await new Promise<HandoffResult>(resolve => {
     const timer = setTimeout(() => {
       settleHandoff(requestId, { timedOut: true });
     }, HANDOFF_TIMEOUT_MS);
     pendingHandoffs.set(requestId, {
       requestId,
       claimId: claim!.id,
-      settled: false,
+      sessionId: input.sessionId,
       resolve,
       timer,
     });
@@ -590,6 +574,36 @@ export function createNormalSessionChatHooks(config: {
   getSession: () => SpaceFrameSession | null;
 }): SpaceWindowChatHooks {
   const claimId = `claim-${++claimCounter}-${config.appId}`;
+  const activeRequests = new Map<string, string>();
+
+  // Claim before starting the RPC. Once the composer has fallen back to an
+  // ordinary send, a late explicit request must never take over another send.
+  const claimHandoff = (requestId: string | null, sessionId?: string) => {
+    let match: PendingHandoff | undefined;
+    if (requestId !== null) {
+      if (activeRequests.has(requestId)) return;
+      match = pendingHandoffs.get(requestId);
+      if (match?.claimId !== claimId) {
+        throw new Error("MiniApp chat request is no longer active.");
+      }
+    } else {
+      // Older SDKs omitted the id. A direct invocation has no matching send.
+      const ambiguous = "Concurrent MiniApp messages require an explicit chatRequestId.";
+      for (const pending of pendingHandoffs.values()) {
+        if (pending.claimId !== claimId || (sessionId && pending.sessionId !== sessionId)) continue;
+        if (match) throw new Error(ambiguous);
+        match = pending;
+      }
+      if (!match) return;
+      for (const activeSession of activeRequests.values()) {
+        if (!sessionId || activeSession === sessionId) throw new Error(ambiguous);
+      }
+    }
+    const resolve = takeHandoff(match.requestId)!;
+    if (activeRequests.size >= MAX_ACTIVE_HANDOFFS) activeRequests.delete(activeRequests.keys().next().value!);
+    activeRequests.set(match.requestId, match.sessionId);
+    return (error?: string) => resolve(error ? { error } : { accepted: true });
+  };
 
   const upsertClaim = (
     params: Record<string, unknown>,
@@ -683,6 +697,7 @@ export function createNormalSessionChatHooks(config: {
   };
 
   const releaseClaim = () => {
+    activeRequests.clear();
     const wasActiveCompanion = activeCompanionMiniAppClaim()?.id === claimId;
     claimsById.update(prev => {
       if (!(claimId in prev)) return prev;
@@ -889,9 +904,8 @@ export function createNormalSessionChatHooks(config: {
         closeMiniAppCompanionChat();
       }
     },
-    acceptHandoff: requestId => {
-      markClaimHandoffAccepted(claimId, requestId);
-    },
+    acceptHandoff: (requestId, sessionId) => claimHandoff(requestId, sessionId)?.(),
+    beginAgentRun: claimHandoff,
     resolveSubmitTarget,
     onTurnSubmitted,
     onSessionCreated: result => {
@@ -926,12 +940,10 @@ export function createNormalSessionChatHooks(config: {
       }
     },
     getHostMode: () => config.hostMode(),
-    acceptedRun: (_result, requestId) => {
-      markClaimHandoffAccepted(claimId, requestId);
-    },
     complete: params => {
       const requestId = readOptionalString(params.requestId);
-      if (!requestId) return null;
+      if (!requestId || activeRequests.delete(requestId)) return null;
+      if (pendingHandoffs.get(requestId)?.claimId !== claimId) return null;
       if (typeof params.error === "string" && params.error.trim()) {
         settleHandoff(requestId, { error: params.error.trim() });
       } else if (params.passThrough === true) {

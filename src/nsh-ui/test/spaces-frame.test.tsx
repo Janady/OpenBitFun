@@ -1054,6 +1054,124 @@ test("frame bridge: 2.0 chat.bind / submitTurn / cancelTurn / getTurnText and sh
   }
 });
 
+for (const method of ["chat.submitTurn", "chat.sendMessage", "agent.run"]) {
+  test(`frame bridge: ${method} only accepts its own MiniApp handoff`, async () => {
+    const { backendConnection, installBackendConnection } = await import("../src/bridge");
+    const { createNormalSessionChatHooks } = await import("../src/miniAppChatBridge");
+    const { activeSessionId, auxOwnerPane, auxPaneOpen, auxPaneTab, composerText, pendingTurnState, sendTurn, turnError } =
+      await import("../src/state");
+    const previous = backendConnection();
+    const previousSession = activeSessionId(), previousOwner = auxOwnerPane();
+    const previousOpen = auxPaneOpen(), previousTab = auxPaneTab();
+    const previousPending = pendingTurnState(), previousError = turnError();
+    const normal: string[] = [], submitted: string[] = [], requests: string[] = [], refused: string[] = [];
+    let frame: SpaceFrameSession;
+    const hooks = createNormalSessionChatHooks({
+      appId: "chat", appName: () => "Chat", deviceId: () => "", hostMode: () => "sidebar", getSession: () => frame,
+    });
+    frame = new SpaceFrameSession("chat", null, {
+      chat: hooks,
+      invoke: async (action, params) => {
+        if (action === "open") return {
+          instance: { instanceId: "instance" }, view: { viewId: "view", kind: "tab" },
+          app: { compiled_html: "<main>Chat</main>" },
+        };
+        if (action === "poll") return { events: [], cursor: 0 };
+        if (action === "rpc") {
+          const { prompt } = params.params as { prompt: string };
+          if (prompt === "Refuse") throw new Error("Agent refused");
+          submitted.push(prompt);
+        }
+        return null;
+      },
+      deliver: message => {
+        const data = message as { event?: string; payload?: { requestId: string }; id: string; error?: unknown };
+        if (data.event === "chat:userMessage") requests.push(data.payload!.requestId);
+        if (data.error) refused.push(data.id);
+      },
+    });
+    const dispatch = (text: string) => {
+      const index = requests.length;
+      const pending = sendTurn(text);
+      expect(requests).toHaveLength(index + 1);
+      return { pending, requestId: requests[index]! };
+    };
+    const submit = (prompt: string, chatRequestId?: string) => frame.receive(JSON.stringify({
+      jsonrpc: "2.0", id: prompt, method, params: { prompt, chatRequestId, sessionId: "session" },
+    }));
+    installBackendConnection({
+      kind: "websocket", ready: async () => ({ version: "2.0", platform: "linux", dataDir: null }),
+      state: () => "connected", error: () => "", lastSeq: () => null, subscribe: () => () => {},
+      invoke: async (command, args) => {
+        if (command !== "submit_user_message") return null;
+        const { text, turnId } = args?.request as { text: string; turnId: string };
+        normal.push(text);
+        return { outcome: "queued", turnId };
+      },
+    });
+    try {
+      await frame.open();
+      await frame.pageLoaded();
+      activeSessionId.set("session");
+      auxOwnerPane.set(0);
+      auxPaneOpen.set(true);
+      auxPaneTab.set("space");
+      hooks.claim({});
+
+      // Passing through retires the same pending request as an eight-second timeout.
+      const first = dispatch("First");
+      hooks.complete({ requestId: first.requestId, passThrough: true });
+      expect(await first.pending).toBe("queued");
+      const next = dispatch("Next");
+      await submit("Late", first.requestId);
+      const unrelated = createNormalSessionChatHooks({
+        appId: "other", appName: () => "Other", deviceId: () => "", hostMode: () => "sidebar", getSession: () => null,
+      });
+      unrelated.complete({ requestId: next.requestId });
+      hooks.complete({ requestId: next.requestId, passThrough: true });
+      expect(await next.pending).toBe("queued");
+      expect(normal).toEqual(["First", "Next"]);
+      expect(submitted).toEqual([]);
+      expect(refused).toEqual(["Late"]);
+
+      // One handler may submit multiple turns before completing. A legacy call
+      // without an id can only take over a single unambiguous pending send.
+      const active = dispatch("Active");
+      const legacy = dispatch("Legacy");
+      await submit("Ambiguous");
+      await submit("Initial", active.requestId);
+      await submit("Ambiguous follow-up");
+      await submit("Follow-up", active.requestId);
+      expect(await active.pending).toBe("started");
+      hooks.complete({ requestId: active.requestId });
+      await submit("After completion", active.requestId);
+      await submit("Legacy");
+      expect(await legacy.pending).toBe("started");
+      hooks.complete({ requestId: legacy.requestId });
+      await submit("Independent");
+      expect(submitted).toEqual(["Initial", "Follow-up", "Legacy", "Independent"]);
+      expect(refused).toEqual(["Late", "Ambiguous", "Ambiguous follow-up", "After completion"]);
+      if (method === "agent.run") {
+        composerText.set("Try this");
+        const rejected = dispatch("Try this");
+        await submit("Refuse", rejected.requestId);
+        expect(await rejected.pending).toBe(null);
+        expect(turnError()).toBe("Agent refused");
+        expect(composerText()).toBe("Try this");
+      }
+    } finally {
+      await frame.close();
+      activeSessionId.set(previousSession);
+      auxOwnerPane.set(previousOwner);
+      auxPaneOpen.set(previousOpen);
+      auxPaneTab.set(previousTab);
+      pendingTurnState.set(previousPending);
+      turnError.set(previousError);
+      installBackendConnection(previous);
+    }
+  });
+}
+
 test("sidebar auxPane MiniApp attaches to owning pane and degrades loudly on remote workspaces", async () => {
   const {
     createNormalSessionChatHooks,
