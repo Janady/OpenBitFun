@@ -1,7 +1,7 @@
 // Spaces (MiniApps) hub state and host IPC operations.
 
-import { computed, signal } from "nsh";
-import { backendConnection, fleetActive, invokeCommand, invokeRawCommand, listenEvent, windowShellId, type EventMeta } from "./bridge";
+import { computed, effect, signal, untracked } from "nsh";
+import { backendConnection, connectionState, fleetActive, invokeCommand, invokeRawCommand, listenEvent, windowShellId, type EventMeta } from "./bridge";
 import { currentLocale, localizeHostError, tr } from "./i18n";
 import localeContract from "../../shared/i18n/contract/locales.json";
 import { isDesktopLocalShell, isRemotePeerContext } from "./shared/deviceScope";
@@ -206,6 +206,52 @@ export function spaceInCurrentCatalog(appId: string | null | undefined): SpaceMe
   return spaces().find(space => space.id === appId);
 }
 
+async function readInstalledSpaces(deviceId: string): Promise<SpaceMeta[]> {
+  const list = await invokeRawCommand<Array<Record<string, unknown>>>(
+    "list_miniapps", {}, deviceId ? { target: deviceId, requireFleet: true } : undefined,
+  );
+  return (Array.isArray(list) ? list : [])
+    .map(item => normalizeSpaceMeta(item ?? {}))
+    .filter(item => Boolean(item.id));
+}
+
+/** The restored tool pane can mount before the handshake, or inspect a split
+ * session on another device without replacing the Library's catalog. */
+export function createAuxSpaceCatalog(owner: () => string) {
+  const revision = signal(0);
+  const scope = computed(() => {
+    revision();
+    if (connectionState() !== "connected") return null;
+    const deviceId = owner();
+    return { deviceId, connection: backendConnection(), shared: deviceId === deviceContext() };
+  });
+  const peer = signal<{ scope: ReturnType<typeof scope>; items: SpaceMeta[]; error: string } | null>(null);
+  effect(() => {
+    const target = scope();
+    if (!target) return;
+    if (target.shared) {
+      untracked(() => { void loadSpaces(); });
+      return;
+    }
+    void readInstalledSpaces(target.deviceId).then(items => {
+      if (scope() === target) peer.set({ scope: target, items, error: "" });
+    }, error => {
+      if (scope() === target) peer.set({ scope: target, items: [], error: error instanceof Error ? error.message : String(error) });
+    });
+  });
+  const result = computed(() => {
+    const target = scope();
+    if (target?.shared) {
+      return { items: hasCurrentSpaceCatalog() ? spaces() : [], error: spacesError(), busy: spacesBusy() };
+    }
+    const other = peer();
+    return other && other.scope === target
+      ? { items: other.items, error: other.error, busy: false }
+      : { items: [], error: "", busy: true };
+  });
+  return { result, retry: () => revision.update(value => value + 1) };
+}
+
 export function loadSpaces(refresh = false): Promise<void> {
   const deviceId = deviceContext();
   const connection = backendConnection();
@@ -231,14 +277,11 @@ async function readSpaces(deviceId: string, connection: CatalogConnection, ticke
   spacesBusy.set(true);
   spacesError.set("");
   try {
-    const [rawList, rawWorkers] = await Promise.all([
-      invokeRawCommand<Array<Record<string, unknown>>>("list_miniapps", {}, options),
+    const [normalized, rawWorkers] = await Promise.all([
+      readInstalledSpaces(deviceId),
       invokeRawCommand<string[]>("miniapp_worker_list_running", {}, options).catch(() => [] as string[]),
     ]);
     if (!isCurrent()) return;
-    const normalized = (Array.isArray(rawList) ? rawList : [])
-      .map(item => normalizeSpaceMeta(item ?? {}))
-      .filter(item => Boolean(item.id));
     spaces.set(normalized);
     catalogConnection = connection;
     spacesCatalogDevice.set(deviceId);
@@ -251,10 +294,8 @@ async function readSpaces(deviceId: string, connection: CatalogConnection, ticke
   } catch (error) {
     if (isCurrent()) spacesError.set(error instanceof Error ? error.message : String(error));
   } finally {
-    if (isCurrent()) {
-      spacesBusy.set(false);
-      spacesInitialLoad.set(false);
-    }
+    if (ticket === spacesTicket) spacesBusy.set(false);
+    if (isCurrent()) spacesInitialLoad.set(false);
   }
 }
 
