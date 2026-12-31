@@ -13361,10 +13361,24 @@ function SessionReviewNotes(props: {
 
 function PermissionPrompts(props: { sessionId: () => string | null; deviceId?: () => string; padX: () => number }) {
   const items = () => permissionsForSession(props.sessionId(), props.deviceId?.());
+  // These cards sit outside the transcript. Keep the composer reachable while
+  // the list grows, without remounting a remaining card or its expanded command.
+  const maxHeight = () => {
+    const available = Math.max(0, windowSize().height - keyboardFrame().height);
+    return items().length > 1 ? available / 2 : available * 2 / 3;
+  };
   return (
     <If when={items().length > 0}>
       <View style={{ paddingHorizontal: props.padX(), paddingTop: space.sm }}>
-        <PermissionCard requests={items} />
+        <Scroll
+          testID="session-permission-list"
+          wheelLineHeight={desktopWheelLineHeight()}
+          smoothWheel
+          scrollbar={true}
+          style={{ maxHeight: maxHeight(), minHeight: 0 }}
+        >
+          <PermissionCard requests={items} />
+        </Scroll>
       </View>
     </If>
   );
