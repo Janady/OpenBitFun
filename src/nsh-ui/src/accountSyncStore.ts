@@ -72,6 +72,7 @@ function isForThisEntry(origin: string): boolean {
 
 let subscribed = false;
 let entryRevision = 0;
+let statusRead = 0;
 const appliedListeners = new Set<(keys: string[]) => void>();
 
 /** Runs `listener` after account values were applied on this device. */
@@ -87,8 +88,10 @@ function subscribe(): void {
   listenEvent<AccountSyncStatus>(SETTINGS_SYNC_STATE_EVENT, (payload, meta) => {
     if (!isForThisEntry(meta.origin)) return;
     if (payload && typeof payload === "object") {
+      statusRead++;
       accountSync.set(payload);
       accountSyncLoad.set("ready");
+      accountSyncNote.set("");
     }
   });
   listenEvent<{ keys?: unknown }>(SETTINGS_APPLIED_EVENT, (payload, meta) => {
@@ -117,17 +120,20 @@ function subscribe(): void {
 /** Reads the backend's sync state (and subscribes to its changes once). */
 export async function loadAccountSync(): Promise<void> {
   subscribe();
-  const revision = entryRevision;
+  // The save returns the authoritative state. Reopening Profile while it
+  // runs must not start a competing read of the previous value.
+  if (accountSyncBusy()) return;
+  const read = ++statusRead;
   if (accountSyncLoad() === "idle") accountSyncLoad.set("loading");
   accountSyncWriteError.set("");
   try {
     const status = await invokeCommand<AccountSyncStatus>("account_settings_sync_status", {});
-    if (revision !== entryRevision) return;
+    if (read !== statusRead) return;
     accountSync.set(status ?? null);
     accountSyncLoad.set("ready");
     accountSyncNote.set("");
   } catch (error) {
-    if (revision !== entryRevision) return;
+    if (read !== statusRead) return;
     accountSync.set(null);
     accountSyncLoad.set(isCommandUnavailable(error, "account_settings_sync_status") ? "unsupported" : "failed");
     accountSyncNote.set(error instanceof Error ? error.message : String(error));
@@ -138,6 +144,7 @@ export async function loadAccountSync(): Promise<void> {
 export async function setAccountSyncEnabled(enabled: boolean): Promise<void> {
   if (accountSyncBusy()) return;
   const revision = entryRevision;
+  statusRead++;
   accountSyncBusy.set(true);
   accountSyncWriteError.set("");
   try {
