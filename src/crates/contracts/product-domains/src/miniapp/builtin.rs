@@ -133,7 +133,7 @@ pub static BUILTIN_APPS: &[BuiltinMiniAppBundle] = &[
     },
     BuiltinMiniAppBundle {
         id: "builtin-regex-playground",
-        version: 17,
+        version: 18,
         meta_json: include_str!("builtin/assets/regex-playground/meta.json"),
         html: include_str!("builtin/assets/regex-playground/index.html"),
         css: include_str!("builtin/assets/regex-playground/style.css"),

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import { assertMatch, calls, flush, installDom } from './test-support/dom.mjs';
-import { injectedScript } from './test-support/miniapp-bridge.mjs';
+import { bootBusinessApp, injectedScript } from './test-support/miniapp-bridge.mjs';
 
 const script = injectedScript();
 
@@ -15,6 +15,40 @@ describe('injected MiniApp Agent runtime', () => {
   let restoreDom;
   beforeEach(() => { restoreDom = installDom(); });
   afterEach(() => { document.body.replaceChildren(); mock.restoreAll(); mock.timers.reset(); restoreDom(); });
+
+  async function openPlayground(saved = null) {
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    return bootBusinessApp(frame, undefined, undefined, false, saved);
+  }
+
+  it('hands off a pasted Regex Playground draft immediately and flushes continued typing on blur', async () => {
+    const { input, storage, win } = await openPlayground();
+    mock.timers.enable({ apis: ['setTimeout'] });
+    input('replace-input', 'item-$1');
+    assert.equal(calls(storage.set)[0]?.[1].replacement, 'item-$1');
+    input('replace-input', 'item-$1a');
+    input('replace-input', 'item-$1ab');
+    assert.equal(calls(storage.set).length, 1);
+    win.dispatchEvent(new win.Event('blur'));
+    mock.timers.tick(500);
+    assert.deepEqual(calls(storage.set).map(([, value]) => value.replacement), ['item-$1', 'item-$1ab']);
+  });
+
+  it('keeps early edits when the Regex Playground storage read is slow', async () => {
+    let release;
+    const saved = new Promise(resolve => { release = resolve; });
+    const { input, storage, doc } = await openPlayground(saved);
+    input('pattern', 'new');
+    assert.equal(calls(storage.set).length, 0);
+    release({ pattern: 'old', text: 'kept', replacement: 'preview', flags: ['i'] });
+    await flush();
+    assert.equal(doc.getElementById('pattern').value, 'new');
+    assert.equal(doc.getElementById('test-text').value, 'kept');
+    assert.deepEqual(calls(storage.set), [['regex-state', {
+      pattern: 'new', text: 'kept', replacement: 'preview', flags: ['i'],
+    }]]);
+  });
 
   function runtime() {
     const iframe = document.createElement('iframe');

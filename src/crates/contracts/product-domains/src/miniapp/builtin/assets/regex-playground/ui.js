@@ -297,6 +297,8 @@ async function init() {
   bindEditorSync();
   await restore();
   bindPersistence();
+  if (earlyEdits) updateInputs(earlyEdits);
+  earlyEdits = null;
   recompute();
   exposeAgentControls();
   if (window.app && typeof window.app.onLocaleChange === 'function') {
@@ -409,17 +411,38 @@ async function restore() {
   }
 }
 
-let saveInputs = () => {};
+// A slow host can finish restoring after the user has started typing. Reapply
+// just the edited fields, keeping all other values from storage.
+let earlyEdits = null;
+let saveInputs = patch => { earlyEdits = { ...earlyEdits, ...patch }; };
 
 function bindPersistence() {
-  saveInputs = debounce(() => {
+  let timer = null;
+  let dirty = false;
+  function write() {
+    dirty = false;
     app.storage.set('regex-state', {
       pattern: dom.pattern.value,
       text: dom.testText.value,
       replacement: dom.replaceInput.value,
       flags: Array.from(state.flags),
     }).catch(() => {});
-  }, 350);
+  }
+  function flush() {
+    clearTimeout(timer);
+    timer = null;
+    if (dirty) write();
+  }
+  // A tab switch can discard the frame before a trailing timer fires. Send
+  // the first edit immediately and coalesce the rest until idle or focus loss.
+  saveInputs = () => {
+    if (timer === null) write();
+    else dirty = true;
+    clearTimeout(timer);
+    timer = setTimeout(flush, 350);
+  };
+  window.addEventListener('blur', flush);
+  window.addEventListener('pagehide', flush);
 }
 
 // UI and Agent operations share the live fields and the same recompute/save
@@ -447,7 +470,7 @@ function updateInputs(patch) {
   }
   if (Object.keys(patch).some((key) => key !== 'replacement')) recompute();
   else renderReplace();
-  saveInputs();
+  saveInputs(patch);
 }
 
 function applyPattern(id) {
@@ -504,14 +527,6 @@ function exposeAgentControls() {
       return { applied: true, state: observeBusinessState() };
     },
   });
-}
-
-function debounce(fn, delay) {
-  let t = null;
-  return (...args) => {
-    if (t) clearTimeout(t);
-    t = setTimeout(() => fn(...args), delay);
-  };
 }
 
 // ── Compile + match ──────────────────────────────────
