@@ -2201,7 +2201,7 @@ const AUX_DRAG_STRIP = 24;
 
 function AuxPaneContent(props: { captionInset?: () => number }) {
   const spaceVisible = () => auxPaneTab() === "space";
-  const keepSpace = () => spaceHostMode() === "aux" && openSpace()?.deviceId === toolDeviceId();
+  const keepSpace = () => spaceHostMode() === "aux" && !!openSpace();
   const headerWidth = signal(0);
   const scopeMenuOpen = signal(false);
   const scopeAnchor = signal<ViewRef | null>(null);
@@ -3979,6 +3979,25 @@ function StudioApp() {
   }));
   const stopSpaceAgentSurface = installSpaceAgentSurface(); // wave22-p4: the agent opens Spaces inside the app
   cleanup(() => stopSpaceAgentSurface());
+  // The user can explicitly dock a peer app beside a local chat. Track the
+  // inspector's owner separately from the app's runtime, across pane remounts.
+  let dock: { app: ReturnType<typeof openSpace>; owner: string } | null = null;
+  effect(() => {
+    const app = spaceHostMode() === "aux" ? openSpace() : null;
+    if (!app) {
+      dock = null;
+      return;
+    }
+    // Outside the open session inspector, toolDeviceId falls back to the primary pane.
+    if (!auxPaneOpen() || activeScene() !== "sessions") return;
+    const owner = toolDeviceId();
+    if (!owner) return;
+    if (dock?.app === app && dock.owner !== owner && app.deviceId !== owner) {
+      untracked(closeSpacePage);
+      return;
+    }
+    dock = { app, owner };
+  });
   // A scene id older code still sets directly (`activeScene.set("assistants")`) opens its route.
   effect(() => {
     const scene = activeScene();
