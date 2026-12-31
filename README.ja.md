@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://2026.openbitfun.com/user?lang=en">
+  <a href="https://2026.openbitfun.com/">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="./png/readme/letter-ja-dark.png" />
       <img src="./png/readme/letter-ja.png" width="276" alt="2026年末の手紙を開く（英語）↗" />

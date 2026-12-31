@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://2026.openbitfun.com/user?lang=en">
+  <a href="https://2026.openbitfun.com/">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="./png/readme/letter-en-dark.png" />
       <img src="./png/readme/letter-en.png" width="272" alt="Open your 2026 year-end letter ↗" />

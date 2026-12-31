@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://2026.openbitfun.com/user?lang=zh">
+  <a href="https://2026.openbitfun.com/">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="./png/readme/letter-zh-CN-dark.png" />
       <img src="./png/readme/letter-zh-CN.png" width="216" alt="查收你的 2026 年末来信 ↗" />
