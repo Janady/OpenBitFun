@@ -38861,7 +38861,7 @@ function buildChatBindPayload(project, persistedSessionId = "") {
     scopeId: String(state?.sessionId || ""),
     ...sanitizedId ? { sessionId: sanitizedId } : {},
     ...project?.workspaceSubdir ? { workspaceSubdir: project.workspaceSubdir } : {},
-    title: hasDeckTitle ? String(state.title) : translate("appTitle"),
+    title: hasDeckTitle ? String(state.title) : translate("title"),
     composer: {
       placeholder: translate("bubblePlaceholder")
     },
@@ -39633,7 +39633,7 @@ async function runCoworkDeckGeneration(operation, instruction, options = {}) {
         }, {
           sessionId: retrySession?.id || void 0,
           scopeId: state.sessionId || void 0,
-          title: state.title && !isEphemeralDeckTitle(state.title) ? state.title : translate("appTitle"),
+          title: state.title && !isEphemeralDeckTitle(state.title) ? state.title : translate("title"),
           appDataWorkspace: retrySession?.project?.workspaceSubdir,
           deckDir: retrySession?.project?.dir || project?.dir || void 0,
           resultKind: project ? "text" : void 0,
