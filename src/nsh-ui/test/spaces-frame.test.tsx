@@ -6,7 +6,7 @@
 
 import { expect, open, test } from "nsh/test";
 import { currentLocale, localizeHostError } from "../src/i18n";
-import { createBackend, fleetDeviceRow, fleetObpHost, type Backend } from "./support";
+import { composerValue, createBackend, fleetDeviceRow, fleetObpHost, openSession, type Backend } from "./support";
 import { SpaceFrameSession, SPACE_FRAME_SHIM, spaceDeliverScript, spaceDocumentBaseUrl } from "../src/spaceFrame";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
@@ -692,6 +692,25 @@ test("frame bridge: 2.0 tab-mode Space supports chat.open, chat.sendMessage, and
   });
 
   await session.close();
+});
+
+test("a docked MiniApp owns typing until the user explicitly returns to chat", async () => {
+  const backend = withSpaces(createBackend(), { inline: [], draftSynced: false });
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.type("composer", "draft");
+  await app.press("id:session-tools-toggle");
+  await app.press("aux-tab-space");
+  await app.press("label:aux-space-open-space-board");
+  await app.waitFor("label:aux-space-close-active");
+  await app.keyboard.press("p");
+  expect(composerValue(app)).toBe("draft");
+  await app.type("composer", "x");
+  await app.keyboard.press("y");
+  expect(composerValue(app)).toBe("draftxy");
+  await app.press("aux-close");
+  await app.keyboard.press("z");
+  expect(composerValue(app)).toBe("draftxyz");
 });
 
 test("spaces: a Space docks into the session right sidebar and expands back, and Compact mode opens from the account menu", async () => {

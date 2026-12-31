@@ -357,7 +357,7 @@ import { hasComposerDrafts } from "./src/composerDraftStore";
 import { SessionKeyboardRoot } from "./src/ui/SessionKeyboard";
 import { MiniAppAuxPane } from "./src/ui/miniAppFrame";
 import { notePaneToggle, sceneLeft } from "./src/ui/paneTravel";
-import { expandAuxSpaceToPage, openSpace } from "./src/spaceViewStore";
+import { expandAuxSpaceToPage, openSpace, spaceHostMode } from "./src/spaceViewStore";
 import { COMPACT_CHAT_WIDTH, CompactChatWebOverlay, MiniAppCompanionWebOverlay } from "./src/compactChatWindow";
 import { closeCompactChat, compactChatNativeAvailable, compactChatOpen, openCompactChat } from "./src/miniAppChatBridge";
 import { SessionListScene } from "./src/scenes/SessionListScene";
@@ -4451,6 +4451,7 @@ function App() {
       style={{ flex: 1, minHeight: 0, flexDirection: "column" }}
       suspendTyping={auxPaneOpen() && (
         auxPaneTab() === "terminal" || auxPaneTab() === "whiteboard" ||
+        (auxPaneTab() === "space" && spaceHostMode() === "aux" && !!openSpace()) ||
         (auxPaneTab() === "browser" && browserHasInteractiveView())
       )}
     >
