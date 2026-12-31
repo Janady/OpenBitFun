@@ -1,6 +1,32 @@
 import { expect, open, test } from "nsh/test";
 import { createBackend, openToolScene } from "./support";
 
+test("source edits keep their caret and undo history across stacked and wide layouts", async () => {
+  const backend = createBackend({
+    files: [{ name: "notes.txt", path: "/repo/notes.txt", isDirectory: false }],
+    fileContent: { "/repo/notes.txt": "first\nsecond" },
+  });
+  const app = await open("../App.tsx", { width: 1280, height: 720, platform: "macos", host: { handlers: backend.handlers } });
+  await openToolScene(app, "files");
+  await app.press("notes.txt");
+  await app.waitFor("file-editor");
+  await app.type("file-editor", "");
+  await app.keyboard.press("mod+down");
+  await app.keyboard.press("x");
+  expect(app.value("file-editor")).toBe("first\nsecondx");
+
+  await app.setViewport(540, 760);
+  await app.waitFor("files-stack-back");
+  await app.keyboard.press("y");
+  expect(app.value("file-editor")).toBe("first\nsecondxy");
+  await app.setViewport(1280, 720);
+  await app.waitFor("explorer-toggle");
+  await app.keyboard.press("mod+z");
+  expect(app.value("file-editor")).not.toBe("first\nsecondxy");
+  await app.keyboard.press("shift+mod+z");
+  expect(app.value("file-editor")).toBe("first\nsecondxy");
+});
+
 test("open file tabs fit their names and share the strip as more open", async () => {
   const names = [0, 1, 2, 3, 4, 5].map(i => `openbitfun-2.0.${i}-macos-arm64-7f3a9c1d2b0ee0d.tar.gz`);
   const backend = createBackend({ files: names.map(name => ({ name, path: `/repo/${name}`, isDirectory: false })) });
