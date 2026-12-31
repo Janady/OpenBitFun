@@ -378,6 +378,7 @@ import {
   auxPaneScopeInfo,
   auxShowScopeSwitcher,
   splitPanesHaveDifferentWorkspaces,
+  toolDeviceId,
   type AuxPaneScopeInfo,
 } from "./src/auxScope";
 import { PhoneTabBar, deviceGlyphIcon, type PhoneTab } from "./src/ui/fleet";
@@ -888,8 +889,7 @@ function auxElementForTab(tab: string) {
       return <LazyTerminalScene compact />;
     case "browser":
       return <BrowserScene compact />;
-    case "space":
-      return <MiniAppAuxPane />;
+    case "space": return null; // The docked frame lives outside the tab transition.
     default:
       return <LazyFilesScene compact />;
   }
@@ -2200,6 +2200,8 @@ const AUX_SCOPE_MIN = 104;
 const AUX_DRAG_STRIP = 24;
 
 function AuxPaneContent(props: { captionInset?: () => number }) {
+  const spaceVisible = () => auxPaneTab() === "space";
+  const keepSpace = () => spaceHostMode() === "aux" && openSpace()?.deviceId === toolDeviceId();
   const headerWidth = signal(0);
   const scopeMenuOpen = signal(false);
   const scopeAnchor = signal<ViewRef | null>(null);
@@ -2622,6 +2624,21 @@ function AuxPaneContent(props: { captionInset?: () => number }) {
           <SmoothSwap swapKey={() => auxPaneTab()} direction={auxTabDirection} skipInitial>
             {tab => auxElementForTab(tab)}
           </SmoothSwap>
+          {/* A tab swap destroys its outgoing view synchronously. Keep the
+              single docked document and its message port alive for pending
+              edits until the user closes the app or leaves its device. */}
+          <If when={spaceVisible() || keepSpace()}>
+            <View
+              accessibilityElementsHidden={!spaceVisible()}
+              style={{
+                pointerEvents: spaceVisible() ? "auto" : "none",
+                position: "absolute", top: 0, bottom: 0, left: 0, right: 0,
+                visibility: spaceVisible() ? "visible" : "hidden",
+              }}
+            >
+              <MiniAppAuxPane />
+            </View>
+          </If>
         </ErrorBoundary>
       </View>
     </View>

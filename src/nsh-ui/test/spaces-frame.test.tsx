@@ -694,6 +694,35 @@ test("frame bridge: 2.0 tab-mode Space supports chat.open, chat.sendMessage, and
   await session.close();
 });
 
+test("a docked MiniApp stays mounted but hidden between tool tabs and is released on close", async () => {
+  const backend = withSpaces(createBackend(), { inline: [], draftSynced: false });
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.press("id:session-tools-toggle");
+  await app.press("aux-tab-space");
+  await app.press("label:aux-space-open-space-board");
+  await app.waitFor("label:space-frame");
+  await app.press("aux-tab-files");
+  await app.waitFor("file-search");
+  const dock = () => {
+    const nodes = app.layoutTree();
+    while (nodes.length) {
+      const node = nodes.pop()!;
+      if (node.testID === "miniapp-aux-pane") return node;
+      nodes.push(...node.children);
+    }
+    return null;
+  };
+  expect(dock()?.hidden).toBe(true);
+  await app.press("aux-tab-space");
+  await app.waitFor("label:space-frame");
+  expect(dock()?.hidden).toBe(false);
+  await app.press("aux-space-close-active");
+  await app.waitFor("label:aux-space-open-space-board");
+  await app.press("aux-tab-files");
+  expect(dock()).toBe(null);
+});
+
 test("a docked MiniApp owns typing until the user explicitly returns to chat", async () => {
   const backend = withSpaces(createBackend(), { inline: [], draftSynced: false });
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
