@@ -27,7 +27,15 @@ import {
   type WebViewRef,
 } from "nsh";
 import { isAvailable, Window, type WindowOptions, type WindowRef } from "nsh/desktop";
-import { invokeCommand, localBinaryFileExport, localTextFileExport } from "./bridge";
+import {
+  backendConnection,
+  entryDeviceId,
+  fleetActive,
+  invokeCommand,
+  localBinaryFileExport,
+  localTextFileExport,
+  settleFleetHandshake,
+} from "./bridge";
 import { localizeHostError, tr } from "./i18n";
 import { resolvedScheme, palette, space, textStyle, uiFontWeight } from "./theme";
 import {
@@ -35,6 +43,7 @@ import {
   SpaceFrameSession,
   spaceDeliverScript,
   type SpaceChromeAction,
+  type SpaceFrameDeps,
   type SpacePermissionRequest,
 } from "./spaceFrame";
 import { openSpacePage } from "./spaceViewStore";
@@ -190,6 +199,55 @@ function mapActionIcon(name?: string): IconName {
 
 // ── Window Component ────────────────────────────────────────────────────────
 
+/** A standalone window belongs to the native host, even while the main window drives a peer. */
+export function createMiniAppWindowSession(
+  request: OpenWindowRequest,
+  deps: Omit<SpaceFrameDeps, "kind" | "deviceId" | "invoke" | "chat">,
+) {
+  const connection = backendConnection();
+  const fleet = fleetActive();
+  const deviceId = fleet ? entryDeviceId() ?? "" : "";
+  const isCurrent = () => backendConnection() === connection && fleet === fleetActive()
+    && (!fleet || entryDeviceId() === deviceId);
+  const route = { target: deviceId, requireTarget: fleet, isCurrent };
+  let sessionRef: SpaceFrameSession | null = null;
+  const session = new SpaceFrameSession(request.appId, request.workspacePath, {
+    ...deps,
+    kind: "window",
+    deviceId,
+    invoke: (method, params) => invokeCommand<unknown>("miniapp_inline", { method, params }, route),
+    chat: createNormalSessionChatHooks({
+      appId: request.appId,
+      appName: () => sessionRef?.bootstrap()?.name || request.name,
+      deviceId: () => deviceId,
+      hostMode: () => "standalone",
+      getSession: () => sessionRef,
+    }),
+  });
+  sessionRef = session;
+
+  function companionClaimId(): string | null {
+    const claim = activeCompanionMiniAppClaim();
+    return claim?.appId === request.appId && claim.deviceId === deviceId ? claim.id : null;
+  }
+
+  async function transferToMain(showMain: () => void): Promise<void> {
+    await session.transferToTab();
+    if (session.status() === "closed") return;
+    if (!isCurrent()) throw new Error("entry_lost");
+    showMain();
+    openLibrary("spaces");
+    spacesView.set("library");
+    openSpacePage({
+      appId: request.appId,
+      name: session.bootstrap()?.name || request.name,
+      deviceId,
+      transferredWorkspacePath: request.workspacePath,
+    });
+  }
+  return { session, transferToMain, companionClaimId };
+}
+
 function MiniAppWindowView(props: {
   request: OpenWindowRequest;
   windowId: string;
@@ -212,18 +270,7 @@ function MiniAppWindowView(props: {
     else if (pendingScripts.length < 64) pendingScripts.push(script);
   }
 
-  let sessionRef: SpaceFrameSession | null = null;
-  const chatHooks = createNormalSessionChatHooks({
-    appId: props.request.appId,
-    appName: () => sessionRef?.bootstrap()?.name || props.request.name,
-    deviceId: () => "",
-    hostMode: () => "standalone",
-    getSession: () => sessionRef,
-  });
-
-  const session = new SpaceFrameSession(props.request.appId, props.request.workspacePath, {
-    kind: "window",
-    invoke: (method, params) => invokeCommand<unknown>("miniapp_inline", { method, params }),
+  const { session, transferToMain, companionClaimId } = createMiniAppWindowSession(props.request, {
     deliver,
     openUrl: url => void openUrl(url).catch(() => undefined),
     writeClipboard: text => void Clipboard.writeText(text).catch(() => undefined),
@@ -246,11 +293,9 @@ function MiniAppWindowView(props: {
         previous?.resolve(false);
         messageDialog.set({ ...options, resolve });
       }),
-    chat: chatHooks,
     onFocus: () => props.getHandle()?.focus(),
     onPermissions: requests => permissions.set(requests),
   });
-  sessionRef = session;
 
   function closeNow(): void {
     if (closed) return;
@@ -272,15 +317,17 @@ function MiniAppWindowView(props: {
     if (transferring()) return;
     transferring.set(true);
     try {
-      await session.transferToTab().catch(() => undefined);
-      const name = session.bootstrap()?.name || props.request.name;
-      props.deps.showMain();
-      openLibrary("spaces");
-      spacesView.set("library");
-      openSpacePage({ appId: props.request.appId, name });
+      await transferToMain(props.deps.showMain);
       closeNow();
-    } catch {
+    } catch (error) {
       transferring.set(false);
+      if (closed) return;
+      messageDialog()?.resolve(false);
+      messageDialog.set({
+        title: tr("spaces.window.openInMain"),
+        message: localizeHostError(error instanceof Error ? error.message : String(error)),
+        resolve: () => {},
+      });
     }
   }
 
@@ -314,8 +361,6 @@ function MiniAppWindowView(props: {
   const chromeActions = (): SpaceChromeAction[] => session.bootstrap()?.chrome?.titlebar?.actions ?? [];
   const showCustomWindowButtons = () => os !== "macos" && (props.getHandle()?.titleBarRight() ?? 0) === 0;
   const leftInset = () => (os === "macos" ? Math.max(76, props.getHandle()?.titleBarLeft() ?? 76) : space.md);
-  const hasCompanionChat = () => activeCompanionMiniAppClaim()?.appId === props.request.appId;
-
   return (
     <View
       accessibilityLabel={`miniapp-window-root-${props.request.appId}`}
@@ -367,13 +412,16 @@ function MiniAppWindowView(props: {
             />
           )}
         </Each>
-        <If when={hasCompanionChat()}>
+        <If when={companionClaimId()}>
           <IconButton
             icon="message-circle"
             size="sm"
             tooltip={tr("spaces.window.toggleChat")}
             accessibilityLabel="miniapp-window-toggle-chat"
-            onPress={() => toggleMiniAppCompanionChat({ claimId: activeCompanionMiniAppClaim()?.id })}
+              onPress={() => {
+                const claimId = companionClaimId();
+                if (claimId) toggleMiniAppCompanionChat({ claimId });
+              }}
           />
         </If>
         <IconButton
@@ -627,6 +675,7 @@ export const MINIAPP_WINDOW_SHELL_OPERATIONS: Record<string, (args: Record<strin
     const workspacePath = typeof args.workspacePath === "string" && args.workspacePath ? args.workspacePath : null;
     const name = typeof args.name === "string" && args.name.trim() ? args.name.trim() : appId;
     const launchId = typeof args.launchId === "string" && args.launchId.trim() ? args.launchId.trim() : undefined;
+    await settleFleetHandshake();
     return openOrFocusMiniAppWindow({ appId, workspacePath, name, launchId });
   },
   "miniapp.window.focus": async args => {

@@ -199,13 +199,16 @@ export function openSpacePage(input: {
   devices?: string[];
   needsDevice?: boolean;
   hostMode?: "page" | "aux";
+  /** The originating native window owns this binding, including a deliberate null. */
+  transferredWorkspacePath?: string | null;
   scopeId?: string;
 }): SpaceFrameSession {
   const nextHostMode = input.hostMode ?? "page";
   const deviceId = input.deviceId ?? (nextHostMode === "aux" ? toolDeviceId() : deviceContext());
   const current = openSpace();
   const existing = spaceSession();
-  if (existing && current && current.appId === input.appId && current.deviceId === deviceId && existing.status() !== "closed") {
+  if (input.transferredWorkspacePath === undefined && existing && current && current.appId === input.appId
+      && current.deviceId === deviceId && existing.status() !== "closed") {
     if (nextHostMode === "page" && auxPaneOpen() && auxPaneTab() === "space") {
       auxPaneOpen.set(false);
     }
@@ -223,7 +226,9 @@ export function openSpacePage(input: {
     auxPaneOpen.set(false);
   }
   const devices = input.devices && input.devices.length > 0 ? input.devices : deviceId ? [deviceId] : [];
-  const workspacePath = workspaceForDevice(deviceId, nextHostMode);
+  const workspacePath = input.transferredWorkspacePath !== undefined
+    ? input.transferredWorkspacePath
+    : workspaceForDevice(deviceId, nextHostMode);
   spaceHostMode.set(nextHostMode);
   openSpace.set({
     appId: input.appId,

@@ -8,6 +8,7 @@ import { isDesktopLocalShell, isRemotePeerContext } from "./shared/deviceScope";
 import { isRemoteWorkspace } from "./shared/workspaceUtils";
 import { activeWorkspace, deviceContext, startQuickPromptInSession } from "./state";
 import { pushToast } from "./ui/overlays";
+import type { SpaceFrameSession } from "./spaceFrame";
 
 export interface SpaceMeta {
   id: string;
@@ -536,16 +537,17 @@ export const spaceOpening = signal<string | null>(null);
  * offered only by a desktop shell over its own backend: never while driving
  * another device or from a browser tab.
  */
-export function spaceWindowBlockedReason(): string {
+export function spaceWindowBlockedReason(deviceId?: string): string {
   if (!isDesktopLocalShell()) return tr("spaces.openWindowBrowser");
-  if (isRemotePeerContext()) return tr("spaces.openWindowRemote");
+  if (isRemotePeerContext(deviceId)) return tr("spaces.openWindowRemote");
   return "";
 }
 
 /** Opens a Space in its own window (`miniapp_presentation` `open`, kind `window`). */
-export async function openSpaceWindow(appId: string): Promise<void> {
+export async function openSpaceWindow(appId: string, source?: { deviceId: string; session: SpaceFrameSession }): Promise<void> {
   if (!appId || spaceOpening()) return;
-  const blocked = spaceWindowBlockedReason();
+  const deviceId = source?.deviceId ?? deviceContext();
+  const blocked = spaceWindowBlockedReason(deviceId);
   if (blocked) {
     pushToast(blocked, "error");
     return;
@@ -553,13 +555,15 @@ export async function openSpaceWindow(appId: string): Promise<void> {
   spaceOpening.set(appId);
   try {
     const workspace = activeWorkspace();
-    const localWorkspacePath = workspace && !isRemoteWorkspace(workspace) ? workspace.rootPath || null : null;
+    const localWorkspacePath = source ? source.session.workspacePath
+      : workspace && !isRemoteWorkspace(workspace) ? workspace.rootPath || null : null;
+    if (source) await source.session.prepareTransfer();
     await invokeCommand<unknown>("miniapp_presentation", {
       operation: "open",
       appId,
       kind: "window",
       workspacePath: localWorkspacePath,
-    });
+    }, deviceId ? { target: deviceId, requireTarget: true } : undefined);
     void refreshRunningWorkersSoon();
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

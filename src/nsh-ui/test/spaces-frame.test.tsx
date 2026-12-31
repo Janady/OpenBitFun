@@ -147,6 +147,8 @@ function withSpaces(backend: Backend, state: SpacesState, apps = [BOARD]): Backe
         return ok(apps);
       case "miniapp_worker_list_running":
         return ok([]);
+      case "miniapp_presentation":
+        return ok(null);
       case "get_miniapp_versions":
         return ok([1, 2, 3]);
       case "miniapp_account_catalog":
@@ -426,6 +428,15 @@ test("spaces: a Space opens inside the app, versions roll back, and a draft show
   const opened = state.inline.find(call => call.method === "open")!;
   expect(opened.params).toMatchObject({ appId: "space-board", shellCapabilities: ["miniapp_agent_bridge_v1"] });
   await app.waitFor("label:space-frame");
+
+  await app.press("label:space-page-more");
+  await app.press("label:space-page-open-window");
+  const windowRequest = () => backend.calls.find(call => call.action === "miniapp_presentation"
+    && (call.request as { operation: string }).operation === "open")?.request;
+  await app.waitUntil(() => Boolean(windowRequest()));
+  expect(windowRequest()).toMatchObject({
+    operation: "open", appId: "space-board", kind: "window", workspacePath: "/repo",
+  });
 
   // Versions… → Restore calls rollback_miniapp on the Space's device.
   await app.press("label:space-page-more");

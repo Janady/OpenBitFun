@@ -777,14 +777,15 @@ function pageMenuItems(): DropdownMenuItem[] {
       onSelect: () => dockOpenSpaceInAuxPane(),
     });
   }
-  if (spaceWindowAvailable()) {
+  const session = spaceSession();
+  if (spaceWindowAvailable() && session) {
     items.push({
       id: "window",
       label: tr("spaces.openWindow"),
       icon: "external-link",
       disabled: spaceOpening() !== null,
       accessibilityLabel: "space-page-open-window",
-      onSelect: () => void openSpaceWindow(current.appId),
+      onSelect: () => void openSpaceWindow(current.appId, { deviceId: current.deviceId, session }),
     });
   }
   const owner = current.deviceId;
