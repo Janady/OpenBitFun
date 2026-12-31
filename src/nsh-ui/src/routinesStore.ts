@@ -102,7 +102,10 @@ export interface CalendarCell {
 export const routines = signal<CronJobRecord[]>([]);
 /** A loaded empty list stays on screen during refresh, just like a populated one. */
 export const routinesLoaded = signal(false);
-export const routinesBusy = signal(false);
+const routineListBusy = signal(false);
+// A jobs-changed event can finish refreshing the list before its save replies.
+const savingDraft = signal<RoutineDraft | null>(null);
+export const routinesBusy = computed(() => routineListBusy() || savingDraft() !== null);
 export const routinesError = signal("");
 export const routineFilter = signal<RoutineFilter>("all");
 export const confirmingDeleteRoutineId = signal<string | null>(null);
@@ -673,7 +676,7 @@ export async function loadRoutines(workspaceId?: string): Promise<void> {
     closeRoutineEditor();
   }
   const isCurrent = () => ticket === routinesLoadTicket && scope === routineScopeKey();
-  routinesBusy.set(true);
+  routineListBusy.set(true);
   routinesError.set("");
   try {
     const raw = await invokeCommand<Array<Record<string, unknown>>>(
@@ -689,7 +692,7 @@ export async function loadRoutines(workspaceId?: string): Promise<void> {
   } catch (error) {
     if (isCurrent()) routinesError.set(error instanceof Error ? error.message : String(error));
   } finally {
-    if (isCurrent()) routinesBusy.set(false);
+    if (isCurrent()) routineListBusy.set(false);
   }
 }
 
@@ -707,7 +710,7 @@ export async function toggleRoutineEnabled(job: CronJobRecord): Promise<void> {
   const scope = routineScopeKey();
   const workspaceId = scopedWorkspaceId;
   const options = workspaceId ? { target: deviceContext() || undefined } : undefined;
-  routinesBusy.set(true);
+  routineListBusy.set(true);
   routinesError.set("");
   try {
     if (!job.enabled && job.schedule.kind === "at") {
@@ -749,7 +752,7 @@ export async function toggleRoutineEnabled(job: CronJobRecord): Promise<void> {
   } catch (error) {
     if (scope === routineScopeKey()) routinesError.set(error instanceof Error ? error.message : String(error));
   } finally {
-    if (scope === routineScopeKey()) routinesBusy.set(false);
+    if (scope === routineScopeKey()) routineListBusy.set(false);
   }
 }
 
@@ -859,11 +862,13 @@ export function closeRoutineEditor(): void {
   if (draftPreviewTimer) clearTimeout(draftPreviewTimer);
   draftPreviewTimer = null;
   draftPreviewTicket++;
+  savingDraft.set(null);
   routineFormError.set("");
   editorOpen.set(false);
 }
 
 export async function saveRoutineDraft(): Promise<void> {
+  if (!editorOpen() || savingDraft()) return;
   const draft = routineDraft();
   const scope = routineScopeKey();
   const workspaceId = scopedWorkspaceId;
@@ -909,7 +914,7 @@ export async function saveRoutineDraft(): Promise<void> {
     : target.kind === "workspace" && (targetIsAssistant || original.launch.agentType === agentType));
 
   routineFormError.set("");
-  routinesBusy.set(true);
+  savingDraft.set(draft);
   routinesError.set("");
   try {
     // Older hosts validate within create/update instead.
@@ -920,7 +925,7 @@ export async function saveRoutineDraft(): Promise<void> {
       if (!isCommandUnavailable(error, "validate_cron_job_draft")) throw error;
       return undefined;
     });
-    if (scope !== routineScopeKey() || !editorOpen() || routineDraft() !== draft) return;
+    if (scope !== routineScopeKey() || savingDraft() !== draft || routineDraft() !== draft) return;
     const issue = verdict?.valid === false ? verdict.issues?.[0] : undefined;
     if (issue) {
       routineFormError.set(routineIssueText(issue.code ?? "", issue.message ?? ""));
@@ -931,6 +936,7 @@ export async function saveRoutineDraft(): Promise<void> {
       routineReportPolicySupported() && draft.reportPolicy
         ? { reportPolicy: draft.reportPolicy }
         : {};
+    let saved: CronJobRecord | undefined;
     if (draft.editingJobId) {
       const updated = await invokeCommand<Record<string, unknown>>("update_cron_job", {
         jobId: draft.editingJobId,
@@ -944,6 +950,7 @@ export async function saveRoutineDraft(): Promise<void> {
       if (scope !== routineScopeKey()) return;
       if (updated && typeof updated === "object" && (updated.id || updated.jobId)) {
         const normalized = normalizeJob(updated);
+        saved = normalized;
         routines.update(list =>
           list.map(row => (row.id === draft.editingJobId ? normalized : row)),
         );
@@ -964,9 +971,10 @@ export async function saveRoutineDraft(): Promise<void> {
         target,
       }, options);
       if (scope !== routineScopeKey()) return;
-      if (created && typeof created === "object" && (created.id || created.jobId)) {
+      if (created && typeof created === "object" && (created.id || created.jobId || created.job_id)) {
         const normalized = normalizeJob(created);
-        routines.update(list => [normalized, ...list]);
+        saved = normalized;
+        routines.update(list => list.some(row => row.id === normalized.id) ? list : [normalized, ...list]);
         if (!workspaceId) void refreshRoutineOccurrences();
       } else {
         await loadRoutines(workspaceId);
@@ -975,13 +983,20 @@ export async function saveRoutineDraft(): Promise<void> {
       const createdMsg = tr("routines.store.created", { name });
       pushToast(createdMsg, "success");
     }
-    if (routineDraft() === draft) closeRoutineEditor();
+    if (savingDraft() !== draft) return;
+    const current = routineDraft();
+    if (current === draft) {
+      closeRoutineEditor();
+    } else if (saved?.id) {
+      // Keep edits typed during the write, but the next save now updates this job.
+      routineDraft.set({ ...current, editingJobId: saved.id, originalTarget: saved.target });
+    }
   } catch (error) {
-    if (scope !== routineScopeKey() || !editorOpen() || routineDraft() !== draft) return;
+    if (scope !== routineScopeKey() || savingDraft() !== draft) return;
     const errMsg = error instanceof Error ? error.message : String(error);
     routineFormError.set(errMsg);
   } finally {
-    if (scope === routineScopeKey()) routinesBusy.set(false);
+    if (savingDraft() === draft) savingDraft.set(null);
   }
 }
 
@@ -996,7 +1011,7 @@ export function cancelDeleteRoutine(): void {
 export async function confirmDeleteRoutine(jobId: string): Promise<void> {
   const scope = routineScopeKey();
   const options = scopedWorkspaceId ? { target: deviceContext() || undefined } : undefined;
-  routinesBusy.set(true);
+  routineListBusy.set(true);
   routinesError.set("");
   try {
     await invokeCommand<boolean>("delete_cron_job", { jobId }, options);
@@ -1012,6 +1027,6 @@ export async function confirmDeleteRoutine(jobId: string): Promise<void> {
     const errMsg = error instanceof Error ? error.message : String(error);
     routinesError.set(errMsg);
   } finally {
-    if (scope === routineScopeKey()) routinesBusy.set(false);
+    if (scope === routineScopeKey()) routineListBusy.set(false);
   }
 }

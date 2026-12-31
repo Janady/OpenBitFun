@@ -1731,6 +1731,76 @@ test("routines: switching workspaces clears the previously selected session", as
   await app.waitFor("Choose the session this routine runs in.");
 });
 
+test("routines: edits made during creation update the created job on the next save", async () => {
+  const backend = createWorkbenchBackend();
+  const host = fleetObpHost(backend, { fleet: null });
+  const send = host.handlers["openbitfun.obpSend"]!;
+  const delayed: string[] = [];
+  host.handlers["openbitfun.obpSend"] = data => {
+    const { params } = JSON.parse((data as { frame: string }).frame);
+    if (params?.command !== "create_cron_job" || delayed.length) return send(data);
+    delayed.push(...send(data) as string[]);
+    return [];
+  };
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, host: { handlers: host.handlers } });
+  await app.press("nav-task-board");
+  await app.press("routines-new");
+  await app.type("routine-name-input", "Daily report");
+  await app.type("routine-prompt-input", "Run daily");
+  await app.press("routine-save");
+  expect(delayed).toHaveLength(1);
+  await app.type("routine-name-input", " v2");
+  // The host publishes this event before the create call returns.
+  await app.host.send("openbitfun.obpFrames", [JSON.stringify({
+    jsonrpc: "2.0", method: "event",
+    params: { seq: 1, event: "cron://jobs-changed", payload: { reason: "created", jobId: "cron-created-2" } },
+  })]);
+  await app.waitFor("routine-open-cron-created-2");
+  expect(app.enabled("routine-save")).toBe(false);
+  await app.host.send("openbitfun.obpFrames", delayed);
+  await app.waitUntil(() => app.enabled("routine-save"));
+  expect(app.count("routine-open-cron-created-2")).toBe(1);
+  expect(app.value("routine-name-input")).toBe("Daily report v2");
+  await app.press("routine-save");
+  await app.waitFor("routine-name-input", { state: "gone" });
+  expect(backend.calls.filter(call => call.action === "create_cron_job")).toHaveLength(1);
+  expect(backend.calls.find(call => call.action === "update_cron_job")?.request).toMatchObject({
+    jobId: "cron-created-2", name: "Daily report v2",
+  });
+});
+
+test("routines: editing during save retains the newer draft and reports the write failure", async () => {
+  const backend = createWorkbenchBackend();
+  const host = fleetObpHost(backend, { fleet: null });
+  const send = host.handlers["openbitfun.obpSend"]!;
+  let requestId: number | undefined;
+  host.handlers["openbitfun.obpSend"] = data => {
+    const { params, id } = JSON.parse((data as { frame: string }).frame);
+    if (params?.command !== "update_cron_job" || requestId !== undefined) return send(data);
+    requestId = id;
+    return [];
+  };
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, host: { handlers: host.handlers } });
+  await app.press("nav-task-board");
+  await app.press("routine-open-cron-1");
+  await app.clear("routine-name-input");
+  await app.type("routine-name-input", "Active draft");
+  await app.press("routine-save");
+  expect(requestId).not.toBe(undefined);
+  await app.type("routine-name-input", " v2");
+  await app.host.send("openbitfun.obpFrames", [JSON.stringify({
+    jsonrpc: "2.0", id: requestId, error: { code: -32000, message: "Workspace storage is read-only" },
+  })]);
+  await app.waitUntil(() => app.enabled("routine-save"));
+  expect(app.value("routine-name-input")).toBe("Active draft v2");
+  expect(app.shows("Workspace storage is read-only")).toBe(true);
+  await app.press("routine-save");
+  await app.waitFor("routine-name-input", { state: "gone" });
+  expect(backend.calls.find(call => call.action === "update_cron_job")?.request).toMatchObject({
+    jobId: "cron-1", name: "Active draft v2",
+  });
+});
+
 test("routines: cancel discards target changes and a delayed save failure stays out of the next editor", async () => {
   const backend = createWorkbenchBackend({
     sessions: [{ sessionId: "standup", sessionName: "Standup thread", workspaceId: "workspace-1" }],
