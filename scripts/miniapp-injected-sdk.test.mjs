@@ -22,17 +22,31 @@ describe('injected MiniApp Agent runtime', () => {
     return bootBusinessApp(frame, undefined, undefined, false, saved);
   }
 
-  it('hands off a pasted Regex Playground draft immediately and flushes continued typing on blur', async () => {
+  it('persists the last Regex Playground edit even when tab disposal skips blur', async () => {
     const { input, storage, win } = await openPlayground();
-    mock.timers.enable({ apis: ['setTimeout'] });
     input('replace-input', 'item-$1');
+    await flush();
     assert.equal(calls(storage.set)[0]?.[1].replacement, 'item-$1');
     input('replace-input', 'item-$1a');
     input('replace-input', 'item-$1ab');
-    assert.equal(calls(storage.set).length, 1);
-    win.dispatchEvent(new win.Event('blur'));
-    mock.timers.tick(500);
+    await flush();
+    assert.equal(calls(storage.set).length, 2);
+    win.dispatchEvent(new win.Event('pagehide'));
     assert.deepEqual(calls(storage.set).map(([, value]) => value.replacement), ['item-$1', 'item-$1ab']);
+  });
+
+  it('never lets a slow Regex Playground write overwrite a later draft', async () => {
+    const { input, storage } = await openPlayground();
+    let release;
+    storage.set.mock.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    for (const value of ['a', 'ab', 'abc', 'abcd']) {
+      input('replace-input', value);
+      await flush();
+    }
+    assert.equal(calls(storage.set).length, 1);
+    release();
+    await flush();
+    assert.deepEqual(calls(storage.set).map(([, value]) => value.replacement), ['a', 'abcd']);
   });
 
   it('keeps early edits when the Regex Playground storage read is slow', async () => {

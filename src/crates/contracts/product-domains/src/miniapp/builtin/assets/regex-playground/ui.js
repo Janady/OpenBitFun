@@ -417,32 +417,31 @@ let earlyEdits = null;
 let saveInputs = patch => { earlyEdits = { ...earlyEdits, ...patch }; };
 
 function bindPersistence() {
-  let timer = null;
+  // A docked frame can disappear without blur or pagehide. Start promptly,
+  // but only have one storage write in flight. Edits during that write form
+  // one new snapshot so a slow response cannot restore an older value.
+  let writing = false;
   let dirty = false;
-  function write() {
-    dirty = false;
-    app.storage.set('regex-state', {
-      pattern: dom.pattern.value,
-      text: dom.testText.value,
-      replacement: dom.replaceInput.value,
-      flags: Array.from(state.flags),
-    }).catch(() => {});
-  }
-  function flush() {
-    clearTimeout(timer);
-    timer = null;
-    if (dirty) write();
-  }
-  // A tab switch can discard the frame before a trailing timer fires. Send
-  // the first edit immediately and coalesce the rest until idle or focus loss.
   saveInputs = () => {
-    if (timer === null) write();
-    else dirty = true;
-    clearTimeout(timer);
-    timer = setTimeout(flush, 350);
+    dirty = true;
+    if (writing) return;
+    writing = true;
+    queueMicrotask(async () => {
+      try {
+        while (dirty) {
+          dirty = false;
+          await app.storage.set('regex-state', {
+            pattern: dom.pattern.value,
+            text: dom.testText.value,
+            replacement: dom.replaceInput.value,
+            flags: Array.from(state.flags),
+          }).catch(() => {});
+        }
+      } finally {
+        writing = false;
+      }
+    });
   };
-  window.addEventListener('blur', flush);
-  window.addEventListener('pagehide', flush);
 }
 
 // UI and Agent operations share the live fields and the same recompute/save
