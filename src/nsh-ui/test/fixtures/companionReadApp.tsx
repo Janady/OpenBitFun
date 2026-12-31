@@ -1,5 +1,5 @@
 import "./installObpSocket";
-import { host, mount, signal, Text, View } from "nsh";
+import { effect, host, lifecycle, mount, signal, Text, View } from "nsh";
 import { subscribeAgentEvents } from "../../src/agentEvents";
 import { fleetActive, installWindowShell, openHostEventChannel } from "../../src/bridge";
 import { createBrowserShell } from "../../src/browserShell";
@@ -10,16 +10,23 @@ import { companionChatOpen, loadWorkspaces, navigateScene, selectSession } from 
 
 const native = host.params.native === true;
 const focused = signal(true);
-installWindowShell({ ...createBrowserShell(), isFocused: async () => native ? !focused() : focused() });
+const browser = createBrowserShell();
+installWindowShell(native ? { ...browser, isFocused: async () => !focused() } : browser);
 openHostEventChannel();
 subscribeAgentEvents();
 void loadWorkspaces();
 
 function CompanionReadApp() {
+  const pageFocus = signal("");
+  if (!native) effect(() => {
+    const state = lifecycle();
+    void browser.isFocused().then(value => pageFocus.set(`${state} / ${value ? "focused" : "blurred"}`));
+  });
   const mark = (device: string) => fleetActive()
     ? deviceTree().find(row => row.deviceId === device)?.workspaces[0]?.sessions[0]?.mark
     : deviceTree()[0]?.workspaces[0]?.sessions.find(row => row.sessionId === device)?.mark;
   return <View style={{ flex: 1 }}>
+    <Text>{pageFocus()}</Text>
     <Text role="button" onPress={() => {
       selectSession(fleetActive() ? "shared" : "entry", "entry", "workspace-1");
       navigateScene(native ? "sessions" : "library");

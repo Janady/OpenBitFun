@@ -57,6 +57,24 @@ for (const native of [false, true]) {
   });
 }
 
+test("the browser shell follows the visible NSH page through focus loss, hiding and return", async () => {
+  const { app, seen, settle } = await companion(false);
+  await app.press("Show chat");
+  await app.waitFor("id:miniapp-companion-session-scene");
+  await app.waitFor("active / focused");
+  await app.setLifecycle("inactive");
+  await settle();
+  await app.waitFor("Main done / Chat done");
+  expect(app.shows("inactive / blurred")).toBe(true);
+  await app.setLifecycle("background");
+  await app.waitFor("background / blurred");
+  expect(seen().some(call => call.target === "peer")).toBe(false);
+  await app.setLifecycle("active");
+  await app.waitFor("active / focused");
+  await app.waitFor("Main done / Chat idle");
+  expect(seen().filter(call => call.target === "peer")).toHaveLength(1);
+});
+
 test("a hidden binding and the companion picker keep receipts unread until the conversation is shown", async () => {
   const { app, seen, settle } = await companion(false);
   await settle();
