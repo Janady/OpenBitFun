@@ -140,6 +140,7 @@ const secondaryTranscriptWindow = createTranscriptWindow({
     if (view.runningTurn?.activeTurnId) {
       notifySecondaryRunningTurn(sessionId, deviceId, view.runningTurn);
     } else {
+      notifySecondaryRunningTurn(sessionId, deviceId, null);
       const staleTurn = runningTurns()[key];
       const pending = secondaryPendingTurnState();
       const optimisticStart =

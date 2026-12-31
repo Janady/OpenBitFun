@@ -146,6 +146,7 @@ const companionTranscriptWindow = createTranscriptWindow({
     if (view.runningTurn?.activeTurnId) {
       notifyCompanionRunningTurn(sessionId, deviceId, view.runningTurn);
     } else {
+      notifyCompanionRunningTurn(sessionId, deviceId, null);
       const staleTurn = runningTurns()[key];
       const pending = companionPendingTurnState();
       const optimisticStart =

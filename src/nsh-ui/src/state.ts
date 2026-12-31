@@ -739,7 +739,9 @@ export function rememberWorkspaceSessionSummaries(
       const key = `${dev}/${effectiveRow.sessionId}`;
       const existing = next[key];
       if (!existing || existing.sessionName !== effectiveRow.sessionName || existing.agentType !== effectiveRow.agentType
-        || existing.lastUpdated !== effectiveRow.lastUpdated || existing.workspaceId !== effectiveRow.workspaceId) {
+        || existing.lastUpdated !== effectiveRow.lastUpdated || existing.workspaceId !== effectiveRow.workspaceId
+        || existing.lastActiveAt !== effectiveRow.lastActiveAt || existing.unread !== effectiveRow.unread
+        || existing.failed !== effectiveRow.failed) {
         next[key] = effectiveRow;
         changed = true;
       }
@@ -889,6 +891,7 @@ const primaryTranscriptWindow = createTranscriptWindow({
     } else {
       // Reconcile stale local running state when the authoritative transcript
       // view reports no running turn (e.g. missed terminal event or after stop).
+      notifyRunningTurn(sessionId, null);
       const staleTurn = runningTurns()[key];
       const pending = pendingTurnState();
       const optimisticStart =
@@ -1016,7 +1019,9 @@ export function clearCompanionStreamedText(): void {
   }
 }
 
-const runningTurnHandlers = new Set<(sessionId: string, snapshot: RunningTurnSnapshot) => void>();
+// Each pane must reconcile its own restored stream, even if another pane
+// already cleared the shared running turn. A null snapshot requests this check.
+const runningTurnHandlers = new Set<(sessionId: string, snapshot: RunningTurnSnapshot | null) => void>();
 
 /**
  * Called when a transcript read reports a turn running in the open session, so
@@ -1024,7 +1029,7 @@ const runningTurnHandlers = new Set<(sessionId: string, snapshot: RunningTurnSna
  * start (a client that connected, reopened the session, or lost events mid-turn).
  */
 export function onRunningTurnSnapshot(
-  handler: (sessionId: string, snapshot: RunningTurnSnapshot) => void,
+  handler: (sessionId: string, snapshot: RunningTurnSnapshot | null) => void,
 ): () => void {
   runningTurnHandlers.add(handler);
   return () => {
@@ -1032,7 +1037,7 @@ export function onRunningTurnSnapshot(
   };
 }
 
-function notifyRunningTurn(sessionId: string, snapshot: RunningTurnSnapshot): void {
+function notifyRunningTurn(sessionId: string, snapshot: RunningTurnSnapshot | null): void {
   for (const handler of [...runningTurnHandlers]) {
     try {
       handler(sessionId, snapshot);
@@ -1170,11 +1175,11 @@ function notifySplitPaneTransferSettled(event: SplitPaneTransferEvent): void {
 }
 
 const secondaryRunningTurnHandlers = new Set<
-  (sessionId: string, deviceId: string, snapshot: RunningTurnSnapshot) => void
+  (sessionId: string, deviceId: string, snapshot: RunningTurnSnapshot | null) => void
 >();
 
 export function onSecondaryRunningTurnSnapshot(
-  handler: (sessionId: string, deviceId: string, snapshot: RunningTurnSnapshot) => void,
+  handler: (sessionId: string, deviceId: string, snapshot: RunningTurnSnapshot | null) => void,
 ): () => void {
   secondaryRunningTurnHandlers.add(handler);
   return () => {
@@ -1185,7 +1190,7 @@ export function onSecondaryRunningTurnSnapshot(
 export function notifySecondaryRunningTurn(
   sessionId: string,
   deviceId: string,
-  snapshot: RunningTurnSnapshot,
+  snapshot: RunningTurnSnapshot | null,
 ): void {
   for (const handler of [...secondaryRunningTurnHandlers]) {
     try {
@@ -1264,11 +1269,11 @@ export function notifyCompanionSessionSwitch(
 }
 
 const companionRunningTurnHandlers = new Set<
-  (sessionId: string, deviceId: string, snapshot: RunningTurnSnapshot) => void
+  (sessionId: string, deviceId: string, snapshot: RunningTurnSnapshot | null) => void
 >();
 
 export function onCompanionRunningTurnSnapshot(
-  handler: (sessionId: string, deviceId: string, snapshot: RunningTurnSnapshot) => void,
+  handler: (sessionId: string, deviceId: string, snapshot: RunningTurnSnapshot | null) => void,
 ): () => void {
   companionRunningTurnHandlers.add(handler);
   return () => {
@@ -1279,7 +1284,7 @@ export function onCompanionRunningTurnSnapshot(
 export function notifyCompanionRunningTurn(
   sessionId: string,
   deviceId: string,
-  snapshot: RunningTurnSnapshot,
+  snapshot: RunningTurnSnapshot | null,
 ): void {
   for (const handler of [...companionRunningTurnHandlers]) {
     try {
@@ -1322,6 +1327,17 @@ export function onSessionTitlePatched(
 ): () => void {
   sessionTitlePatchedHandlers.add(handler);
   return () => sessionTitlePatchedHandlers.delete(handler);
+}
+
+const sessionHistoryHandlers = new Set<(sessionId: string, deviceId: string) => void>();
+
+export function onSessionHistoryChanged(handler: (sessionId: string, deviceId: string) => void): () => void {
+  sessionHistoryHandlers.add(handler);
+  return () => sessionHistoryHandlers.delete(handler);
+}
+
+export function notifySessionHistoryChanged(sessionId: string, deviceId: string): void {
+  for (const handler of sessionHistoryHandlers) handler(sessionId, deviceId);
 }
 
 function reconcileSessionSummaries(

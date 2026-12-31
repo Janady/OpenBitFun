@@ -27,6 +27,7 @@ import {
   secondarySessionId,
   secondaryWorkspaceId,
   sessionKey,
+  sessionSummaryOnDevice,
   sessions,
   splitPaneOpen,
 } from "./state";
@@ -81,14 +82,6 @@ function statusKeyOf(sessionId: string, deviceId?: string): string {
 
 function resolveWorkspaceOf(sessionId: string, device: string, explicitWorkspaceId?: string): string | undefined {
   if (explicitWorkspaceId) return explicitWorkspaceId;
-  const localRow = sessions().find(
-    row => row.sessionId === sessionId && (!fleetActive() || !row.deviceId || row.deviceId === device),
-  );
-  if (localRow?.workspaceId) return localRow.workspaceId;
-  if (fleetActive()) {
-    const fleetRow = fleetSessionRow(device, sessionId);
-    if (fleetRow?.workspaceId) return fleetRow.workspaceId;
-  }
   if (sessionId === activeSessionId() && (!fleetActive() || !activeSessionDevice() || activeSessionDevice() === device)) {
     return activeWorkspaceId() ?? undefined;
   }
@@ -100,20 +93,6 @@ function resolveWorkspaceOf(sessionId: string, device: string, explicitWorkspace
     return secondaryWorkspaceId() ?? undefined;
   }
   return undefined;
-}
-
-function resolveActivityOf(sessionId: string, device: string, explicitActivityMs?: number): number {
-  let activity = typeof explicitActivityMs === "number" && Number.isFinite(explicitActivityMs) ? explicitActivityMs : 0;
-  const localRow = sessions().find(
-    row => row.sessionId === sessionId && (!fleetActive() || !row.deviceId || row.deviceId === device),
-  );
-  const localMs = localRow?.lastActiveAt ?? localRow?.lastUpdated ?? 0;
-  if (localMs > activity) activity = localMs;
-  if (fleetActive()) {
-    const fleetMs = fleetSessionRow(device, sessionId)?.lastActivityMs ?? 0;
-    if (fleetMs > activity) activity = fleetMs;
-  }
-  return activity;
 }
 
 /**
@@ -291,15 +270,21 @@ export function markSessionSeen(
 ): void {
   const device = resolveDeviceOf(sessionId, deviceId);
   const key = `${device}/${sessionId}`;
-  const resolvedWorkspaceId = resolveWorkspaceOf(sessionId, device, workspaceId);
-  const rowActivity = resolveActivityOf(sessionId, device, lastActivityMs);
+  const fleetRow = fleetActive() ? fleetSessionRow(device, sessionId) : null;
+  // Opening a paged row switches workspaces before the new list has loaded.
+  // Use its device-scoped receipt only when the navigator has no such row.
+  const localRow = sessions().find(
+    row => row.sessionId === sessionId && (!fleetActive() || !row.deviceId || row.deviceId === device),
+  ) ?? (fleetRow ? null : sessionSummaryOnDevice(sessionId, device));
+  const resolvedWorkspaceId = resolveWorkspaceOf(sessionId, device, workspaceId || localRow?.workspaceId || fleetRow?.workspaceId);
+  const rowActivity = Math.max(
+    typeof lastActivityMs === "number" && Number.isFinite(lastActivityMs) ? lastActivityMs : 0,
+    localRow?.lastActiveAt ?? localRow?.lastUpdated ?? 0,
+    fleetRow?.lastActivityMs ?? 0,
+  );
   // Prefer the host-reported activity timestamp so a client clock ahead of a
   // remote host never suppresses future completions from that host.
   const stamp = rowActivity > 0 ? rowActivity : Date.now();
-  const fleetRow = fleetActive() ? fleetSessionRow(device, sessionId) : null;
-  const localRow = sessions().find(
-    row => row.sessionId === sessionId && (!fleetActive() || !row.deviceId || row.deviceId === device),
-  );
   const currentlyUnread = Boolean(
     options?.observedUnread ||
       fleetRow?.unread ||
