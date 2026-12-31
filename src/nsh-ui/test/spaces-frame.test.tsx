@@ -1064,6 +1064,14 @@ test("frame bridge: 2.0 chat.bind / submitTurn / cancelTurn / getTurnText and sh
     expect(companionSessionId()).toBe("sess-existing-7");
     expect(companionMissingSessionNotice()).toBe(false);
     expect(activeSessionId()).toBe("sess-main");
+
+    // A handler can still be generating a second turn for the previous topic.
+    await session.receive(JSON.stringify({
+      jsonrpc: "2.0", id: "follow-up", method: "chat.submitTurn",
+      params: { prompt: "Check the deck", chatRequestId: dispatched?.payload?.requestId },
+    }));
+    expect(rpcCalls.at(-1)?.params.sessionId).toBe("sess-ppt-lazy-1");
+    expect(companionSessionId()).toBe("sess-existing-7");
   } finally {
     hooks.unbind?.();
     closeMiniAppCompanionChat();
@@ -1190,6 +1198,113 @@ for (const method of ["chat.submitTurn", "chat.sendMessage", "agent.run"]) {
     }
   });
 }
+
+test("sidebar MiniApp submissions keep the captured session and workspace when the pane switches devices", async () => {
+  const { backendConnection, installBackendConnection } = await import("../src/bridge");
+  const { createNormalSessionChatHooks } = await import("../src/miniAppChatBridge");
+  const {
+    activeSessionDevice, activeSessionId, activeWorkspaceKey, auxOwnerPane, auxPaneOpen, auxPaneTab,
+    composerText, pendingTurnState, sendTurn, turnError,
+  } = await import("../src/state");
+  const previous = backendConnection();
+  const previousSession = activeSessionId(), previousDevice = activeSessionDevice(), previousWorkspace = activeWorkspaceKey();
+  const previousOpen = auxPaneOpen(), previousTab = auxPaneTab(), previousOwner = auxOwnerPane();
+  const previousPending = pendingTurnState(), previousError = turnError();
+  const submitted: Record<string, unknown>[] = [];
+  const refused: string[] = [];
+  let frame: SpaceFrameSession, requestId = "", device = "original";
+  const hooks = createNormalSessionChatHooks({
+    appId: "chat", appName: () => "Chat", deviceId: () => device, hostMode: () => "sidebar", getSession: () => frame,
+  });
+  frame = new SpaceFrameSession("chat", null, {
+    chat: hooks,
+    invoke: async (action, params) => {
+      if (action === "open") return {
+        instance: { instanceId: "instance" }, view: { viewId: "view" }, app: { compiled_html: "<main>Chat</main>" },
+      };
+      if (action === "poll") return { events: [], cursor: 0 };
+      if (action === "rpc") {
+        const target = params.params as Record<string, unknown>;
+        submitted.push(target);
+        return { ...target, turnId: "turn", outcome: "started" };
+      }
+      return null;
+    },
+    deliver: message => {
+      const data = message as { event?: string; payload?: { requestId: string }; id: string; error?: unknown };
+      if (data.event === "chat:userMessage") requestId = data.payload!.requestId;
+      if (data.error) refused.push(data.id);
+    },
+  });
+  const submit = (id: string, method: string, params: Record<string, unknown>) => frame.receive(JSON.stringify({
+    jsonrpc: "2.0", id, method, params: { prompt: "Transformed", ...params },
+  }));
+  const select = (deviceId: string, sessionId: string, workspaceId: string) => {
+    activeWorkspaceKey.set({ deviceId, workspaceId });
+    activeSessionDevice.set(deviceId);
+    activeSessionId.set(sessionId);
+  };
+  installBackendConnection({
+    kind: "websocket", ready: async () => ({ version: "2.0", platform: "linux", dataDir: null }),
+    state: () => "connected", error: () => "", lastSeq: () => null, subscribe: () => () => {},
+    fleet: () => ({ protocol: 1, deviceId: "original", cursorState: {} }),
+    invoke: async command => command === "fleet_navigator" ? { revision: 1, full: true, devices: [], removedDeviceIds: [] } : null,
+  });
+  try {
+    await frame.open();
+    await frame.pageLoaded();
+    auxOwnerPane.set(0);
+    auxPaneOpen.set(true);
+    auxPaneTab.set("space");
+    hooks.claim({});
+    select("original", "shared", "owner-ws");
+    const first = sendTurn("First");
+    expect(requestId).toBeTruthy();
+    select("other", "new", "new-ws");
+    await submit("first", "chat.submitTurn", { chatRequestId: requestId });
+    expect(await first).toBe("started");
+    select("other", "shared", "new-ws");
+    await submit("follow-up", "chat.sendMessage", { sessionId: "shared", chatRequestId: requestId });
+    hooks.complete({ requestId });
+    expect(submitted).toHaveLength(2);
+    for (const target of submitted) expect(target).toMatchObject({ sessionId: "shared", workspaceId: "owner-ws" });
+    expect(pendingTurnState()).toBe(null);
+
+    select("original", "shared", "owner-ws");
+    const legacy = sendTurn("Legacy");
+    select("original", "new", "new-ws");
+    await submit("legacy", "chat.sendMessage", {});
+    expect(await legacy).toBe("started");
+    hooks.complete({ requestId });
+    expect(submitted[2]).toMatchObject({ sessionId: "shared", workspaceId: "owner-ws" });
+    expect(pendingTurnState()).toBe(null);
+
+    select("original", "shared", "owner-ws");
+    composerText.set("Keep this");
+    const conflict = sendTurn("Keep this");
+    await submit("conflict", "chat.submitTurn", { chatRequestId: requestId, workspaceId: "new-ws" });
+    expect(await conflict).toBe(null);
+    expect(composerText()).toBe("Keep this");
+    const moved = sendTurn("Keep this");
+    device = "other";
+    await submit("moved", "chat.submitTurn", { chatRequestId: requestId });
+    expect(await moved).toBe(null);
+    expect(refused).toEqual(["conflict", "moved"]);
+    expect(submitted).toHaveLength(3);
+    expect(composerText()).toBe("Keep this");
+  } finally {
+    await frame.close();
+    activeWorkspaceKey.set(previousWorkspace);
+    activeSessionDevice.set(previousDevice);
+    activeSessionId.set(previousSession);
+    auxOwnerPane.set(previousOwner);
+    auxPaneOpen.set(previousOpen);
+    auxPaneTab.set(previousTab);
+    pendingTurnState.set(previousPending);
+    turnError.set(previousError);
+    installBackendConnection(previous);
+  }
+});
 
 test("sidebar auxPane MiniApp attaches to owning pane and degrades loudly on remote workspaces", async () => {
   const {

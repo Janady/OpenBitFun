@@ -135,7 +135,7 @@ export interface SpaceWindowChatHooks {
   close?(): void;
   /** Optional legacy front-end handler; when omitted, `chat.sendMessage` submits directly via backend `chat.submitTurn`. */
   sendMessage?(params: Record<string, unknown>): Promise<unknown>;
-  acceptHandoff?(requestId: string | null, sessionId?: string): void;
+  acceptHandoff?(requestId: string | null, sessionId?: string, workspaceId?: string): string | void;
   /** Reserve the composer request before invoking the host, then settle on its reply. */
   beginAgentRun?(requestId: string | null, sessionId?: string): ((error?: string) => void) | undefined;
   resolveSubmitTarget?(params: Record<string, unknown>): SpaceChatSubmitTarget;
@@ -707,7 +707,8 @@ export class SpaceFrameSession {
         }
         if (method === "chat.submitTurn" || method === "chat.sendMessage") {
           const reqId = typeof params.chatRequestId === "string" ? params.chatRequestId : null;
-          this.deps.chat.acceptHandoff?.(reqId, params.sessionId);
+          const accepted = this.deps.chat.acceptHandoff?.(reqId, params.sessionId, params.workspaceId);
+          if (accepted) params.chatRequestId = accepted;
         }
         if (method === "chat.submitTurn") {
           const target = this.deps.chat.resolveSubmitTarget?.(params) ?? {};

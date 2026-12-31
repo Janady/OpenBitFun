@@ -24,7 +24,7 @@
 //      `miniapp_inline`.
 
 import { computed, signal, untracked } from "nsh";
-import { fleetActive } from "./bridge";
+import { backendConnection, fleetActive } from "./bridge";
 import { tr } from "./i18n";
 import {
   companionComposerText,
@@ -461,10 +461,18 @@ interface HandoffResult {
   timedOut?: boolean;
 }
 
+interface HandoffTarget {
+  connection: ReturnType<typeof backendConnection>;
+  deviceId: string;
+  sessionId: string;
+  workspaceId?: string;
+  companion: boolean;
+}
+
 interface PendingHandoff {
   requestId: string;
   claimId: string;
-  sessionId: string;
+  target: HandoffTarget;
   resolve: (outcome: HandoffResult) => void;
   timer: ReturnType<typeof setTimeout>;
 }
@@ -503,6 +511,10 @@ async function interceptNormalSessionSend(input: MiniAppSendInterceptorInput): P
   if (!claim) return false;
 
   const requestId = `miniapp-chat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const paneWorkspace = input.pane === 2 ? companionWorkspaceId()
+    : input.pane === 1 ? secondaryWorkspaceId()
+    : input.deviceId === deviceContext() ? activeWorkspaceId() : null;
+  const workspaceId = input.workspaceId || paneWorkspace || undefined;
   const handoffResult = await new Promise<HandoffResult>(resolve => {
     const timer = setTimeout(() => {
       settleHandoff(requestId, { timedOut: true });
@@ -510,7 +522,10 @@ async function interceptNormalSessionSend(input: MiniAppSendInterceptorInput): P
     pendingHandoffs.set(requestId, {
       requestId,
       claimId: claim!.id,
-      sessionId: input.sessionId,
+      target: {
+        connection: backendConnection(), deviceId: input.deviceId, sessionId: input.sessionId,
+        workspaceId, companion: input.pane === 2,
+      },
       resolve,
       timer,
     });
@@ -519,7 +534,7 @@ async function interceptNormalSessionSend(input: MiniAppSendInterceptorInput): P
       text: input.text,
       displayText: input.displayText,
       sessionId: input.sessionId,
-      workspaceId: input.workspaceId,
+      workspaceId,
       workspacePath: input.workspacePath,
       imageContexts: input.imageContexts,
       source: "nsh-normal-session",
@@ -574,35 +589,46 @@ export function createNormalSessionChatHooks(config: {
   getSession: () => SpaceFrameSession | null;
 }): SpaceWindowChatHooks {
   const claimId = `claim-${++claimCounter}-${config.appId}`;
-  const activeRequests = new Map<string, string>();
+  const activeRequests = new Map<string, HandoffTarget>();
+  const currentDevice = () => fleetActive() ? (config.deviceId() || deviceContext()) : "";
+  const sameRuntime = (target: HandoffTarget) =>
+    target.connection === backendConnection() && target.deviceId === currentDevice();
 
   // Claim before starting the RPC. Once the composer has fallen back to an
   // ordinary send, a late explicit request must never take over another send.
-  const claimHandoff = (requestId: string | null, sessionId?: string) => {
+  const claimHandoff = (requestId: string | null, sessionId?: string, workspaceId?: string) => {
     let match: PendingHandoff | undefined;
     if (requestId !== null) {
-      if (activeRequests.has(requestId)) return;
       match = pendingHandoffs.get(requestId);
-      if (match?.claimId !== claimId) {
+      if (!activeRequests.has(requestId) && match?.claimId !== claimId) {
         throw new Error("MiniApp chat request is no longer active.");
       }
     } else {
       // Older SDKs omitted the id. A direct invocation has no matching send.
       const ambiguous = "Concurrent MiniApp messages require an explicit chatRequestId.";
       for (const pending of pendingHandoffs.values()) {
-        if (pending.claimId !== claimId || (sessionId && pending.sessionId !== sessionId)) continue;
+        if (pending.claimId !== claimId || (sessionId && pending.target.sessionId !== sessionId)) continue;
         if (match) throw new Error(ambiguous);
         match = pending;
       }
       if (!match) return;
-      for (const activeSession of activeRequests.values()) {
-        if (!sessionId || activeSession === sessionId) throw new Error(ambiguous);
+      for (const active of activeRequests.values()) {
+        if (!sessionId || active.sessionId === sessionId) throw new Error(ambiguous);
       }
+      requestId = match.requestId;
     }
-    const resolve = takeHandoff(match.requestId)!;
+    const target = match?.target ?? activeRequests.get(requestId)!;
+    const originalSession = !sessionId || sessionId === target.sessionId;
+    if (!sameRuntime(target) || (originalSession && workspaceId && target.workspaceId && workspaceId !== target.workspaceId)) {
+      const error = "MiniApp chat target changed before submission.";
+      if (match) settleHandoff(requestId, { error });
+      throw new Error(error);
+    }
+    if (!match) return { requestId };
+    const resolve = takeHandoff(requestId)!;
     if (activeRequests.size >= MAX_ACTIVE_HANDOFFS) activeRequests.delete(activeRequests.keys().next().value!);
-    activeRequests.set(match.requestId, match.sessionId);
-    return (error?: string) => resolve(error ? { error } : { accepted: true });
+    activeRequests.set(requestId, target);
+    return { requestId, finish: (error?: string) => resolve(error ? { error } : { accepted: true }) };
   };
 
   const upsertClaim = (
@@ -725,6 +751,18 @@ export function createNormalSessionChatHooks(config: {
     const title = readOptionalString(params.title) || current?.title || config.appName();
     const workspaceSubdir = readOptionalString(params.workspaceSubdir) || current?.workspaceSubdir || undefined;
 
+    // A handler can reply after navigation. Never borrow the new pane's
+    // workspace, including when two devices use the same session id.
+    const target = activeRequests.get(readOptionalString(params.chatRequestId));
+    if (target) {
+      const sessionId = explicitSessionId && explicitSessionId !== "normal-session" ? explicitSessionId : target.sessionId;
+      return {
+        sessionId,
+        workspaceId: explicitWorkspaceId || (sessionId === target.sessionId ? target.workspaceId : undefined),
+        scopeId, title, workspaceSubdir, createIfMissing: target.companion,
+      };
+    }
+
     if (mode === "sidebar") {
       const targetPane: 0 | 1 = splitPaneOpen() ? auxOwnerPane() : 0;
       const paneSessionId = targetPane === 1 ? secondarySessionId() : activeSessionId();
@@ -767,8 +805,13 @@ export function createNormalSessionChatHooks(config: {
     const displayText =
       readOptionalString(params.displayText ?? params.userText) ||
       readOptionalString(params.prompt ?? params.text);
-    const device = fleetActive() ? (config.deviceId() || deviceContext()) : "";
-
+    const device = currentDevice();
+    const requestId = readOptionalString(params.chatRequestId);
+    if (requestId) {
+      const target = activeRequests.get(requestId);
+      if (!target || !sameRuntime(target) || target.companion !== (config.hostMode() !== "sidebar")) return;
+      if (target.companion && (companionSessionId() !== target.sessionId || companionSessionDevice() !== device)) return;
+    }
     if (!sessionId) return;
 
     if (config.hostMode() !== "sidebar") {
@@ -904,8 +947,13 @@ export function createNormalSessionChatHooks(config: {
         closeMiniAppCompanionChat();
       }
     },
-    acceptHandoff: (requestId, sessionId) => claimHandoff(requestId, sessionId)?.(),
-    beginAgentRun: claimHandoff,
+    acceptHandoff: (requestId, sessionId, workspaceId) => {
+      const session = readOptionalString(sessionId);
+      const handoff = claimHandoff(requestId, session === "normal-session" ? undefined : session, readOptionalString(workspaceId));
+      handoff?.finish?.();
+      return handoff?.requestId;
+    },
+    beginAgentRun: (requestId, sessionId) => claimHandoff(requestId, sessionId)?.finish,
     resolveSubmitTarget,
     onTurnSubmitted,
     onSessionCreated: result => {
