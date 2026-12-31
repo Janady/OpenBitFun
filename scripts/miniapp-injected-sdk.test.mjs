@@ -19,49 +19,83 @@ describe('injected MiniApp Agent runtime', () => {
   async function openPlayground(saved = null) {
     const frame = document.createElement('iframe');
     document.body.append(frame);
-    return bootBusinessApp(frame, undefined, undefined, false, saved);
+    const ui = await bootBusinessApp(frame, undefined, undefined, false, saved);
+    // Observe the actual worker.call envelope. Leave every storage reply pending.
+    const writes = () => calls(ui.parentPosts)
+      .map(([data]) => data)
+      .filter(data => data.method === 'worker.call' && data.params.method === 'storage.set')
+      .map(data => data.params.params);
+    return { ...ui, writes };
   }
 
   it('persists the last Regex Playground edit even when tab disposal skips blur', async () => {
-    const { input, storage, win } = await openPlayground();
+    const { input, writes, win } = await openPlayground();
     input('replace-input', 'item-$1');
     await flush();
-    assert.equal(calls(storage.set)[0]?.[1].replacement, 'item-$1');
+    assert.equal(writes()[0]?.value.replacement, 'item-$1');
     input('replace-input', 'item-$1a');
     input('replace-input', 'item-$1ab');
     await flush();
-    assert.equal(calls(storage.set).length, 2);
+    assert.equal(writes().length, 2);
     win.dispatchEvent(new win.Event('pagehide'));
-    assert.deepEqual(calls(storage.set).map(([, value]) => value.replacement), ['item-$1', 'item-$1ab']);
+    assert.deepEqual(writes().map(({ value }) => value.replacement), ['item-$1', 'item-$1ab']);
   });
 
-  it('never lets a slow Regex Playground write overwrite a later draft', async () => {
-    const { input, storage } = await openPlayground();
-    let release;
-    storage.set.mock.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+  it('hands the latest Regex Playground draft to the host before disposal even with no reply', async () => {
+    const { frame, input, writes } = await openPlayground();
     for (const value of ['a', 'ab', 'abc', 'abcd']) {
       input('replace-input', value);
       await flush();
     }
-    assert.equal(calls(storage.set).length, 1);
-    release();
-    await flush();
-    assert.deepEqual(calls(storage.set).map(([, value]) => value.replacement), ['a', 'abcd']);
+    frame.remove();
+    const last = writes().at(-1);
+    assert.equal(last.value.replacement, 'abcd');
+    assert.equal(last.coalesce, true);
   });
 
   it('keeps early edits when the Regex Playground storage read is slow', async () => {
     let release;
     const saved = new Promise(resolve => { release = resolve; });
-    const { input, storage, doc } = await openPlayground(saved);
+    const { input, writes, doc } = await openPlayground(saved);
+    // A programmatic edit can still arrive before unlock (for example, autofill).
     input('pattern', 'new');
-    assert.equal(calls(storage.set).length, 0);
+    assert.equal(writes().length, 0);
     release({ pattern: 'old', text: 'kept', replacement: 'preview', flags: ['i'] });
     await flush();
     assert.equal(doc.getElementById('pattern').value, 'new');
     assert.equal(doc.getElementById('test-text').value, 'kept');
-    assert.deepEqual(calls(storage.set), [['regex-state', {
+    assert.deepEqual(writes(), [{ key: 'regex-state', coalesce: true, value: {
       pattern: 'new', text: 'kept', replacement: 'preview', flags: ['i'],
-    }]]);
+    } }]);
+  });
+
+  it('never offers editable fields while closing during the initial draft read', async () => {
+    const { doc, frame, writes } = await openPlayground(new Promise(() => {}));
+    assert.ok(doc.querySelector('main').hasAttribute('inert'));
+    for (const field of doc.querySelectorAll('input, textarea, button.flag, #btn-clear')) {
+      assert.ok(field.disabled, field.id || field.className);
+    }
+    assert.equal(doc.getElementById('library').childElementCount, 0);
+    frame.remove();
+    assert.equal(writes().length, 0);
+  });
+
+  it('retries a failed restore without overwriting a saved draft with defaults', async () => {
+    const { doc, storage, writes, input } = await openPlayground(Promise.reject(new Error('offline')));
+    const retry = doc.querySelector('.topbar__status button');
+    assert.ok(retry);
+    assert.ok(doc.getElementById('pattern').disabled);
+    storage.get.mock.mockImplementationOnce(async () => ({ pattern: 'old', replacement: 'previous', text: 'kept' }));
+    retry.click();
+    await flush();
+    assert.equal(doc.querySelector('main').hasAttribute('inert'), false);
+    assert.equal(doc.getElementById('pattern').disabled, false);
+    assert.equal(doc.getElementById('pattern').value, 'old');
+    assert.equal(writes().length, 0);
+    input('pattern', 'new');
+    await flush();
+    assert.equal(writes()[0].value.replacement, 'previous');
+    assert.equal(writes()[0].value.text, 'kept');
   });
 
   function runtime() {

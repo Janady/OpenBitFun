@@ -242,6 +242,7 @@ export function openSpacePage(input: {
     getSession: () => sessionRef,
   });
   const session = new SpaceFrameSession(input.appId, workspacePath, {
+    deviceId,
     invoke: (method, params) => invokeCommand<unknown>("miniapp_inline", { method, params }, route(deviceId)),
     deliver,
     openUrl: url => void openUrl(url).catch(() => undefined),

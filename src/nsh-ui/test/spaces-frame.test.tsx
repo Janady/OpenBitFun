@@ -12,6 +12,87 @@ import { SpaceFrameSession, SPACE_FRAME_SHIM, spaceDeliverScript, spaceDocumentB
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
 const PHONE = { width: 375, height: 812, platform: "macos" as const };
 
+test("frame drains accepted drafts before releasing the view or reopening on the same device", async () => {
+  for (const failFirst of [false, true]) {
+    let resume!: () => void;
+    const gate = new Promise<void>(resolve => { resume = resolve; });
+    const order: string[] = [];
+    const replies: unknown[] = [];
+    const frame = (deviceId: string, label: string) => new SpaceFrameSession("drafts", null, {
+      deviceId,
+      deliver: message => replies.push(message),
+      invoke: async (method, params) => {
+        if (method === "poll") return { events: [], cursor: 0 };
+        if (method === "open") {
+          order.push(label + ":open");
+          return { app: { compiled_html: "<input>" }, instance: { instanceId: label }, view: { viewId: label } };
+        }
+        if (method === "rpc") {
+          const request = params.params as { params: { key: string; value: string } };
+          order.push(String(params.viewId) + ":" + request.params.value);
+          if (request.params.value === "a") {
+            await gate;
+            if (failFirst) throw new Error("lease expired");
+          }
+        } else if (method === "close") order.push(label + ":close");
+        return null;
+      },
+    });
+    const old = frame("one", "old");
+    await old.open();
+    const writes = ["a", "ab", "abc", "abcd"].map(value => old.receive(JSON.stringify({
+      id: value, method: "worker.call", params: { method: "storage.set", params: { key: "field", value, coalesce: true } },
+    })));
+    const closing = old.close();
+    const cancelled = frame("one", "cancelled");
+    const cancelledOpen = cancelled.open();
+    await cancelled.close();
+    const next = frame("one", "new");
+    const opening = next.open();
+    const other = frame("two", "other");
+    await other.open();
+    expect(order).toEqual(["old:open", "old:a", "other:open"]);
+    resume();
+    await Promise.all([...writes, closing, cancelledOpen, opening]);
+    expect(order).toEqual(["old:open", "old:a", "other:open", "old:abcd", "old:close", "new:open"]);
+    expect(replies).toEqual([]);
+    expect(old.status()).toBe("closed");
+    await next.close();
+    await other.close();
+  }
+});
+
+test("remounted documents read the last accepted snapshot without combining normal Worker writes", async () => {
+  let resume!: () => void;
+  const gate = new Promise<void>(resolve => { resume = resolve; });
+  const values: string[] = [];
+  const session = new SpaceFrameSession("drafts", null, {
+    deliver: () => {},
+    invoke: async (method, params) => {
+      if (method === "tab") values.push(method);
+      if (method !== "rpc") return null;
+      const op = params.params as { method: string; params: { value?: string } };
+      const value = op.params.value ?? op.method;
+      values.push(value);
+      if (value === "first") await gate;
+      return null;
+    },
+  });
+  const write = (value: string, coalesce = false) => session.receive(JSON.stringify({
+    method: "worker.call", params: { method: "storage.set", params: { key: coalesce ? "draft" : "other", value, coalesce } },
+  }));
+  const first = write("first", true);
+  const last = write("last", true);
+  const read = session.receive(JSON.stringify({ method: "worker.call", params: { method: "storage.get", params: { key: "draft" } } }));
+  const transfer = session.transferToTab();
+  await Promise.all([write("one"), write("two"), write("three")]);
+  expect(values).toEqual(["first", "one", "two", "three"]);
+  resume();
+  await Promise.all([first, last, read, transfer]);
+  expect(values.slice(-3)).toEqual(["last", "storage.get", "tab"]);
+  await session.close();
+});
+
 test("a second host gives actionable MiniApp guidance without hiding other launch failures", () => {
   const previous = currentLocale();
   const busy = "unsupported_in_native_host: miniapp_inline (another OpenBitFun host owns MiniApps for this profile; quit it and restart)";
