@@ -477,7 +477,6 @@ import {
   sectionOfField,
   sectionTitle,
   setSectionNotice,
-  settingsLoaded,
   settingsNotice,
   settingsValues,
   settingsValuesCurrent,
@@ -1633,16 +1632,21 @@ async function commitDraft(spec: FieldSpec): Promise<boolean> {
     clearDraft(spec);
     return true;
   }
-  const raw = draftOf(spec).trim();
+  const device = deviceContext();
+  const draft = draftOf(spec);
+  const save = async (value: unknown) => {
+    const ok = await writeField(spec, value);
+    if (ok && deviceContext() === device && drafts()[spec.id] === draft) clearDraft(spec);
+    return ok;
+  };
+  const raw = draft.trim();
   if (spec.kind === "number") {
     if (!raw || (spec.clearable && Number(raw) === 0)) {
       if (!spec.clearable) {
         clearDraft(spec);
         return true;
       }
-      const ok = await writeField(spec, null);
-      if (ok) clearDraft(spec);
-      return ok;
+      return save(null);
     }
     const parsed = Number(raw);
     if (!Number.isFinite(parsed)) {
@@ -1651,13 +1655,9 @@ async function commitDraft(spec: FieldSpec): Promise<boolean> {
       if (section) setSectionNotice(section.id, message);
       return false;
     }
-    const ok = await writeField(spec, clampNumber(spec, parsed));
-    if (ok) clearDraft(spec);
-    return ok;
+    return save(clampNumber(spec, parsed));
   }
-  const ok = await writeField(spec, raw);
-  if (ok) clearDraft(spec);
-  return ok;
+  return save(raw);
 }
 
 /**
@@ -9592,7 +9592,7 @@ function SettingsPageViewport(props: { pageId: SettingsPageId; deviceId: string;
   const { pageId, deviceId } = props;
   // SmoothSwap animates the entire page. A second fade only belongs to a
   // delayed body that replaces the loading message after the page arrives.
-  const loadingAtMount = !untracked(settingsLoaded);
+  const loadingAtMount = !untracked(settingsValuesCurrent);
   if (settingsScrollDevice !== deviceId) {
     settingsScrollDevice = deviceId;
     settingsPageOffsets.clear();
@@ -9620,7 +9620,7 @@ function SettingsPageViewport(props: { pageId: SettingsPageId; deviceId: string;
   const stopRestoring = () => { restoring = false; };
   const restore = () => {
     if (activeSettingsAnchor()) stopRestoring();
-    if (!restoring || !settingsLoaded() || !viewport || viewportHeight <= 0) return;
+    if (!restoring || !settingsValuesCurrent() || !viewport || viewportHeight <= 0) return;
     const y = Math.min(saved, Math.max(0, contentHeight - viewportHeight));
     if (y <= 0 || y === lastRestoration) return;
     lastRestoration = y;
@@ -9638,7 +9638,7 @@ function SettingsPageViewport(props: { pageId: SettingsPageId; deviceId: string;
       onScrollDragStart={stopRestoring}
       onScroll={event => {
         if (activeSettingsAnchor() || Math.abs(event.offset.y - saved) < 1) stopRestoring();
-        if (!restoring && settingsLoaded() && settingsScrollDevice === deviceId) {
+        if (!restoring && settingsValuesCurrent() && settingsScrollDevice === deviceId) {
           settingsPageOffsets.set(pageId, Math.max(0, event.offset.y));
         }
       }}>
@@ -9682,7 +9682,7 @@ function SettingsPageViewport(props: { pageId: SettingsPageId; deviceId: string;
           {notice => <FloatingNotice tone={settingsNoticeTone(notice())} message={localizeHostError(notice())}
             onDismiss={() => settingsNotice.set("")} />}
         </If>
-        <If when={settingsLoaded()} else={<Text style={textStyle("caption")}>{tr("settings.loading")}</Text>}>
+        <If when={settingsValuesCurrent()} else={<Text style={textStyle("caption")}>{tr("settings.loading")}</Text>}>
           <View style={loadingAtMount ? subtleCrossfadeMotion().style : undefined}>
             <ConfigFormCompactContext.Provider value={compactForm}>
               <SettingsTextSelectionContext.Provider value={true}>
