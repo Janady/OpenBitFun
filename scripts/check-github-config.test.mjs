@@ -1766,6 +1766,7 @@ test('desktop publication uses a signed Android APK built from the same release 
   const desktop = workflow('desktop-package.yml');
   const { build, sign } = workflow('android-package.yml');
   assert.equal(desktop.android.uses, './.github/workflows/android-package.yml');
+  assert.equal(desktop.android.secrets, 'inherit');
   assert.deepEqual(desktop.android.with, {
     checkout_ref: '${{ needs.prepare.outputs.checkout_ref }}',
     tag_name: '${{ needs.prepare.outputs.release_tag }}',
