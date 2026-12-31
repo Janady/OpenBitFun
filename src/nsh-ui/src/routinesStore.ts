@@ -9,7 +9,7 @@ import { tr } from "./i18n";
 import { isCommandUnavailable } from "./hostCommands";
 import { currentDeviceScopeKey } from "./shared/deviceScope";
 import { basenameOfPath, isAssistantWorkspace, isRemoteWorkspace } from "./shared/workspaceUtils";
-import { activeWorkspace, activeWorkspaceId, deviceContext, workspaces } from "./state";
+import { activeWorkspace, deviceContext, workspaces } from "./state";
 import { pushToast } from "./ui/overlays";
 
 export type CronSchedule =
@@ -75,12 +75,9 @@ export interface RoutineDraft {
   agentType: string;
   reportPolicy: RoutineReportPolicy;
   enabled: boolean;
-  preservedTarget: CronJobTarget | null;
+  originalTarget?: CronJobTarget;
   assistantWorkspace?: CronWorkspaceRef;
   originalSchedule?: CronSchedule;
-  /** Preserved remote SSH metadata when editing an existing remote-workspace routine. */
-  remoteConnectionId?: string | null;
-  remoteSshHost?: string | null;
   /** A new session per run in the workspace, or one existing session (the desktop's two targets). */
   targetKind?: "workspace" | "session";
   sessionId?: string;
@@ -144,7 +141,6 @@ function makeEmptyDraft(): RoutineDraft {
     agentType: isAssistantWorkspace(ws) ? "Claw" : "Standard",
     reportPolicy: "inherit",
     enabled: true,
-    preservedTarget: null,
     targetKind: "workspace",
     sessionId: "",
   };
@@ -736,7 +732,6 @@ export async function toggleRoutineEnabled(job: CronJobRecord): Promise<void> {
       payload: { text: job.payload.text },
       enabled: !job.enabled,
       ...(includePolicy ? { reportPolicy: job.reportPolicy } : {}),
-      target: job.target,
     }, options);
     if (scope !== routineScopeKey()) return;
     if (updated && typeof updated === "object" && (updated.id || updated.jobId)) {
@@ -791,11 +786,9 @@ export function openEditRoutineDraft(job: CronJobRecord, assistantWorkspace?: Cr
     atIso = job.schedule.at;
   }
 
-  const wsId =
-    job.target.workspace.workspaceId ||
-    workspaces().find(w => w.rootPath === job.target.workspace.workspacePath)?.id ||
-    activeWorkspaceId() ||
-    "";
+  // A closed workspace need not be in the picker. Legacy path-only targets
+  // stay on the host; a path shared by multiple machines is not an identity.
+  const wsId = job.target.workspace.workspaceId ?? "";
   const targetIsAssistant = Boolean(assistantWorkspace) || isAssistantWorkspaceId(wsId);
   const agentType = targetIsAssistant
     ? "Claw"
@@ -819,13 +812,11 @@ export function openEditRoutineDraft(job: CronJobRecord, assistantWorkspace?: Cr
     agentType,
     reportPolicy,
     enabled: job.enabled,
-    preservedTarget: assistantWorkspace || job.target.kind === "session" ? job.target : null,
+    originalTarget: job.target,
     assistantWorkspace,
     originalSchedule: job.schedule,
     targetKind: job.target.kind,
     sessionId: job.target.kind === "session" ? job.target.sessionId : "",
-    remoteConnectionId: job.target.workspace.remoteConnectionId ?? null,
-    remoteSshHost: job.target.workspace.remoteSshHost ?? null,
   });
   editorOpen.set(true);
   scheduleDraftPreview(0);
@@ -856,10 +847,8 @@ export function updateRoutineDraft(patch: Partial<RoutineDraft>): void {
     return {
       ...current,
       ...(scheduleChanged ? { originalSchedule: undefined } : {}),
-      ...(current.assistantWorkspace && ("targetKind" in patch || "sessionId" in patch)
-        ? { preservedTarget: null }
-        : {}),
       ...patch,
+      ...(nextWorkspaceId !== current.workspaceId ? { sessionId: "" } : {}),
       agentType: nextAgentType,
     };
   });
@@ -883,51 +872,41 @@ export async function saveRoutineDraft(): Promise<void> {
   const text = draft.prompt.trim();
   const schedule = draftSchedule(draft);
 
-  const wsRecord =
-    workspaces().find(w => w.id === draft.workspaceId) ??
-    activeWorkspace() ??
-    workspaces()[0] ??
-    null;
-
-  if (!draft.preservedTarget && !draft.assistantWorkspace && !wsRecord) {
+  const original = draft.originalTarget;
+  const retainedWorkspace = original && (original.workspace.workspaceId ?? "") === draft.workspaceId
+    ? original.workspace : null;
+  const wsRecord = workspaces().find(w => w.id === draft.workspaceId);
+  const wsIsRemote = isRemoteWorkspace(wsRecord);
+  const workspace = draft.assistantWorkspace ?? retainedWorkspace ?? (wsRecord && {
+    workspaceId: wsRecord.id,
+    workspacePath: wsRecord.rootPath,
+    ...(wsIsRemote && wsRecord.connectionId ? { remoteConnectionId: wsRecord.connectionId } : {}),
+    ...(wsIsRemote && wsRecord.sshHost ? { remoteSshHost: wsRecord.sshHost } : {}),
+  });
+  if (!workspace) {
     routineFormError.set(tr("routines.store.selectWorkspace"));
     return;
   }
-
-  if (!draft.preservedTarget && draft.targetKind === "session" && !(draft.sessionId ?? "").trim()) {
+  const sessionId = draft.sessionId?.trim() ?? "";
+  if (draft.targetKind === "session" && !sessionId) {
     routineFormError.set(tr("routines.store.selectSession"));
     return;
   }
 
-  const wsIsRemote = isRemoteWorkspace(wsRecord);
-  const remoteConnectionId = wsIsRemote ? (wsRecord?.connectionId ?? draft.remoteConnectionId ?? undefined) : undefined;
-  const remoteSshHost = wsIsRemote ? (wsRecord?.sshHost ?? draft.remoteSshHost ?? undefined) : undefined;
-  const workspaceRef: CronWorkspaceRef | null = draft.assistantWorkspace ?? (wsRecord
-    ? {
-        workspaceId: wsRecord.id,
-        workspacePath: wsRecord.rootPath,
-        ...(remoteConnectionId ? { remoteConnectionId } : {}),
-        ...(remoteSshHost ? { remoteSshHost } : {}),
-      }
-    : null);
-
   const targetIsAssistant = Boolean(draft.assistantWorkspace) || isAssistantWorkspace(wsRecord);
-  const target: CronJobTarget = draft.preservedTarget
-    ? draft.preservedTarget
-    : draft.targetKind === "session"
-      ? {
-          kind: "session",
-          sessionId: (draft.sessionId ?? "").trim(),
-          workspace: workspaceRef!,
-        }
-      : {
-          kind: "workspace",
-          workspace: workspaceRef!,
-          launch: {
-            agentType: targetIsAssistant ? "Claw" : draft.agentType.trim() || "Standard",
-            modelId: null,
-          },
-        };
+  const agentType = targetIsAssistant ? "Claw" : draft.agentType.trim() || "Standard";
+  const target: CronJobTarget = draft.targetKind === "session"
+    ? { kind: "session", sessionId, workspace }
+    : {
+        kind: "workspace",
+        workspace,
+        launch: { agentType, modelId: original?.kind === "workspace" ? original.launch.modelId : null },
+      };
+  // update_cron_job only resolves targets it receives. Avoid re-binding a
+  // closed or offline target and losing host-only launch metadata on rename.
+  const sameTarget = retainedWorkspace && original && (original.kind === "session"
+    ? target.kind === "session" && original.sessionId === sessionId
+    : target.kind === "workspace" && (targetIsAssistant || original.launch.agentType === agentType));
 
   routineFormError.set("");
   routinesBusy.set(true);
@@ -960,7 +939,7 @@ export async function saveRoutineDraft(): Promise<void> {
         payload: { text },
         enabled: draft.enabled,
         ...reportPolicyPayload,
-        target,
+        ...(sameTarget ? {} : { target }),
       }, options);
       if (scope !== routineScopeKey()) return;
       if (updated && typeof updated === "object" && (updated.id || updated.jobId)) {
@@ -998,7 +977,7 @@ export async function saveRoutineDraft(): Promise<void> {
     }
     if (routineDraft() === draft) closeRoutineEditor();
   } catch (error) {
-    if (scope !== routineScopeKey()) return;
+    if (scope !== routineScopeKey() || !editorOpen() || routineDraft() !== draft) return;
     const errMsg = error instanceof Error ? error.message : String(error);
     routineFormError.set(errMsg);
   } finally {

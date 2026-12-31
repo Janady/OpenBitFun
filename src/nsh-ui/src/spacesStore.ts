@@ -56,6 +56,7 @@ export const spaceSourceTab = signal<SpaceSourceTab>("html");
 export const spacePrompt = signal("");
 export const spacesBusy = signal(false);
 export const spaceInspectorBusy = signal(false);
+export const spaceInspectorError = signal("");
 export const spacesError = signal("");
 export const confirmingDeleteSpaceId = signal<string | null>(null);
 /** True until the first catalogue read of this scope has answered. */
@@ -245,9 +246,7 @@ async function readSpaces(deviceId: string, connection: CatalogConnection, ticke
 
     const currentId = selectedSpaceId();
     if (currentId && !normalized.some(s => s.id === currentId)) {
-      selectedSpaceId.set(null);
-      selectedSpaceDetail.set(null);
-      selectedSpaceVersions.set([]);
+      closeSpaceInspector();
     }
   } catch (error) {
     if (isCurrent()) spacesError.set(error instanceof Error ? error.message : String(error));
@@ -350,7 +349,7 @@ export async function inspectSpace(appId: string): Promise<void> {
   }
   selectedSpaceId.set(appId);
   spaceInspectorBusy.set(true);
-  spacesError.set("");
+  spaceInspectorError.set("");
   confirmingDeleteSpaceId.set(null);
   try {
     const [detailRaw, versionsRaw] = await Promise.all([
@@ -364,7 +363,7 @@ export async function inspectSpace(appId: string): Promise<void> {
     selectedSpaceVersions.set(normalizeVersions(versionsRaw));
   } catch (error) {
     if (isCurrent()) {
-      spacesError.set(error instanceof Error ? error.message : String(error));
+      spaceInspectorError.set((error instanceof Error ? error.message : String(error)) || tr("common.failed"));
     }
   } finally {
     if (isCurrent()) {
@@ -380,6 +379,7 @@ export function closeSpaceInspector(): void {
   selectedSpaceVersions.set([]);
   confirmingDeleteSpaceId.set(null);
   spaceInspectorBusy.set(false);
+  spaceInspectorError.set("");
 }
 
 function spaceCatalogOperation() {
