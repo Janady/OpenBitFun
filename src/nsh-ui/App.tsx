@@ -3191,11 +3191,13 @@ const dockedAuxMaxWidth = computed(() => {
 /** Effective docked aux pane width clamped to the current window so reversing drag has no dead zone. */
 const dockedAuxWidth = computed(() => Math.max(AUX_MIN_WIDTH, Math.min(dockedAuxMaxWidth(), auxPaneWidth())));
 
+const sheetLeftInset = computed(() => auxPaneSide() !== "left" && sidebarDocked() ? navWidth() : 0);
+
 /** Maximum overlay sheet width, leaving room to dismiss it from the opposite edge. */
 const sheetAuxMaxWidth = computed(() => {
   const width = shellWidth();
   if (width <= 0) return AUX_MAX_WIDTH;
-  return Math.max(AUX_MIN_WIDTH, Math.min(AUX_MAX_WIDTH, Math.round(width - space.xxl * 2)));
+  return Math.max(AUX_MIN_WIDTH, Math.min(AUX_MAX_WIDTH, Math.round(width - sheetLeftInset() - space.xxl * 2)));
 });
 
 /** Effective overlay sheet width backed by `auxPaneWidth()` and clamped to the viewport. */
@@ -3578,7 +3580,7 @@ function AuxPaneSheet() {
           opacity: sheet.backdropOpacity,
           pointerEvents: auxPaneOpen() ? "box-none" : "none",
           position: "absolute",
-          left: !onLeft() && sidebarDocked() ? navWidth() : 0,
+          left: sheetLeftInset(),
           top: 0,
           right: 0,
           bottom: 0,

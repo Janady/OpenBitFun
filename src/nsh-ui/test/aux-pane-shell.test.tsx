@@ -98,3 +98,23 @@ test("an unknown tab or a malformed field keeps the defaults", async () => {
   await app.waitFor("id:aux-pane-header");
   expect(app.accessibility("aux-tab-files")?.selected).toBe(true);
 });
+
+test("a wide right sheet keeps its tabs and resize handle clear of docked navigation", async () => {
+  const app = await open("../App.tsx", {
+    ...DESKTOP, width: 960, height: 760,
+    host: { handlers: createBackend().handlers },
+    storage: { [KEY]: JSON.stringify({ auxPaneWidth: 1200, auxPaneTab: "whiteboard" }) },
+  });
+  await openSession(app, "NSH skeleton");
+  await app.press("id:session-tools-toggle");
+  await app.waitFor("aux-sheet-split-handle-right");
+  const sidebar = app.layout("id:docked-sidebar")!;
+  const handle = app.layout("aux-sheet-split-handle-right")!;
+  expect(handle.x).toBeGreaterThanOrEqual(sidebar.x + sidebar.width);
+  await app.drag("aux-sheet-split-handle-right", { x: 120 });
+  await app.drag("aux-sheet-split-handle-right", { x: -400 });
+  await app.press("aux-tab-git");
+  expect(app.accessibility("aux-tab-git")?.selected).toBe(true);
+  await app.press("aux-pane-sheet-scrim");
+  await app.waitFor("id:aux-pane-header", { state: "gone" });
+});
