@@ -3571,6 +3571,8 @@ export const enUSMessages = {
   "shell.tray.markAllReadCount": "Mark all as read ({{count}})",
   "shell.backend.failed": "Can't reach OpenBitFun: {{error}}",
   "shell.backend.reconnecting": "Connection lost. Trying again…",
+  "shell.backend.sessionRequired": "This page has no active session. Select “{{action}}” in the desktop app or pair this device again.",
+  "shell.backend.pairingRevoked": "The desktop revoked this device’s pairing. Pair the device again to reconnect.",
   // end native host shell (round 5)
   // Studio polish (round 5) — routines/spaces/devices
   "routines.polish.dueSection": "Due in the next 24 hours",

@@ -3570,6 +3570,8 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "shell.tray.markAllReadCount": "全部标为已读（{{count}}）",
   "shell.backend.failed": "无法连接到 OpenBitFun：{{error}}",
   "shell.backend.reconnecting": "连接已断开，正在重试…",
+  "shell.backend.sessionRequired": "此页面没有有效会话。请在桌面端选择“{{action}}”，或重新配对此设备。",
+  "shell.backend.pairingRevoked": "桌面端已取消与此设备的配对。请重新配对后再连接。",
   // end native host shell (round 5)
   // Studio polish (round 5) — routines/spaces/devices
   "routines.polish.dueSection": "未来 24 小时内",

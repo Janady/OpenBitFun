@@ -94,6 +94,7 @@ import { loadLocalDeviceId, localDeviceId } from "./src/devicePrefsStore";
 import { basename, formatPercent } from "./src/format";
 import {
   isAuthRequiredError,
+  localizeConnectionError,
   localizeHostError,
   tr,
   type MessageKey,
@@ -2635,7 +2636,7 @@ function AuxPaneContent(props: { captionInset?: () => number }) {
 function BackendConnectionBanner() {
   const message = () => {
     const state = connectionState();
-    if (state === "failed") return tr("shell.backend.failed", { error: connectionError() || "-" });
+    if (state === "failed") return tr("shell.backend.failed", { error: localizeConnectionError(connectionError()) || "-" });
     if (state === "reconnecting") return tr("shell.backend.reconnecting");
     return "";
   };
