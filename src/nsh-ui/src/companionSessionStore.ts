@@ -24,7 +24,6 @@ import { tr } from "./i18n";
 import { reconcilePlanBuildTurns } from "./planBuildStore";
 import { hydratePromptSuggestionFromTranscript } from "./promptSuggestionStore";
 import { mergeSessionReferences, sessionReferenceKey, type SessionReferenceCandidate, type SessionReferenceDraft } from "./sessionReferences";
-import { markSessionSeen } from "./sessionStatusStore";
 import {
   activeWorkspaceId,
   chosenAgentType,
@@ -47,7 +46,6 @@ import {
   runningTurns,
   runStep,
   sessionKey,
-  sessionLastActivityMs,
   sessionSummaryOnDevice,
   stopSessionTurn,
   submitSessionTurn,
@@ -428,8 +426,8 @@ export function selectCompanionSession(
   });
 
   if (freshlyCreated) return;
-  const seenActivity = sessionLastActivityMs(row) ?? fleetRow?.lastActivityMs;
-  markSessionSeen(sessionId, seenActivity, device, resolvedWs ?? undefined);
+  // A MiniApp may bind a topic before it opens the floating window. Only
+  // the visible conversation can acknowledge its receipt.
   const currentCursor = companionTranscriptWindow.getCursor();
   const sameSessionWithHistory =
     prevKey === nextKey &&

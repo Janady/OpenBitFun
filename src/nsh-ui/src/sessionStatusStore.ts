@@ -9,7 +9,7 @@
 // (`mark_session_seen`); nothing about it is kept in this surface's storage.
 
 import { tr } from "./i18n";
-import { lifecycle, signal } from "nsh";
+import { lifecycle, signal, untracked } from "nsh";
 import { markSessionSeenOnHost, type SessionSummary } from "./api";
 import { fleetActive, isWindowFocused } from "./bridge";
 import { fleetSessionOwners, fleetSessionRow } from "./fleetStore";
@@ -21,6 +21,10 @@ import {
   activeSessionId,
   activeWorkspaceId,
   auxPaneMaximized,
+  companionChatOpen,
+  companionSessionDevice,
+  companionSessionId,
+  companionWorkspaceId,
   deviceContext,
   runningTurns,
   secondarySessionDevice,
@@ -56,8 +60,8 @@ export const failedAt = signal<Record<string, number>>({});
 /** Sessions the host queue reported rows for, keyed by `sessionKey` or bare session id, with their count. */
 export const queuedCounts = signal<Record<string, number>>({});
 
-/** In-flight `mark_session_seen` count per `sessionKey`, avoiding duplicate concurrent calls. */
-const seenInFlight = new Map<string, number>();
+/** An acknowledgement in flight cannot cover a newer receipt from the same session. */
+const seenInFlight = new Map<string, { count: number; throughMs: number }>();
 /** Last activity stamp (`ms`) that the host confirmed cleared (`changed: true`). */
 const hostClearedActivity = new Map<string, number>();
 /** Last activity stamp (`ms`) for which we sent an acknowledgement after observing `unread`/`failed`. */
@@ -95,16 +99,40 @@ function resolveWorkspaceOf(sessionId: string, device: string, explicitWorkspace
   return undefined;
 }
 
-/**
- * Whether `sessionId` on `device` is currently visible in the active Sessions
- * scene (not hidden behind Settings, Files, Git, Terminal, Browser, Library,
- * mobile's `all-sessions` list, a maximized AuxPane, or a backgrounded app).
- */
+type ReadTarget = { id: string; device: string };
+let companionView: (ReadTarget & { native: boolean }) | null = null;
+
+/** Called by the floating surface's effect while it shows the conversation. */
+export function trackCompanionReadView(native: boolean): (() => void) | undefined {
+  const id = companionSessionId();
+  if (!id || !companionChatOpen() || lifecycle() !== "active") return;
+  const device = companionSessionDevice();
+  if (fleetActive() !== Boolean(device)) return;
+  const workspaceId = companionWorkspaceId() ?? undefined;
+  const view = { id, device, native };
+  companionView = view;
+  untracked(() => {
+    const row = (device ? fleetSessionRow(device, id) : null) ?? sessionSummaryOnDevice(id, device);
+    if (!row || row.unread || row.failed || row.status === "error") {
+      markSessionSeenIfViewing(id, undefined, device, workspaceId);
+    }
+  });
+  return () => {
+    if (companionView === view) companionView = null;
+  };
+}
+
+function viewingCompanion(sessionId: string, device: string): boolean {
+  return companionView?.id === sessionId && companionView.device === device &&
+    companionChatOpen() && companionSessionId() === sessionId && companionSessionDevice() === device;
+}
+
+/** The independent floating chat can be visible outside the Sessions scene. */
 export function isSessionActivelyViewed(sessionId: string, device?: string): boolean {
   if (lifecycle() !== "active") return false;
-  if (activeScene() !== "sessions") return false;
-  if (auxPaneMaximized()) return false;
   const resolved = resolveDeviceOf(sessionId, device);
+  if (viewingCompanion(sessionId, resolved)) return true;
+  if (activeScene() !== "sessions" || auxPaneMaximized()) return false;
   if (
     activeSessionId() === sessionId &&
     (!fleetActive() || !activeSessionDevice() || activeSessionDevice() === resolved)
@@ -135,6 +163,11 @@ export function markSessionSeenIfViewing(
 ): void {
   const device = resolveDeviceOf(sessionId, deviceId);
   if (!isSessionActivelyViewed(sessionId, device)) return;
+  // The native companion reports its own focus. The shell only knows the main window.
+  if (companionView?.native && viewingCompanion(sessionId, device)) {
+    markSessionSeen(sessionId, lastActivityMs, device, workspaceId, options);
+    return;
+  }
   void isWindowFocused()
     .then(focused => {
       if (!focused) return;
@@ -159,7 +192,7 @@ function reconcileOneVisibleRow(
     return;
   }
   if (!isSessionActivelyViewed(sessionId, device)) return;
-  if ((seenInFlight.get(key) ?? 0) > 0) return;
+  if ((seenInFlight.get(key)?.throughMs ?? -1) >= activityMs) return;
   if ((hostClearedActivity.get(key) ?? -1) >= activityMs && activityMs > 0) return;
   if (unreadAckAttemptedActivity.get(key) === activityMs) return;
   markSessionSeenIfViewing(sessionId, activityMs, device, workspaceId, { observedUnread: true });
@@ -174,22 +207,26 @@ export function reconcileActiveSessionsOnFocus(): void {
   reconcileVisibleFleetReadState();
 }
 
-/**
- * Called after every session list read: acknowledges any visible session
- * (primary or secondary split pane) whose result the host recorded as unread
- * while it was on screen.
- */
-export function reconcileSessionReadState(rows: ReadonlyArray<SessionSummary>): void {
-  const visible: Array<{ id: string; device: string }> = [];
+function readTargets(): ReadTarget[] {
+  const visible: ReadTarget[] = [];
   const open = activeSessionId();
   if (open) visible.push({ id: open, device: fleetActive() ? activeSessionDevice() : "" });
   if (splitPaneOpen()) {
     const sec = secondarySessionId();
     if (sec) visible.push({ id: sec, device: fleetActive() ? secondarySessionDevice() : "" });
   }
-  for (const target of visible) {
+  const companion = companionView;
+  if (companion && !visible.some(row => row.id === companion.id && row.device === companion.device)) {
+    visible.push(companion);
+  }
+  return visible;
+}
+
+/** Acknowledge unread results on screen after a session list read. */
+export function reconcileSessionReadState(rows: ReadonlyArray<SessionSummary>): void {
+  for (const target of readTargets()) {
     const row = rows.find(
-      item => item.sessionId === target.id && (!fleetActive() || !item.deviceId || item.deviceId === target.device),
+      item => item.sessionId === target.id && (!fleetActive() || (item.deviceId ?? deviceContext()) === target.device),
     );
     if (!row) continue;
     const device = resolveDeviceOf(row.sessionId, row.deviceId ?? target.device);
@@ -198,21 +235,10 @@ export function reconcileSessionReadState(rows: ReadonlyArray<SessionSummary>): 
   }
 }
 
-/**
- * Reconciles every visible session (both primary and secondary split panes,
- * regardless of which device or workspace is currently selected) against the
- * latest fleet navigator rows.
- */
+/** Reconcile visible conversations even when their device or workspace isn't selected. */
 export function reconcileVisibleFleetReadState(): void {
   if (!fleetActive()) return;
-  const visible: Array<{ id: string; device: string }> = [];
-  const open = activeSessionId();
-  if (open) visible.push({ id: open, device: activeSessionDevice() });
-  if (splitPaneOpen()) {
-    const sec = secondarySessionId();
-    if (sec) visible.push({ id: sec, device: secondarySessionDevice() });
-  }
-  for (const target of visible) {
+  for (const target of readTargets()) {
     if (!target.device) continue;
     const row = fleetSessionRow(target.device, target.id);
     if (!row) continue;
@@ -274,7 +300,7 @@ export function markSessionSeen(
   // Opening a paged row switches workspaces before the new list has loaded.
   // Use its device-scoped receipt only when the navigator has no such row.
   const localRow = sessions().find(
-    row => row.sessionId === sessionId && (!fleetActive() || !row.deviceId || row.deviceId === device),
+    row => row.sessionId === sessionId && (!fleetActive() || (row.deviceId ?? deviceContext()) === device),
   ) ?? (fleetRow ? null : sessionSummaryOnDevice(sessionId, device));
   const resolvedWorkspaceId = resolveWorkspaceOf(sessionId, device, workspaceId || localRow?.workspaceId || fleetRow?.workspaceId);
   const rowActivity = Math.max(
@@ -282,6 +308,9 @@ export function markSessionSeen(
     localRow?.lastActiveAt ?? localRow?.lastUpdated ?? 0,
     fleetRow?.lastActivityMs ?? 0,
   );
+  // The session page and navigator can both observe a result while waiting for focus.
+  const pending = seenInFlight.get(key) ?? { count: 0, throughMs: -1 };
+  if (options?.observedUnread && pending.throughMs >= rowActivity) return;
   // Prefer the host-reported activity timestamp so a client clock ahead of a
   // remote host never suppresses future completions from that host.
   const stamp = rowActivity > 0 ? rowActivity : Date.now();
@@ -325,7 +354,9 @@ export function markSessionSeen(
   }
 
   const target = fleetActive() && device ? { target: device } : undefined;
-  seenInFlight.set(key, (seenInFlight.get(key) ?? 0) + 1);
+  pending.count++;
+  pending.throughMs = Math.max(pending.throughMs, rowActivity);
+  seenInFlight.set(key, pending);
   void markSessionSeenOnHost(
     {
       sessionId,
@@ -345,9 +376,8 @@ export function markSessionSeen(
     })
     .catch(() => undefined)
     .finally(() => {
-      const next = (seenInFlight.get(key) ?? 1) - 1;
-      if (next <= 0) seenInFlight.delete(key);
-      else seenInFlight.set(key, next);
+      pending.count--;
+      if (!pending.count && seenInFlight.get(key) === pending) seenInFlight.delete(key);
     });
 }
 
