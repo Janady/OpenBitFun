@@ -4277,6 +4277,11 @@ export function FilesScene(props: { compact?: boolean } = {}) {
   effect(() => {
     if (treeLocateRequest()) untracked(() => filesStackDetail.set(false));
   });
+  // After Back, widening alone keeps the tree as the next narrow view. Returning
+  // to the editor in the wide layout makes the same file active again.
+  effect(() => {
+    if (editorFocused() && !stacked()) filesStackDetail.set(true);
+  });
   effect(() => {
     deviceContext();
     activeWorkspaceId();
