@@ -1202,6 +1202,87 @@ test("frame bridge: 2.0 chat.bind / submitTurn / cancelTurn / getTurnText and sh
   }
 });
 
+test("a detached first companion message stays in normal chat after lazy session creation", async () => {
+  const { backendConnection, installBackendConnection } = await import("../src/bridge");
+  const { createNormalSessionChatHooks, detachMiniAppChat, reattachMiniAppChat, miniAppChatDetached } =
+    await import("../src/miniAppChatBridge");
+  const { sendCompanionTurn } = await import("../src/companionSessionStore");
+  const previous = backendConnection();
+  const ordinary: string[] = [], handedOff: string[] = [];
+  const sessionTitles: unknown[] = [];
+  let holdCreation: Promise<void> | undefined;
+  let frame: SpaceFrameSession;
+  const hooks = createNormalSessionChatHooks({
+    appId: "slides", appName: () => "Slides", deviceId: () => "", hostMode: () => "standalone", getSession: () => frame,
+  });
+  frame = new SpaceFrameSession("slides", null, {
+    chat: hooks,
+    invoke: async (action, params) => {
+      if (action === "open") return {
+        instance: { instanceId: "instance" }, view: { viewId: "view" }, app: { compiled_html: "<main>Slides</main>" },
+      };
+      if (action === "poll") return { events: [], cursor: 0 };
+      if (action === "rpc") {
+        sessionTitles.push((params.params as Record<string, unknown>).displayText);
+        await holdCreation;
+        return { sessionId: "new-chat", workspaceId: "ws" };
+      }
+      return null;
+    },
+    deliver: message => {
+      const data = message as { event?: string; payload?: { text: string; requestId: string } };
+      if (data.event !== "chat:userMessage") return;
+      handedOff.push(data.payload!.text);
+      hooks.acceptHandoff?.(data.payload!.requestId);
+    },
+  });
+  installBackendConnection({
+    kind: "websocket", ready: async () => ({ version: "2.0", platform: "linux", dataDir: null }),
+    state: () => "connected", error: () => "", lastSeq: () => null, subscribe: () => () => {},
+    invoke: async (command, args) => {
+      if (command !== "submit_user_message") return null;
+      const { text, turnId } = args?.request as { text: string; turnId: string };
+      ordinary.push(text);
+      return { outcome: "queued", turnId };
+    },
+  });
+  const bind = (scopeId: string) => hooks.bind?.({ scopeId }, {
+    status: "unbound", sessionId: null, workspaceId: "ws", workspacePath: "/repo",
+  });
+  try {
+    await frame.open();
+    await frame.pageLoaded();
+    bind("draft");
+    await hooks.open?.({});
+    detachMiniAppChat();
+    expect(miniAppChatDetached()).toBe(true);
+    await sendCompanionTurn("Ordinary question");
+    expect(sessionTitles).toEqual([undefined]);
+    expect(handedOff).toEqual([]);
+    expect(ordinary).toEqual(["Ordinary question"]);
+    expect(miniAppChatDetached()).toBe(true);
+    reattachMiniAppChat();
+    await sendCompanionTurn("Create slides");
+    expect(handedOff).toEqual(["Create slides"]);
+    bind("another");
+    expect(miniAppChatDetached()).toBe(false);
+    detachMiniAppChat();
+    let resume!: () => void;
+    holdCreation = new Promise(resolve => { resume = resolve; });
+    const pending = sendCompanionTurn("Earlier topic");
+    bind("next");
+    resume();
+    expect(await pending).toBe(null);
+    expect(ordinary).toEqual(["Ordinary question"]);
+    expect(handedOff).toEqual(["Create slides"]);
+    expect(miniAppChatDetached()).toBe(false);
+  } finally {
+    hooks.unbind?.();
+    await frame.close();
+    installBackendConnection(previous);
+  }
+});
+
 for (const method of ["chat.submitTurn", "chat.sendMessage", "agent.run"]) {
   test(`frame bridge: ${method} only accepts its own MiniApp handoff`, async () => {
     const { backendConnection, installBackendConnection } = await import("../src/bridge");

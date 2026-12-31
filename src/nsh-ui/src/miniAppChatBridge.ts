@@ -71,6 +71,7 @@ import {
   secondarySessionKey,
   secondaryWorkspaceId,
   selectSession,
+  sessionKey,
   setPendingTurn,
   splitPaneOpen,
   type MiniAppSendInterceptorInput,
@@ -426,8 +427,20 @@ function syncCompanionStateFromClaim(claim: ActiveMiniAppChatClaim): void {
 registerCompanionSessionCreator(async displayText => {
   const claim = activeCompanionMiniAppClaim();
   if (!claim) return null;
-  const created = await claim.createBoundSession(displayText);
+  const connection = backendConnection();
+  const previousKey = companionSessionKey();
+  const detached = !previousKey && isMiniAppChatDetached(claim.id, null);
+  const created = await claim.createBoundSession(detached ? undefined : displayText);
   if (!created?.sessionId) return null;
+  const current = activeCompanionMiniAppClaim();
+  if (backendConnection() !== connection || current?.id !== claim.id || current.scopeId !== claim.scopeId
+    || current.deviceId !== claim.deviceId || companionSessionKey() !== previousKey) return null;
+  // The first send creates the real session before interception. Keep the
+  // user's detach choice on that session, without applying it to the next topic.
+  if (!previousKey && (detached || isMiniAppChatDetached(claim.id, null))) {
+    detachMiniAppChat(claim.id, sessionKey(created.sessionId, created.deviceId));
+    reattachMiniAppChat(claim.id, null);
+  }
   claimsById.update(prev => {
     const existing = prev[claim.id];
     if (!existing) return prev;
@@ -652,6 +665,7 @@ export function createNormalSessionChatHooks(config: {
     const nextSuggestions = parsedSuggestions.length > 0 ? parsedSuggestions : (existing?.suggestions ?? []);
     const nextScopeId =
       "scopeId" in params ? readOptionalString(params.scopeId) : (existing?.scopeId ?? "");
+    if (existing && existing.scopeId !== nextScopeId) reattachMiniAppChat(claimId, null);
     const nextSubdir =
       "workspaceSubdir" in params ? readOptionalString(params.workspaceSubdir) : (existing?.workspaceSubdir ?? "");
     const nextSessionId =
@@ -724,6 +738,13 @@ export function createNormalSessionChatHooks(config: {
 
   const releaseClaim = () => {
     activeRequests.clear();
+    detachedBindings.update(previous => {
+      const keys = Object.keys(previous).filter(key => key.startsWith(claimId + "::"));
+      if (!keys.length) return previous;
+      const next = { ...previous };
+      for (const key of keys) delete next[key];
+      return next;
+    });
     const wasActiveCompanion = activeCompanionMiniAppClaim()?.id === claimId;
     claimsById.update(prev => {
       if (!(claimId in prev)) return prev;
