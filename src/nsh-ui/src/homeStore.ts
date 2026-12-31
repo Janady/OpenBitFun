@@ -288,19 +288,30 @@ function ensureHomeEventSubscriptions(): void {
   listenEvent("account://login-state", refresh);
 }
 
-let accountRead: { connection: ReturnType<typeof backendConnection>; notify: boolean } | null = null;
+interface AccountRead {
+  connection: ReturnType<typeof backendConnection>;
+  notify: boolean;
+  done?: Promise<void>;
+}
+let accountRead: AccountRead | null = null;
 
 export function loadAccountState(): Promise<void> {
   return readAccountState(false);
 }
 
-async function readAccountState(notify: boolean): Promise<void> {
+function readAccountState(notify: boolean): Promise<void> {
   ensureHomeEventSubscriptions();
   const connection = backendConnection();
   // If Settings starts a newer read, it inherits an outstanding login event
   // only from this connection. Notify once the winning identity is visible.
-  const read = { connection, notify: notify || (accountRead?.connection === connection && accountRead.notify) };
+  const read: AccountRead = { connection, notify: notify || (accountRead?.connection === connection && accountRead.notify) };
   accountRead = read;
+  read.done = fetchAccountState(read);
+  return read.done;
+}
+
+async function fetchAccountState(read: AccountRead): Promise<void> {
+  const { connection } = read;
   const [statusRes, infoRes] = await Promise.allSettled([
     invokeRawCommand<{
       logged_in?: boolean;
@@ -310,7 +321,9 @@ async function readAccountState(notify: boolean): Promise<void> {
     }>("account_status", {}),
     invokeRawCommand<Record<string, unknown> | null>("account_identity", {}),
   ]);
-  if (read !== accountRead) return;
+  // Sign-in and the market consult the visible identity after awaiting this
+  // read. If it lost the race, wait for the replacement on this connection.
+  if (read !== accountRead) return accountRead?.connection === connection ? accountRead.done : undefined;
   accountRead = null;
   if (connection !== backendConnection()) return;
 
@@ -408,8 +421,7 @@ export async function verifyEmailCode(code: string): Promise<boolean> {
     );
     emailChallenge.set(null);
     accountIdentity.set(readAccountIdentity(answer.identity));
-    await loadAccountState();
-    notifyAccountAuthChanged(true);
+    await readAccountState(true);
     return true;
   } catch (error) {
     authError.set(emailSignInError(error));
@@ -552,8 +564,7 @@ export async function pollGitHubSignIn(opts?: {
       githubAuthFlow.set(null);
       authError.set("");
       authNotice.set(tr("auth.signedInNotice"));
-      await loadAccountState();
-      notifyAccountAuthChanged(true);
+      await readAccountState(true);
       return "authorized";
     }
     if (status === "expired") {

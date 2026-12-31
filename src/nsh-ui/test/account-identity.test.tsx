@@ -6,8 +6,10 @@
 import { expect, open, test } from "nsh/test";
 import { backendConnection, installBackendConnection } from "../src/bridge";
 import {
-  accountIdentity, accountStatus, isAccountSignedIn, loadAccountState, onAccountAuthChanged, signOutAccount,
+  accountIdentity, accountStatus, githubAuthFlow, isAccountSignedIn, loadAccountState,
+  onAccountAuthChanged, pollGitHubSignIn, signOutAccount,
 } from "../src/homeStore";
+import { loadSubmissions, submissionsSignInRequired } from "../src/miniAppMarketStore";
 import { createBackend, fleetDeviceRow, fleetObpHost } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
@@ -175,3 +177,62 @@ test("Settings › Account names the account by the projection", async () => {
   await app.waitFor("text:Signed in as me@example.com");
   expect(noHandle(app.texts())).toBe(true);
 });
+
+for (const consumer of ["GitHub sign-in", "market submissions"]) {
+  test(consumer + " waits for the newest overlapping account read", async () => {
+    const original = backendConnection();
+    const initialStatus = accountStatus();
+    const initialIdentity = accountIdentity();
+    const initialFlow = githubAuthFlow();
+    accountStatus.set({ loggedIn: false, userId: null });
+    accountIdentity.set(null);
+    const notifications: boolean[] = [];
+    const release: Array<() => void> = [];
+    const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+    let fetched = false;
+    let publish!: () => void;
+    installBackendConnection({
+      kind: "websocket", ready: async () => ({ version: "2.0", platform: "linux", dataDir: null }),
+      state: () => "connected", error: () => "", lastSeq: () => null,
+      subscribe: listener => {
+        publish = () => listener([{ event: "account://login-state", payload: {} }]);
+        return () => {};
+      },
+      invoke: async command => {
+        if (command === "account_github_poll") return { status: "authorized" };
+        if (command === "account_status") return { logged_in: true };
+        if (command === "account_identity") return new Promise(resolve => release.push(() => resolve(GITHUB_IDENTITY)));
+        if (command === "miniapp_market_list_submissions") { fetched = true; return []; }
+        throw new Error(command);
+      },
+    });
+    const unsubscribe = onAccountAuthChanged(value => { if (value) notifications.push(isAccountSignedIn()); });
+    try {
+      const signIn = consumer === "GitHub sign-in";
+      if (signIn) githubAuthFlow.set({
+        userCode: "", verificationUri: "", deviceCode: "d", transactionId: "", intervalSeconds: 5, status: "pending",
+      });
+      const first = signIn ? pollGitHubSignIn({ silent: true }) : loadSubmissions();
+      await settle();
+      expect(release).toHaveLength(1);
+      const second = signIn ? loadAccountState() : publish();
+      expect(release).toHaveLength(2);
+      release[0]();
+      await settle();
+      release[1]();
+      await second;
+      await first;
+      expect(notifications).toEqual([true]);
+      if (!signIn) {
+        expect(submissionsSignInRequired()).toBe(false);
+        expect(fetched).toBe(true);
+      }
+    } finally {
+      unsubscribe();
+      accountIdentity.set(initialIdentity);
+      accountStatus.set(initialStatus);
+      githubAuthFlow.set(initialFlow);
+      installBackendConnection(original);
+    }
+  });
+}
